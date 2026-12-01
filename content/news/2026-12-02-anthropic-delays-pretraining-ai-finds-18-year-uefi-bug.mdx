@@ -1,0 +1,132 @@
+---
+title: "Anthropic 紧急推迟下代旗舰预训练 6 周：AI 攻破后量子密码是谣言还是实锤？更吓人的是谷歌和它各自挖出潜伏 18 年的 UEFI 漏洞"
+description: "Dario Amodei 发文宣布抽调百余名核心研发转攻安全并推迟下代前沿模型预训练至 2027 年 1 月；与此同时，Anthropic 与 Google 的 AI 模型先后独立挖出潜伏 18 年的 EDK II 高危固件漏洞 CVE-2026-97631（CVSS 9.5）。一篇拆穿标题党恐慌，并给出服务器 PXE/UEFI 自检加固脚本。"
+date: "2026-12-02"
+category: "前沿科研"
+tags: ["知乎热议", "Anthropic", "AI 安全", "CVE-2026-97631", "EDK II", "后量子密码", "漏洞挖掘"]
+readingTime: "7 分钟"
+sourceUrl: "https://darioamodei.com/"
+sourceName: "Dario Amodei 官文 · The Hacker News"
+featured: false
+---
+
+过去 48 小时，海外科技圈和国内安全社区同时被两条看似“科幻惊悚片”的新闻刷屏：一边是 Anthropic CEO **Dario Amodei** 在 11 月 30 日发出长文《We Must Pace the Frontier, Part 2》，宣布**主动将下一代前沿模型的预训练推迟至少 6 周（从 2026 年 11 月延至最早 2027 年 1 月）**，并把 **100 多名预训练与强化学习骨干**临时调往安全、模型权重防泄密与监控对齐团队；另一边，社交平台上开始疯传“Anthropic 的 AI 已经攻破了 NIST 后量子密码标准 ML-KEM”。
+
+先把恐慌按住，再看真正该紧张的硬核事实：**“AI 今天就能秒破比特币和网银后量子加密”属于典型标题党过度解读；真正已经发生、且让全球机房运维后背发凉的，是 Anthropic 与 Google 的 AI 模型各自独立挖出了潜伏 18 年的底层固件高危漏洞 `CVE-2026-97631`（CVSS 9.5 分）。**
+
+<Callout type="info" title="一句话分清“真威胁”与“假恐慌”">
+- **别被标题党吓到**：围绕 **ML-KEM** 后量子密码的 AI 辅助研究属于**纯理论层面的算法探索**，密码学家与 Anthropic 均已明确澄清：它需要“银河系量级”的量子算力才具备物理可执行性，对今天的 HTTPS、金融和链上加密**没有现实威胁**。
+- **真正要立刻动手修的**：开源 UEFI 固件框架 **EDK II** 爆出的 **CVE-2026-97631（CVSS 9.5）** 潜伏长达 18 年，可在服务器 PXE 网络启动阶段远程执行任意代码并绕过 Secure Boot——且是被 **Anthropic 与 Google 两家 AI 独立自动挖出**，标志着“AI 挖 0-day 底层漏洞”已正式进入工业化实战。
+</Callout>
+
+## 一、两件大事一次拆清：别把不同性质的新闻混为一谈
+
+这两天中文自媒体经常把 Dario 的延期长文、ML-KEM 密码学风波和 UEFI 漏洞揉成一篇“AI 失控预警”，但把原始信源摊开对比，三者的时间线、性质和现实影响完全不同：
+
+| 事件维度 | 核心事实 | 社区热议焦点 / 误读点 | 对普通团队的现实影响 |
+| :--- | :--- | :--- | :--- |
+| **Anthropic 预训练推迟 6 周** | Dario Amodei 宣布下代前沿模型预训练推迟至最早 2027 年 1 月，百余名技术骨干转岗安全、权重防盗与运行监控 | 知乎两派吵翻：一派赞赏“真肯为安全踩刹车”，另一派质疑是不是算力/数据瓶颈顺水推舟做公关 | Claude 下代超大旗舰发布节奏微调，但现有 Sonnet/Opus 产线与企业安全审查会更严格 |
+| **ML-KEM 后量子加密风波** | AI 辅助密码学研究触及 NIST 后量子标准 ML-KEM 的理论边界 | 币圈与营销号一度疯传“加密体系崩盘、钱包归零” | **短期零实操风险**：所需量子硬件规模远超现实，无需恐慌性迁移 |
+| **EDK II 漏洞 `CVE-2026-97631`** | CVSS **9.5 严重级**，位于开源 UEFI PXE 网络启动代码的缓冲区溢出，**潜伏约 18 年**，可绕过 Secure Boot | **Anthropic 与 Google 的模型提前数月各自独立发现**，证明 AI 已能啃动最晦涩的底层 C 固件代码 | **高优先级实操风险**：使用裸金属服务器、私有云或开启 PXE 装机网络的机房必须排查固件补丁 |
+
+> “安全圈高赞评论：人类白帽盯着 EDK II 看了 18 年没翻出来的底层内存溢出，两家前沿大模型各自独立给翻出来了——以后不是‘AI 会不会帮你写代码’，而是‘如果你的代码库还在靠人工肉眼审计，对手的 AI 已经先一步把你翻了个底朝天’。”
+
+## 二、为什么 `CVE-2026-97631` 是 AI 安全史的分水岭？
+
+过去两年，很多人觉得大模型做代码安全顶多是“替 SonarQube 找几个 SQL 注入或 XSS”，根本看不懂几十万行跨文件指针运算的底层 C 语言固件代码。
+
+但 **EDK II（UEFI 开源参考实现）** 几乎是全球数据中心服务器、云主机主板和 Linux 物理机的开机基石。`CVE-2026-97631` 藏在 **PXE（Preboot Execution Environment）网络启动协议栈** 里整整 18 年：一旦攻击者身处同网段（例如数据中心装机 VLAN 或恶意 DHCP/TFTP 响应），在机器通过网络引导重装系统时即可触发缓冲区溢出，直接突破操作系统之下的 **Secure Boot** 防线。
+
+这件事最震撼的行业含义只有一句话：**前沿模型在超长上下文下追踪复杂 C 结构体、内存偏移与状态机边界的能力，已经跨过了“普通高级安全研究员”的门槛，并且可以 7×24 小时不知疲倦地并发扫荡全世界的开源基础设施。**
+
+## 三、运维与研发今天就能跑的 UEFI / PXE 自检加固脚本
+
+如果你的团队管理裸金属物理机、本地 GPU 算力节点（如自建 4090/5090 推理机房）或私有云宿主机，别只顾着吃瓜，花 2 分钟跑一遍下面的只读巡检命令，确认主板固件与 PXE 启动项是否暴露在风险面内：
+
+<Tabs items={['Linux 服务器 UEFI / PXE 只读巡检 (Bash)', '机房安全加固清单 (YAML)']}>
+<Tab value="Linux 服务器 UEFI / PXE 只读巡检 (Bash)">
+
+```bash title="audit-uefi-pxe.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=== 1. 检查固件厂商、版本与发布日期 ==="
+sudo dmidecode -t bios | grep -E "Vendor:|Version:|Release Date:" || true
+
+echo "=== 2. 检查 Secure Boot 当前状态 ==="
+if command -v mokutil >/dev/null 2>&1; then
+  mokutil --sb-state || true
+fi
+
+echo "=== 3. 检查启动项里是否残留启用的 PXE / Network Boot ==="
+if command -v efibootmgr >/dev/null 2>&1; then
+  efibootmgr -v | grep -iE "PXE|HTTP|IPv4|IPv6|Network" || echo "✅ 未发现显式网络引导项"
+fi
+
+echo "=== 4. 检查 LVFS / fwupd 是否有可用 BIOS/UEFI 安全更新 ==="
+if command -v fwupdmgr >/dev/null 2>&1; then
+  sudo fwupdmgr refresh --force >/dev/null 2>&1 || true
+  fwupdmgr get-updates || echo "✅ 当前 LVFS 通道无待装固件更新"
+fi
+```
+
+</Tab>
+<Tab value="机房安全加固清单 (YAML)">
+
+```yaml title="baremetal-uefi-hardening.yml"
+uefi_pxe_hardening_policy:
+  target_cve: "CVE-2026-97631"
+  severity: "CVSS 9.5 (Critical)"
+  immediate_actions:
+    - disable_pxe_after_provisioning: true
+      note: "装机完成后在 BIOS/UEFI 中关闭网卡 PXE / HTTP Boot，防止重启意外进入网络引导"
+    - isolate_provisioning_vlan: true
+      note: "将 DHCP/TFTP 装机网段与业务网络彻底隔离，禁止不受信任主机接入"
+    - upgrade_oem_uefi_firmware: true
+      note: "核对 Dell/HPE/Supermicro/联想/开源 OVMF 补丁公告，第一时间升级含 EDK II 修复的固件"
+    - enable_ai_assisted_code_audit: true
+      note: "对自研 C/C++/Rust 核心组件引入周期性 AI 安全审计 + 自动化 Fuzzing 回归"
+```
+
+</Tab>
+</Tabs>
+
+<Callout type="warn" title="给团队的防御视角提醒">
+不要把“AI 发现漏洞”仅仅看成安全厂商的新闻：如果你们线上跑着自建虚拟化平台（如 QEMU/KVM 使用 **OVMF** 镜像，它同样源自 EDK II），记得把宿主机上的 `ovmf` / `edk2-ovmf` 软件包一并纳入安全更新列表，而不只是盯着物理主板 BIOS。
+</Callout>
+
+## 四、给研发与安全团队的四步落地建议
+
+<Steps>
+<Step>
+### 先给物理机与虚拟化镜像打齐 EDK II / OVMF 补丁
+排查所有生产裸金属服务器 BIOS 与 KVM 宿主机的 `edk2-ovmf` 版本，装机完毕的机器一律在启动顺序里禁用 PXE 网络引导。
+</Step>
+<Step>
+### 理性看待后量子迁移节奏，不搞恐慌式重写
+遵循 NIST 既定的后量子过渡路线（逐步支持混合密钥协商 TLS），无需因为社交媒体的“AI 破解量子加密”谣言打乱正常研发排期。
+</Step>
+<Step>
+### 把 AI 从“写代码助手”升级为“上线前红队审计员”
+在 CI 阶段增加一道针对鉴权、内存安全、反序列化和权限边界的 AI 专项 Code Review，提前把潜在 0-day 消灭在合并 PR 之前。
+</Step>
+<Step>
+### 关注 2027 年初新一轮安全对齐与模型评测标准
+Anthropic 推迟预训练加码权重安全与防作弊（Reward Hacking）监控，预示着 2027 年企业采购模型将把**安全合规与低幻觉/低作弊率**放到和吞吐价格同等重要的位置。
+</Step>
+</Steps>
+
+## 延伸阅读
+
+<Cards>
+  <Card
+    title="知乎万赞横评：DeepSeek V4、Claude 5.5、GPT-5 与 Qwen3 到底怎么选？"
+    href="/news/2026-12-02-flagship-llm-showdown-deepseek-claude-gemini-qwen"
+    description="一表看清四大主力模型真实价格、代码工程表现与多模型分流策略。"
+  />
+  <Card
+    title="程序员圈炸锅：Cursor 正式更名 Grok Build！脱离 VS Code 重写智能体窗口提速 3 倍"
+    href="/news/2026-12-02-cursor-rebrands-grok-build-agents-window-tui"
+    description="拆解 Cursor 更名后的迁移清单、开源 TUI 与多工具冗余备份方案。"
+  />
+</Cards>
