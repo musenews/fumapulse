@@ -56,17 +56,32 @@ jobs:
           node scripts/validate-news.mjs --allow-empty --json > /tmp/baseline-news.json
           echo "Baseline inventory captured to /tmp/baseline-news.json"
 
-      - name: Trigger Google Jules autonomous curation session
+      - name: Run autonomous AI news curation (Gemini / OpenAI / Jules)
         id: jules
         env:
+          GH_TOKEN: ${{ github.token }}
           JULES_API_KEY: ${{ secrets.JULES_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
-          JULES_MAX_ARTICLES: ${{ inputs.max_articles || '3' }}
+          JULES_MAX_ARTICLES: ${{ inputs.max_articles || '2' }}
           JULES_REPORT_PATH: /tmp/.jules-sync-report.json
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
-          node scripts/trigger-jules.mjs
+          if [ -n "${GEMINI_API_KEY}" ] || [ -n "${OPENAI_API_KEY}" ]; then
+            echo "🚀 Using native AI curation engine (Gemini Search Grounding / OpenAI-compatible)..."
+            node scripts/hourly-ai-sync.mjs
+          elif [ -n "${JULES_API_KEY}" ]; then
+            echo "🤖 Trying Google Jules API..."
+            node scripts/trigger-jules.mjs
+          else
+            echo "::warning::No GEMINI_API_KEY, OPENAI_API_KEY, or JULES_API_KEY configured."
+            node scripts/hourly-ai-sync.mjs
+          fi
 
       - name: Inspect PR, run independent build verification & enable Auto-Merge
         id: verify_merge

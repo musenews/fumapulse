@@ -26,7 +26,10 @@ GitHub Actions (每小时整点 cron: '0 * * * *' / 手动 workflow_dispatch)
 
 | Secret 名称 | 是否必填 | 说明 |
 | --- | :---: | --- |
-| `JULES_API_KEY` | **必填** | Google Jules API Key（在 [jules.google.com](https://jules.google.com) Settings 中创建，并确保已在 Jules GitHub App 中授权连接本仓库） |
+| `GEMINI_API_KEY` | **推荐（首选）** | Google AI Studio 免费 API Key（内置 Google Search Grounding 实时联网抓热榜；因 Google Jules 已于 2026-11-11 进入只读并将于 2026-12-31 停服，此项为最稳主力引擎） |
+| `OPENAI_API_KEY` | 可选（备选引擎） | OpenAI / DeepSeek / 硅基流动 / OpenRouter 等兼容接口 Key（可配合 Repo Variables `OPENAI_BASE_URL` 与 `OPENAI_MODEL` 使用） |
+| `JULES_API_KEY` | 兼容保留 | 原 Google Jules API Key（`jules.google.com` 于 2026-11-11 转为只读，工作流保留兼容并在配置 Gemini/OpenAI Key 时自动优先走新引擎） |
+| `CLOUDFLARE_API_TOKEN` | 可选（自动部署） | 若未在 Cloudflare Dashboard 绑定 Git，可填具备 `Cloudflare Pages: Edit` 权限的 Token，每次 `main` 更新自动由 `.github/workflows/deploy-pages.yml` 部署至 `fumapulse.pages.dev` |
 | `TELEGRAM_BOT_TOKEN` | 可选 | Telegram 机器人 Token（通过 `@BotFather` 获取）；未配置时自动跳过 |
 | `TELEGRAM_CHAT_ID` | 可选 | 接收简报的 Telegram 会话 / 群组 / 频道 ID（与 `TELEGRAM_BOT_TOKEN` 成对配置） |
 | `FEISHU_WEBHOOK_URL` | 可选 | 飞书自定义机器人 Webhook 地址，用于推送交互式卡片简报 |
