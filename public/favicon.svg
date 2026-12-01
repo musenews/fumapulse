@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180">
+  <defs>
+    <linearGradient id="fp-icon-grad" gradientTransform="rotate(45)">
+      <stop offset="45%" stop-color="#f2f0ea" />
+      <stop offset="100%" stop-color="#f25c05" />
+    </linearGradient>
+  </defs>
+  <circle cx="90" cy="90" r="86" fill="url(#fp-icon-grad)" stroke="#121210" stroke-width="6" />
+</svg>

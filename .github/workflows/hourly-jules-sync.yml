@@ -1,0 +1,195 @@
+name: Hourly Jules AI News Sync
+
+on:
+  schedule:
+    # Run every hour at minute 0 (UTC)
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '仅演练流程（不调用 Google Jules 创建 PR，不执行合并）'
+        required: false
+        default: false
+        type: boolean
+      max_articles:
+        description: '单次同步最多新增新闻篇数 (1-5)'
+        required: false
+        default: '3'
+        type: choice
+        options:
+          - '1'
+          - '2'
+          - '3'
+          - '4'
+          - '5'
+
+concurrency:
+  group: hourly-jules-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-news:
+    name: Jules Hourly News Curation, Verify & Auto-Merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Validate existing news baseline & snapshot inventory
+        id: baseline
+        run: |
+          node scripts/validate-news.mjs --allow-empty
+          node scripts/validate-news.mjs --allow-empty --json > /tmp/baseline-news.json
+          echo "Baseline inventory captured to /tmp/baseline-news.json"
+
+      - name: Trigger Google Jules autonomous curation session
+        id: jules
+        env:
+          JULES_API_KEY: ${{ secrets.JULES_API_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          JULES_MAX_ARTICLES: ${{ inputs.max_articles || '3' }}
+          JULES_REPORT_PATH: /tmp/.jules-sync-report.json
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          node scripts/trigger-jules.mjs
+
+      - name: Inspect PR, run independent build verification & enable Auto-Merge
+        id: verify_merge
+        if: steps.jules.outputs.pr_created == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.jules.outputs.pr_number }}
+          PR_URL: ${{ steps.jules.outputs.pr_url }}
+        run: |
+          set -euo pipefail
+
+          VALIDATE_STATUS="skipped"
+          BUILD_STATUS="skipped"
+          MERGE_STATUS="skipped"
+          PR_TITLE=""
+          ERROR_MESSAGE=""
+
+          write_outputs() {
+            {
+              echo "validate_status=${VALIDATE_STATUS}"
+              echo "build_status=${BUILD_STATUS}"
+              echo "merge_status=${MERGE_STATUS}"
+              echo "pr_title=${PR_TITLE//$'\n'/ }"
+              echo "error_message=${ERROR_MESSAGE//$'\n'/ }"
+            } >> "$GITHUB_OUTPUT"
+          }
+          trap write_outputs EXIT
+
+          if [ -z "$PR_NUMBER" ]; then
+            echo "::error::PR number missing despite pr_created=true (url: $PR_URL)"
+            ERROR_MESSAGE="PR number missing from Jules output"
+            exit 1
+          fi
+
+          echo "🔍 Inspecting PR #${PR_NUMBER} (${PR_URL})..."
+          gh pr view "$PR_NUMBER" --json number,title,url,state,isDraft,headRefName,baseRefName,files > /tmp/pr-meta.json
+          gh pr diff "$PR_NUMBER" --name-only | tee /tmp/pr-changed-files.txt
+
+          PR_TITLE=$(node -e "const m=JSON.parse(require('fs').readFileSync('/tmp/pr-meta.json','utf8')); console.log(m.title || '');")
+          IS_DRAFT=$(node -e "const m=JSON.parse(require('fs').readFileSync('/tmp/pr-meta.json','utf8')); console.log(m.isDraft ? 'true' : 'false');")
+
+          echo "📥 Checking out PR #${PR_NUMBER} locally for independent verification..."
+          gh pr checkout "$PR_NUMBER"
+
+          echo "📦 Installing dependencies..."
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+          echo "✅ Running strict news frontmatter & MDX validation..."
+          if node scripts/validate-news.mjs; then
+            VALIDATE_STATUS="passed"
+            node scripts/validate-news.mjs --json > /tmp/current-news.json
+          else
+            VALIDATE_STATUS="failed"
+            ERROR_MESSAGE="PR #${PR_NUMBER} failed node scripts/validate-news.mjs"
+            gh pr comment "$PR_NUMBER" --body "❌ 自动校验失败：\`node scripts/validate-news.mjs\` 未通过，已阻止自动合并。" || true
+            exit 1
+          fi
+
+          echo "🏗️ Running production static export build (npm run build)..."
+          if npm run build && [ -f out/index.html ]; then
+            BUILD_STATUS="passed"
+          else
+            BUILD_STATUS="failed"
+            ERROR_MESSAGE="PR #${PR_NUMBER} failed npm run build or missing out/index.html"
+            gh pr comment "$PR_NUMBER" --body "❌ 自动构建失败：\`npm run build\` 未通过或未生成 \`out/index.html\`，已阻止自动合并。" || true
+            exit 1
+          fi
+
+          if [ "$IS_DRAFT" = "true" ]; then
+            echo "📝 Marking draft PR #${PR_NUMBER} as ready for review..."
+            gh pr ready "$PR_NUMBER" || true
+          fi
+
+          echo "🔀 Merging verified PR #${PR_NUMBER} into ${GITHUB_REF_NAME:-main}..."
+          if gh pr merge "$PR_NUMBER" --auto --squash --delete-branch; then
+            echo "✅ Auto-Merge enabled for PR #${PR_NUMBER}."
+            MERGE_STATUS="auto_merged"
+          else
+            echo "ℹ️ Auto-Merge unavailable (likely no required branch protection checks); falling back to direct squash merge..."
+            sleep 3
+            if gh pr merge "$PR_NUMBER" --squash --delete-branch; then
+              echo "✅ PR #${PR_NUMBER} squash-merged into main; Cloudflare Pages will auto-deploy."
+              MERGE_STATUS="merged"
+            else
+              MERGE_STATUS="failed"
+              ERROR_MESSAGE="Failed to enable auto-merge or squash-merge PR #${PR_NUMBER}"
+              exit 1
+            fi
+          fi
+
+      - name: Publish structured summary & send notifications
+        if: always()
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          JOB_STATUS: ${{ job.status }}
+          JULES_REPORT_PATH: /tmp/.jules-sync-report.json
+          BASELINE_INVENTORY_JSON: /tmp/baseline-news.json
+          CURRENT_INVENTORY_JSON: /tmp/current-news.json
+          CHANGED_FILES_PATH: /tmp/pr-changed-files.txt
+          JULES_STATUS: ${{ steps.jules.outputs.status }}
+          JULES_SESSION_URL: ${{ steps.jules.outputs.session_url }}
+          PR_URL: ${{ steps.jules.outputs.pr_url }}
+          PR_NUMBER: ${{ steps.jules.outputs.pr_number }}
+          PR_TITLE: ${{ steps.verify_merge.outputs.pr_title || steps.jules.outputs.pr_title }}
+          VALIDATE_STATUS: ${{ steps.verify_merge.outputs.validate_status || 'skipped' }}
+          BUILD_STATUS: ${{ steps.verify_merge.outputs.build_status || 'skipped' }}
+          MERGE_STATUS: ${{ steps.verify_merge.outputs.merge_status || (steps.jules.outputs.pr_created == 'true' && 'skipped' || 'none') }}
+          ERROR_MESSAGE: ${{ steps.verify_merge.outputs.error_message || steps.jules.outputs.error }}
+          CLOUDFLARE_PAGES_URL: ${{ vars.CLOUDFLARE_PAGES_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          RESEND_TO_EMAIL: ${{ secrets.RESEND_TO_EMAIL }}
+        run: |
+          if [ "${DRY_RUN}" = "true" ]; then
+            node scripts/notify-sync.mjs --dry-run
+          else
+            node scripts/notify-sync.mjs
+          fi

@@ -1,0 +1,158 @@
+---
+title: "小红书与 GitHub 刷屏实测：Claude Code + Cursor + OpenClaw + MCP 黄金工作流与五大翻车避坑"
+description: "Vibe Coding 与开源 Agent 爆火背后：拆解 Claude Code 终端代理、Cursor 局部精修、OpenClaw 自动化技能与 xiaohongshu-mcp 的真实分工，附可直接复制的配置清单与防烧钱、防封号避坑指南。"
+date: "2026-12-01"
+category: "开源生态"
+tags: ["小红书爆款", "Claude Code", "Cursor", "OpenClaw", "MCP", "AI 编程"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/xpzouying/xiaohongshu-mcp"
+sourceName: "小红书 AI 实测 · GitHub Trending"
+featured: true
+---
+
+最近半年打开小红书和 GitHub Trending，几乎满屏都是两个词：**“Vibe Coding（氛围编程）”** 和 **“全自动 AI Agent”**。一边是程序员晒出用 **Claude Code** 一晚上重构完整个老项目，另一边是自媒体博主拿 **OpenClaw** 接上 `xiaohongshu-mcp`，宣称“全自动写文案、配图、发笔记躺着起号”。
+
+但真按教程照抄之后，评论区画风立刻大变——有人 API 一夜烧掉几十美金，有人挂了十几个 MCP 把上下文撑爆导致模型直接“变傻”，还有人拿小红书大号裸跑自动化脚本，第二天直接喜提风控验证码。这篇内容把这四个顶流工具的**真实分工、可落地工作流**和**血泪避坑清单**一次说透。
+
+<Callout type="info" title="一句话理清四大神器怎么配合">
+**Claude Code** 是能直接跑终端、跑测试、管 Git 的“架构师大脑”；**Cursor** 是适合盯 Diff 和局部精修的“可视化手术台”；**MCP** 是连接数据库、浏览器和第三方平台的“通用 USB-C 插座”；**OpenClaw** 则是常驻后台跑定时任务与消息接管的“开源执行管家”。
+</Callout>
+
+## 别把它们当竞品：两套真正能落地的黄金组合
+
+很多新手踩的第一个坑，就是总想找一个工具把所有事全包了。实际上，真正在生产环境跑通的老玩家，基本都收敛到了下面两条分工明确的流水线：
+
+| 组合路线 | 核心工具栈 | 各自负责什么 | 适合人群 |
+| :--- | :--- | :--- | :--- |
+| **方案 A：全栈开发流** | **Claude Code + Cursor + 精选 MCP** | Claude Code 做全局重构、跑单测与 Git 提交；Cursor 负责前端样式微调与逐行 Diff 审查；MCP 接本地数据库与文档库 | 程序员、独立开发者、全栈接单 |
+| **方案 B：内容与业务自动化流** | **Claude Code / Cursor + OpenClaw + 平台 MCP / Skills** | OpenClaw 管后台 Cron 定时巡检与本地记忆；Claude/本地 Qwen3 生成结构化草稿；通过适配脚本或 MCP 做半自动同步与数据归档 | 自媒体运营、电商选品、个人效率极客 |
+
+> “小红书高赞避坑总结：把 AI 当‘实习生’用，你负责定规矩、看 Diff、按最终发布键，效率能翻 5 倍；把 AI 当‘无人驾驶’放养一整晚，第二天上班你得花两天给它擦屁股。”
+
+## 实测血泪总结：新手最容易栽的五大翻车坑
+
+### 1. MCP 传输协议对不上：拿 SSE 服务硬怼 OpenClaw 直接报错
+
+GitHub 上爆火的 `xiaohongshu-mcp` 等一批社区 MCP 服务，很多采用的是 **HTTP / SSE 持久化事件流**，而 OpenClaw 的原生架构更偏轻量函数调用与 **Skills 技能封装**。不少人直接把 JSON 配置拷进 OpenClaw，结果连不上或者半路断流。
+
+- **正确解法**：动手前先看项目 `README` 里的 `Compatible Clients` 列表。需要持久 SSE 连接的 MCP，优先直接挂载到 **Claude Code CLI**（`claude mcp add`）或 **Cursor**；如果一定要进 OpenClaw 跑定时任务，使用社区对应的 Wrapper Skill 或 HTTP 适配器脚本做一层桥接，不要硬连。
+
+### 2. 自动化脚本裸奔：大号直连触发平台风控与封号
+
+小红书这类强内容生态平台，对高频操作、无头浏览器指纹和异常异地登录的风控极其严格。用刚注册的新号或主力大号直接跑全自动点赞、评论、发笔记，轻则频繁弹滑块验证码和实名校验，重则直接限流封号。
+
+- **正确解法**：**永远只用测试小号验证流程**；优先采用“复用本地浏览器已登录 Cookie 态”的方式，不要每次执行都冷启动全新环境重新登录；而且把“最终点击发布”留给人工确认，只让 Agent 帮你完成选题抓取、排版和存草稿。
+
+### 3. Claude Code 放养烧钱与“静默破坏”
+
+Claude Code 的终端自治能力强得可怕，但也正因为强，放任它无边界重构很容易出现两种惨案：要么用按量 API 跑了一轮死循环修 Bug，醒来账户扣掉几十上百美金；要么它为了让你测试通过，顺手把断言条件改松了，或者漏掉了鉴权与 XSS 校验。
+
+- **正确解法**：高频开发直接上订阅制（**Pro $20/月** 轻度尝鲜，重度日用选 **Max $100/月** 或 **Ultra $200/月**，封顶不心疼）；在项目根目录写好严格的 `CLAUDE.md` 红线规则；每次合并前必须看 `git diff` 并跑一遍内置 `/code-review`。
+
+### 4. MCP 装满一屏幕：把大模型拖进“选择困难症”
+
+看到开源社区各种炫酷 MCP（查天气、刷新闻、操作 Notion、读微信、连 Figma）就一口气全装上？每多挂一个 MCP，它背后几十个 Tool Schema 都会白白吃掉你的**上下文窗口（Context Window）**，不仅每轮对话 Token 费翻倍，模型调用工具的准确率还会明显跳水。
+
+- **正确解法**：坚持**最小权限与按项目按需开启原则**。写代码仓库时只开 2–3 个刚需 MCP（如数据库只读、文档检索、浏览器调试），其他统统关掉。
+
+### 5. Windows 原生终端直接开干：路径与权限报错连环炸
+
+Claude Code 是典型的 Unix 风格终端工具，在 Windows 原生 CMD 或 PowerShell 下经常撞上 Node 路径、文件锁和 Shell 转义问题；本地编译 OpenClaw 或社区 MCP 仓库时，也经常因为漏掉编译产物找不到入口文件而启动失败。
+
+- **正确解法**：Windows 用户直接上 **WSL2 (Ubuntu)**，统一配好 Node.js 18+ 环境；克隆开源 MCP 或工具仓库后，先确认依赖版本并执行 `npm run build` 生成 `dist/` 目录再接入客户端。
+
+<Callout type="warn" title="安全底线：永远别把生产库写权限直接交给 Agent">
+给数据库 MCP 或 Shell 工具授权时，默认只给 **只读凭证（Read-Only）** 或本地开发库；所有涉及 `DROP`、生产发版、对外自动发送消息的动作，必须开启人工二次确认（Human-in-the-Loop）。
+</Callout>
+
+## 可直接复制：防翻车配置与接入模板
+
+下面给出两份实测最稳的基础配置——一份是放在项目根目录给 Claude Code 立规矩的 `CLAUDE.md`，另一份是精简版的 MCP 挂载命令与 JSON 清单：
+
+<Tabs items={['CLAUDE.md 省钱防翻车模板', 'MCP 精简挂载配置']}>
+<Tab value="CLAUDE.md 省钱防翻车模板">
+
+```markdown title="CLAUDE.md"
+# 项目协作红线（强制遵守）
+
+## 1. 修改范围控制
+- 动手改代码前，先用 3–5 行列出计划修改的文件清单，禁止顺手重构无关模块。
+- 严禁通过删除测试用例、放宽类型检查（如滥用 `any`）来让构建“假通过”。
+
+## 2. 验证与成本纪律
+- 优先运行定向单测（如 `npx vitest run path/to/file`），不要每改一行就跑全量 build。
+- 遇到同一报错连续尝试 2 次仍未解决时，立即停下汇报根因，禁止死循环重试。
+
+## 3. 安全边界
+- 严禁读取或输出 `.env` 密钥、浏览器 Cookie 或生产数据库凭证。
+- 涉及数据库迁移、删文件、推送远端分支前，必须暂停等待人工确认。
+```
+
+</Tab>
+<Tab value="MCP 精简挂载配置">
+
+```bash title="setup-mcp.sh"
+# 1. 在 WSL / macOS 下安装并检查 Claude Code
+npm install -g @anthropic-ai/claude-code
+claude --version
+
+# 2. 按需挂载单个 HTTP/SSE MCP（避免一股脑装十几个）
+claude mcp add --transport http local-docs http://127.0.0.1:18060/mcp
+
+# 3. 查看当前已激活的 MCP，不用的立刻 remove 省上下文
+claude mcp list
+```
+
+```json title=".mcp.json"
+{
+  "mcpServers": {
+    "filesystem-readonly": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./docs"]
+    },
+    "sqlite-dev": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-sqlite", "--db-path", "./dev.db"]
+    }
+  }
+}
+```
+
+</Tab>
+</Tabs>
+
+## 新手从零跑通的 4 步实操路线
+
+<Steps>
+<Step>
+### 先单点跑通 Claude Code + Cursor 双刀流
+不要第一天就上复杂的全自动多 Agent 编排。先用 Claude Code 在终端拆解需求、生成骨架并跑通测试，再切回 Cursor 看高亮 Diff、调细节样式，感受人机协作的节奏。
+</Step>
+<Step>
+### 写好一份 30 行以内的 `CLAUDE.md`
+把你的技术栈、包管理器、测试命令和禁止触碰的目录写清楚。这一步花 5 分钟，后面能省下至少一半的返工 Token。
+</Step>
+<Step>
+### 每次只加 1 个 MCP，测稳了再加第二个
+优先从低风险只读场景入手（例如查本地文档、查测试库、读 GitHub Issue），确认上下文不臃肿、工具调用不乱飘，再逐步扩展。
+</Step>
+<Step>
+### 本地隐私与高频杂活分流给 OpenClaw + Ollama
+如果需要在本地 7×24 小时跑定时巡检、消息提醒或私人笔记整理，再引入 OpenClaw，并将后台推理后端指向本地 Ollama 的 `qwen3:14b` 或 `qwen3:30b-a3b`，做到零额外 API 费。
+</Step>
+</Steps>
+
+## 延伸阅读
+
+<Cards>
+  <Card
+    title="DeepSeek V4、Claude 5.5、GPT-5 与 Qwen3 选型终极横评"
+    description="给 Claude Code 与 OpenClaw 选对底层大脑：看懂各家最新缓存计费与代码能力差距。"
+    href="/news/2026-12-02-flagship-llm-showdown-deepseek-claude-gemini-qwen"
+  />
+  <Card
+    title="RTX 5090D vs Mac mini M4 Pro 本地跑大模型选购实测"
+    description="想给 OpenClaw 和本地 Agent 配一台 24 小时不关机的桌面节点？先看这篇硬件横评。"
+    href="/news/2026-11-30-rtx-5090d-vs-mac-mini-m4-pro-local-llm-guide"
+  />
+</Cards>

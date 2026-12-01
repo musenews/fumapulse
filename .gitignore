@@ -1,0 +1,24 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js & Fumadocs generated artifacts
+/.next/
+/out/
+/.source/
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment & OS
+.env
+.env*.local
+.DS_Store
+*.pem
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
