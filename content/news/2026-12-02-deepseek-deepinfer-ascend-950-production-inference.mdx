@@ -1,0 +1,143 @@
+---
+title: "DeepSeek 把线上推理引擎开源了：DeepInfer 昇腾 950 首字 277ms、单流 138 Tokens/s，国产算力的账这次算到明面上"
+description: "12 月 1 日晚 DeepSeek 正式开源支撑 V4.1 Flash 大规模线上服务的推理框架 DeepInfer，公布昇腾 950 真实生产数据：98K 输入下 P50 首字时延 277ms、每卡每小时收入约 118 元。本文拆清开源边界、架构取舍与可直接复现的部署命令。"
+date: "2026-12-02"
+category: "芯片与算力"
+tags: ["DeepSeek", "DeepInfer", "华为昇腾", "国产算力", "推理优化", "开源"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/deepseek-ai/DeepInfer"
+sourceName: "DeepSeek GitHub 官方仓库 · 部署 Q&A"
+featured: true
+---
+
+12 月 1 日晚，DeepSeek 宣布正式开源 **DeepInfer** 在华为昇腾平台上的生产级推理代码。这次放出来的不是玩具 Demo，而是官方自述“支撑 DeepSeek 大规模生产服务”的高性能推理框架——也就是每天承接 **DeepSeek V4.1 Flash** 真实用户流量的那套引擎。
+
+社区热度可以作个注脚：知乎热榜 12 月 1 日（08:09 快照）上，“DeepSeek V4.1 Pro 的参数和能力会不会超过 Kimi K3”已有 97 万热度，DeepSeek 相关话题本就是当天科技区的高热议题；当晚 DeepInfer 开源后，IT 之家、新京报贝壳财经、凤凰网科技等均在 12 月 1 日晚间跟进报道。热度归热度，下面所有性能数字只认一手来源：DeepSeek 官方仓库 README、官方《推理部署 Q&A》与官方披露的线上运行数据，并逐项标注口径。
+
+<Callout type="info" title="核心结论速览">
+DeepInfer 已在 GitHub 以 **Apache 2.0** 开源，支持 **DeepSeek-V4.1-Flash**，硬件覆盖 **英伟达 SM100 GPU** 与 **aarch64 主机 + 华为昇腾 950 NPU**。昇腾 950DT-PC16 UBL128 线上数据（DeepSeek 官方披露）：平均输入约 98K Tokens 时 **P50 首字时延 277ms**、单流输出约 **138 Tokens/s**、按闲时价折合 **每卡每小时收入约 118 元**。但请注意：本次开源提供的是**离线推理**与核心引擎，完整的在线服务仍缺 KV Cache 系统与负载均衡等组件——这是全文最重要的避坑点。
+</Callout>
+
+## 线上生产数据：先把账算清楚
+
+DeepSeek 在部署 Q&A 中披露，单个集群目前每天服务 **155 万亿 Tokens**。以下为官方公布的真实线上运行数据（非第三方复测，引用时请保留这一口径）：
+
+| 指标 | 昇腾 950DT-PC16 UBL128（官方披露） | 说明 |
+| :--- | :---: | :--- |
+| 平均输入长度 | 约 98K Tokens（细项披露为 98.44K） | 长上下文真实流量，非短问答刷分 |
+| P50 首字时延（TTFT） | **277 ms** | 中位数口径，尾部时延未在本次披露中给出 |
+| 单流输出速度 | **约 138 Tokens/s**（细项 137.9） | 单用户流式速度 |
+| Prefill 吞吐（每卡满载） | 26.03K tps（不含缓存命中）/ 929.6K tps（含缓存命中） | 两者差距全部来自前缀缓存复用 |
+| 平均输入缓存命中率 | **97.20%** | 这是低时延与低成本的真正来源 |
+| 每卡每小时收入（闲时价） | **约 118 元**（Q&A 口径 US$17.6 / 加速卡·小时） | 同口径 SM100 为 US$47.5 / 加速卡·小时 |
+
+两点必须说透：
+
+- **97.2% 的缓存命中率是整套系统的命门。** 含缓存的 Prefill 吞吐是不含缓存的约 35 倍。换句话说，DeepInfer 的经济性高度依赖超长 KV Cache 保留与前缀复用；你的业务若是低复用、短上下文、一次性请求，复现不出这组数字。
+- **国产卡与 SM100 的单位收入差距仍在。** 按官方 Q&A 同口径，昇腾 950DT 为 US$17.6/卡·小时，SM100 为 US$47.5/卡·小时，约 2.7 倍差距。DeepSeek 的表述是“全球第一梯队的低延迟和经济性”——这是**厂商口径**；更准确的读法是：国产算力已能在真实大规模业务里跑出可商用的时延与收入，但单卡产出与英伟达旗舰仍有距离，靠的是可获得性、成本与系统优化补齐。
+
+## 开源了什么、没开源什么
+
+这是最容易被标题误导的部分。README 与 Q&A 写得很直白：
+
+| 范畴 | 本次开源状态 | 细节 |
+| :--- | :---: | :--- |
+| 推理引擎核心 | ✅ 已开源 | 优化算子（FlashMLA、DeepGEMM、DeepEP、TileKernels、DeepSelect 等）、模型与采样运行时 |
+| 并行策略 | ✅ 已开源 | Attention DP / balanced CP、MoE EP + EPLB |
+| 投机解码 | ✅ 已开源 | DSpark + 置信度调度验证，草稿长度默认 5 |
+| 结构化输出 | ✅ 已开源 | 约束为正则 / JSON Schema / EBNF 语法 |
+| 确定性采样 | ✅ 已开源 | Batch-invariant 推理 + 固定 seq_seed 可复现 |
+| 离线推理示例 | ✅ 已开源 | `examples/offline_inference.py`，默认 EP=8 |
+| KV Cache 系统 | ❌ 未包含 | README 明列为“完整推理服务所需、但本次未包含”；Q&A 称其与内部基础设施强耦合，尚未完全开源 |
+| Prefill/Decode 分离的完整服务层 | ⚠️ 部分 | 引擎侧大部分功能已实现，但在线编排需自建 |
+| 数据并行负载均衡 | ❌ 未包含 | Prefill / Decode / 视觉编码器 / EP 四类负载均衡器均需自行实现或替代 |
+| 配套组件 | ✅ 已开源 | 同步开源 **deepseek-recipe**，负责 API 协议与 Token 序列编解码，与官方 API 行为对齐 |
+
+<Callout type="warn" title="避坑提醒：别把离线引擎当在线服务">
+1. **本次版本提供离线推理**。想直接拿它顶替 vLLM/SGLang 上线对外服务，你还得自己补 KV Cache 存储、请求调度与负载均衡——官方线上系统能达到约“完美均衡离线基准的 80%”，靠的正是这套未开源的调度层。
+2. **当前仅支持 DeepSeek-V4.1-Flash 一个模型**。指望它今天就跑 Qwen3、Llama 或自家微调模型的团队，先看清支持列表。
+3. **最小高效部署单元并不小**。Q&A 原话：1P+1D 可部署，但推荐 Decode 配置为 EP64 起步，最小高效单元约为 **64 卡 Prefill + 64 卡 Decode**。单机 8 卡能跑通离线示例，不等于能复现线上吞吐。
+</Callout>
+
+## 架构取舍：为什么这套系统快
+
+### E/P/D 分离 + Wide-EP
+
+官方系统采用视觉编码器 / Prefill / Decode 分离部署（E/P/D disaggregation），让首字时延（TTFT）与逐字时延（TBT）可独立优化。并行策略的选择非常克制：
+
+- **Prefill：EP2–8 / DP2–8，用显存允许的最小 EP/DP。** 理由是 Prefill 每专家批大小已足够，小组更利于负载均衡并减少 NVLink 流量。
+- **Decode：EP64–128 / DP64–128（Wide-EP），用硬件允许的最大 EP/DP。** Wide-EP 显著降低 MoE 专家部分的每步访存量，配合 EPLB 抬升 TPS。
+- **不用 TP、暂不用 CP。** 官方实测 CP 端到端慢至多约 5%，且会恶化专家并行均衡；TP 通信开销大，模型放得下、时延达标时不用。
+
+EPLB（专家并行负载均衡）的可复用参数也直接写在 Q&A 里：Prefill 侧每卡从 4 个冗余专家起步、100 步统计窗口、每 1000 步重分配，实测 `moe_lb`（最慢 rank / 均值）为 1.074（EP4DP4）/ 1.045（EP2DP2）；Decode 侧每卡从 1 个冗余专家起步、1000 步窗口、每 10000 步重分配，`moe_lb` 为 1.090。做 MoE 部署的团队可以直接拿这组数当调参起点。
+
+### KV Cache 保留 72 小时以上
+
+系统设计目标之一是 **KV Cache 保留超过 72 小时**，用存储换重复 Prefill 计算。分页块 KV Cache 存在专用 3FS 分布式存储集群上（10+2 纠删码），官方推荐的单台存储服务器配置为 20 × 30.73TB SSD、至少 40GB/s 读与 5GB/s 写，逻辑容量约每 GPU 14.4TB。这解释了 97.2% 命中率的来源，也提醒后来者：**想复制这套经济性，先准备好存储集群的预算**。
+
+### 两个值得抄的引擎细节
+
+- **DSpark 投机解码**：用草稿 Token + 置信度估计调度验证，`DEEPINFER_ENABLE_MTP_VARLEN=1` 开启，`DEEPINFER_USE_NEXTN_DECODE` 控制最大草稿长度（默认 5）。
+- **SWA 有界回放**：Decoder 侧只回放有界后缀以削减 Prefill 工作量，V4.1 默认设置为 `DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=compact`、`DEEPINFER_YOCO_PREFILL_KEEP_TOKENS=140`，保留后缀须覆盖 SWA 窗口加最大回溯长度。
+
+## 拿来即用：构建与离线推理命令
+
+环境门槛先说清：Linux、GCC ≥ 13.0、Python 3.12；英伟达平台需 CUDA ≥ 13.2，昇腾平台需 CANN 9.3。构建前先准备一个空的 Python 3.12 环境。
+
+```bash title="deepinfer-quickstart.sh"
+# 1. 克隆官方仓库（Apache 2.0）
+git clone https://github.com/deepseek-ai/DeepInfer.git
+cd DeepInfer
+
+# 2. 构建：昇腾平台用 ascend，英伟达平台用 nvidia
+#    该变量需在运行 DeepInfer 的环境中保持导出
+export DEEPINFER_ACCELERATOR=ascend
+./build.sh
+
+# 3. 离线推理：默认权重 deepseek-ai/DeepSeek-V4.1-Flash-1017
+#    首次运行自动下载至 Hugging Face 缓存；离线环境可指定本地目录
+export DEEPINFER_HF_MODEL_DIR=/path/to/DeepSeek-V4.1-Flash-1017
+python examples/offline_inference.py --ep 8
+
+# 4. 长上下文压测：每样本 16389 输入 / 4096 输出 Token
+python examples/offline_inference.py --ep 8 --long_context
+```
+
+需要可复现结果时，用官方给出的确定性组合（注意与投机解码互斥）：
+
+```bash title="deterministic-sampling.env"
+# Batch-invariant：不同批组成下结果一致
+DEEPINFER_BATCH_INVARIANT=1
+# 确定性采样：同时关闭 MTP 变长草稿，并在 SamplingParams 传固定 seq_seed
+DEEPINFER_ENABLE_MTP_VARLEN=0
+# 开启 DSpark 投机解码时则反过来：
+# DEEPINFER_ENABLE_MTP_VARLEN=1
+# DEEPINFER_USE_NEXTN_DECODE=5
+```
+
+结构化输出通过 `SamplingParams` 的 `so_args={"schema_type": ..., "schema": ...}` 约束为正则、JSON Schema 或 EBNF 语法，官方示例在 `examples/_structured_output.py`，做 Agent 工具调用的团队可以直接对照改。
+
+还有一个对比基准的口径坑：README 的性能图里，SM100 基准用 4 卡做 Prefill、64 卡做 Decode；昇腾 950 基准用 8 卡做 Prefill、64 卡做 Decode，均在单个 scale-up 域内。**两边 Prefill 卡数不同，直接比图上的绝对吞吐会误判**，复现时请用 `examples/README.md` 的 sweep 指令在同等卡数下重测。
+
+## 这件事对国产算力意味着什么
+
+把情绪滤镜摘掉，这次开源的实际分量有三层：
+
+1. **可验证的生产证据。** 不是实验室跑分，而是 155 万亿 Token/日量级的线上系统把引擎代码、并行策略、EPLB 参数、存储配置全部摊开，后来者第一次能逐项核对“国产卡跑大模型服务到底差在哪、补在哪”。
+2. **补齐的是软件栈，不是芯片本身。** 算子、通信、内存管理、调度——这些恰是国产算力过去最常被诟病的“能跑但跑不满”环节。DeepInfer 的价值在于把优化经验变成可 fork 的代码，未来 DeepSeek 新模型的推理代码也承诺继续在此开源。
+3. **边界同样清楚。** KV Cache 与负载均衡未开源、单卡收入仍约为 SM100 的三分之一强、最小高效单元是百卡级——这是一套给规模化服务商的武器，不是给个人玩家的省钱神器。个人与中小团队的现实路径，仍是先用好 API 与本地小模型，把 DeepInfer 当作架构教科书和选型参照。
+
+## 延伸阅读
+
+<Cards>
+  <Card
+    title="四大主力大模型横评：DeepSeek V4、Claude 5.5、GPT-5 与 Qwen3 到底怎么选？"
+    description="DeepInfer 背后的 V4.1 Flash 在 API 侧是什么价位、缓存折扣怎么吃？看真实价格与账单避坑全表。"
+    href="/news/2026-12-02-flagship-llm-showdown-deepseek-claude-gemini-qwen"
+  />
+  <Card
+    title="RTX 5090D / 5080 vs Mac mini M4 Pro：本地跑大模型到底怎么买最值？"
+    description="百卡级生产推理离普通人很远，预算有限的本地部署该怎么选卡？看显存带宽与到手价实测。"
+    href="/news/2026-11-30-rtx-5090d-vs-mac-mini-m4-pro-local-llm-guide"
+  />
+</Cards>

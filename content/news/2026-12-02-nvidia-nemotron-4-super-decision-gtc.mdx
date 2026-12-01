@@ -1,0 +1,218 @@
+---
+title: "英伟达 GTC 华盛顿发布 Nemotron 4：Super 号称 5 倍吞吐、8B 决策模型本月先行，开放权重 Agent 军备竞赛怎么跟？"
+description: "12 月 1 日英伟达在 GTC 华盛顿公布开放模型家族 Nemotron 4，Super 将于 2027 年初首发，8B 决策模型 Nemotron 3.5 Decision 本月中旬先行。本文拆清各型号时间表、5 倍吞吐的口径边界，并给出今天就能落地的决策路由与吞吐评测代码。"
+date: "2026-12-02"
+category: "基础模型"
+tags: ["NVIDIA", "Nemotron 4", "开放权重", "AI Agent", "GTC", "模型路由"]
+readingTime: "7 分钟"
+sourceUrl: "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+sourceName: "NVIDIA Newsroom 官方新闻稿"
+featured: false
+---
+
+12 月 1 日，英伟达在 **GTC 华盛顿**集中公布新一代开放模型：面向长程编码与知识工作 Agent 的 **Nemotron 4** 家族、首个决策模型 **Nemotron 3.5 Decision**，以及 CodonFM 5B、Kumo、GR00T 2、Alpamayo 2 Edge 等垂直模型和一套 Model Risk Bench 风险评测框架。
+
+先把最容易误读的一点钉死：**这是发布会预告，不是现货上架。** 旗舰 Nemotron 4 Super 要到 2027 年初才首发，权重今天下载不到；真正能在 12 月内摸到的，是 8B 的决策模型与几个已上线的垂直模型。下面所有数字均来自英伟达官方新闻稿，厂商口径会逐项标注，未公布的参数与价格一律写“未公布”，不替厂商脑补。
+
+<Callout type="info" title="核心结论速览">
+**Nemotron 4 Super** 将于 2027 年初首发，英伟达宣称在编码、数学与多语言基准上实现**最高 5 倍吞吐**（厂商口径，未公布对比基线与逐项跑分）；**Nemotron 3.5 Decision** 为 8B 紧凑决策模型，**12 月中旬**发布，可后训练、开放权重；**CodonFM 5B 与 Alpamayo 2 Edge 现已可用**，GR00T 2 早期访问即将开启。对开发者最实际的动作不是等 Super，而是先把“小模型做决策、大模型做执行”的路由架构搭好——本文末尾给出可直接复用的路由与评测代码。
+</Callout>
+
+## 发布全景：一张表看清时间表
+
+| 模型 / 工具 | 定位 | 已公布规格 | 可用时间（官方口径） |
+| :--- | :--- | :--- | :--- |
+| **Nemotron 4 Super** | 长程编码与企业知识工作 Agent 主力 | 开放多模态、新架构；参数量与上下文长度未公布 | **2027 年初首发** |
+| Nemotron 4 Ultra | 复杂高阶规划档 | 规模最大、运行成本更高；细项未公布 | Super 之后，月份未公布 |
+| Nemotron 4 Lightning | 大批量标准化常规任务档 | 成本最低档；细项未公布 | Super 之后，月份未公布 |
+| **Nemotron 3.5 Decision** | Agent 路由与业务判断的决策模型 | **8B 参数**，可后训练，开放权重 | **12 月中旬** |
+| CodonFM 5B | 数字生物 / 精准医疗 | 5B，较上一代 1B 放大 5 倍，经 BioNeMo 提供 | **现已可用** |
+| Kumo Transaction 等 | 表格数据预测（风控、推荐、需求预测） | Kumo Engine 库已在 GitHub | 本周内 |
+| GR00T 2 | 机器人世界动作模型（基于 Cosmos） | 官方评测：三类玩具装配成功率至少 97%（无推理 Agent 时 71–84%） | 早期访问即将开启 |
+| Alpamayo 2 Edge | 工业车辆 / 人形 / 四足机器人自主移动 | **2B 参数**，含 MoE 训练配方与学习型路由器 | **现已可用**，机器人变体本周内 |
+| Model Risk Bench | 模型风险评测框架 | 覆盖网络安全、数据保护、内容、人机交互与偏见 | 已发布框架 |
+
+官方 Availability 一节还确认：英伟达开放模型可经 Hugging Face、OpenRouter 等平台获取，定制模型可部署为 **NVIDIA NIM** 微服务（含 Red Hat AI Factory 等企业平台）。价格方面，新闻稿未公布任何 API 定价——谁现在给你报 Nemotron 4 的单价，谁就是在编。
+
+## “5 倍吞吐”到底是什么口径
+
+新闻稿的原话是：Nemotron 4 Super “achieves up to 5x higher throughput across coding, math and multilingual benchmarks”，新架构“在上下文变长时保持 Agent 运行速度、每张 GPU 服务更多用户”。读这句话要注意三层边界：
+
+- **“up to”是上限，不是均值。** 5 倍是最佳情形的宣称值，真实业务能拿到多少取决于上下文长度、批大小与硬件，须等权重发布后第三方复测。
+- **对比基线未点名。** 稿中没有写清是相对上一代 Nemotron、相对同级竞品还是相对某种特定配置，也没有逐项跑分表。参数量、上下文窗口、许可证细项同样未公布。
+- **“60% 精度提升、3 倍推理加速”是另一笔账。** 新闻稿称 CrowdStrike、微软、Rockwell Automation、Salesforce 等伙伴用自有数据后训练 Nemotron 模型后，报告了最高 60% 的精度提升与最高 3 倍推理加速。这是**伙伴在既有 Nemotron 模型上的后训练报告**，不是 Nemotron 4 Super 本身的实测结论，引用时切勿张冠李戴。
+
+换句话说，今天对 Super 能下的结论只有一句：**英伟达把开放模型的竞争轴从“参数与跑分”挪到了“长程 Agent 的单位 GPU 产出”**。这条轴是否成立，要看 2027 年初权重落地后的独立评测。同期社区对开放权重的关注度并不低——GitHub Trending 12 月 1 日榜单上，编码 Agent 编排工具 stablyai/orca 单日新增约 2,150 stars 居首（GhTrends.dev 统计口径），开发者用脚投票的方向正是“多 Agent 编排 + 成本控制”，与 Nemotron 4 的定位叙事互相印证。
+
+## 真正的主角可能是 8B 决策模型
+
+如果只看“12 月能用什么”，**Nemotron 3.5 Decision** 才是本轮发布里最该盯的型号。它是 Nemotron 家族首个决策模型：8B 参数，专做“在定义好的选项里快速、准确地做选择”——文档/工单分类、选哪个模型或工具、判断某个动作是否满足既定标准，以及何时把难题升级给更大的模型或真人。
+
+这正好补上当下 Agent 系统最烧钱的环节：很多团队把每一步判断都丢给旗舰大模型，账单贵、延迟高、还不稳定。决策模型的打法是反过来的：
+
+- **小模型高频判断，大模型低频攻坚。** 分类、路由、合规预检这类结构化决策走 8B 本地模型，复杂推理才升级。
+- **可后训练。** 官方明确支持用自有工作流样本后训练，开放权重可本地或云端部署，版本与数据处理自控。
+- **系统而非单模。** 官方表述是“in a system of models”——决策模型是模型系统的调度员，不是聊天机器人。
+
+联盟阵容也值得留意：Nemotron 4 由 Nemotron Coalition 的数据集、Agent 轨迹、训练环境与领域经验共同开发，伙伴包括 Baseten、H Company、Mistral、NAVER、Nous Research、Perplexity，新加入的网络安全伙伴有 Reversing Labs 与 Veracode，软件与数据伙伴新增 Applied Compute、Cartesia、Cognition、Databricks、Inferact、RadixArk。这意味着这代模型的训练数据里，编码 Agent 轨迹与安全任务的权重会明显高于上一代——对企业选型的含义是：**它可能更擅长“干活”，但也更需要你用自己的业务集做验收**，这正是 Model Risk Bench 想解决的问题：用统一框架评估网络安全、数据保护、内容、人机交互与偏见风险，后训练缓解后再复测。
+
+<Callout type="warn" title="避坑提醒：等权重之前别先交钱">
+1. **Super 现在买不到、也下不到。** 任何声称“已上线 Nemotron 4 Super API”的第三方页面，在英伟达官方渠道（Hugging Face / OpenRouter / NIM）出现权重之前都应视为不可信。
+2. **别用 5 倍吞吐做容量规划。** 官方未公布基线与硬件条件，容量与成本测算必须等独立复测；现阶段最多把它当作“架构目标”写入选型备忘录。
+3. **开放权重 ≠ 免评测。** 决策模型要后训练才贴合业务，路由阈值、升级策略、误判兜底都得自己测；Model Risk Bench 给的是框架，不是免检章。
+</Callout>
+
+## 拿来即用：决策路由 + 吞吐评测代码
+
+下面这套代码今天就能跑：路由层对接任何 OpenAI 兼容端点（现阶段可用现有 Nemotron 或其他小模型顶替，12 月中旬 Decision 权重发布后替换 `model` 即可），并附带一个吞吐评测脚本，等 Super 上线后用同一把尺子验“5 倍”。
+
+<Tabs items={['决策路由 (Python)', '吞吐评测 (Python)']}>
+<Tab value="决策路由 (Python)">
+
+```python title="decision-router.py"
+"""小模型做决策、大模型做执行：可后训练决策模型的路由骨架。
+
+现阶段把 DECISION_MODEL 指向任意 OpenAI 兼容的小模型端点即可跑通；
+Nemotron 3.5 Decision 权重发布后，替换为官方模型 ID 并用业务样本后训练。
+"""
+import json
+import os
+import urllib.request
+
+DECISION_ENDPOINT = os.getenv("DECISION_ENDPOINT", "http://127.0.0.1:8000/v1/chat/completions")
+DECISION_MODEL = os.getenv("DECISION_MODEL", "nemotron-3.5-decision")  # 权重未发布前用现有小模型顶替
+ESCALATE_CONFIDENCE = 0.72  # 低于此置信度则升级到大模型或人工
+
+ROUTES = {
+    "classify_ticket": "small",
+    "pick_tool": "small",
+    "policy_check": "small",
+    "complex_reasoning": "large",
+    "code_refactor": "large",
+}
+
+
+def decide(task: str, payload: dict) -> dict:
+    """返回 {route, confidence, escalate}；解析失败时安全升级，绝不静默放行。"""
+    body = {
+        "model": DECISION_MODEL,
+        "temperature": 0,
+        "messages": [
+            {"role": "system", "content": "你是决策模型。只输出 JSON：{\"route\": str, \"confidence\": float}，不要解释。"},
+            {"role": "user", "content": json.dumps({"task": task, "payload": payload}, ensure_ascii=False)},
+        ],
+    }
+    req = urllib.request.Request(
+        DECISION_ENDPOINT,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            content = json.loads(resp.read())["choices"][0]["message"]["content"]
+        result = json.loads(content)
+        route = result["route"] if result["route"] in ROUTES else "complex_reasoning"
+        confidence = float(result["confidence"])
+    except Exception:
+        return {"route": "complex_reasoning", "confidence": 0.0, "escalate": True}
+    return {
+        "route": route,
+        "confidence": confidence,
+        "escalate": confidence < ESCALATE_CONFIDENCE or ROUTES[route] == "large",
+    }
+
+
+if __name__ == "__main__":
+    print(decide("classify_ticket", {"text": "发票抬头写错了，怎么重开？"}))
+    print(decide("code_refactor", {"files": 14, "summary": "支付模块跨文件重构"}))
+```
+
+</Tab>
+<Tab value="吞吐评测 (Python)">
+
+```python title="throughput-bench.py"
+"""同一把尺子测所有模型：输出 tokens/s 与首字时延，拒绝只看厂商宣称值。
+
+用法：对每个候选端点各跑一遍，比较 p50 TTFT 与平均输出吞吐。
+等 Nemotron 4 Super 权重发布后，用完全相同的提示集与并发复测“5 倍”宣称。
+"""
+import json
+import statistics
+import time
+import urllib.request
+
+PROMPTS = [
+    "用 Python 实现一个带重试与退避的 HTTP 客户端，附单元测试。",
+    "总结这段财报要点并列出三个风险信号：" + "营收同比增长 12%，毛利率承压。" * 40,
+    "把下面的 SQL 改写为窗口函数版本并解释执行计划差异。",
+]
+
+
+def bench(endpoint: str, model: str, rounds: int = 3) -> dict:
+    ttfts, speeds = [], []
+    for _ in range(rounds):
+        for prompt in PROMPTS:
+            body = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": False}
+            req = urllib.request.Request(
+                endpoint,
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            start = time.perf_counter()
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                data = json.loads(resp.read())
+            elapsed = time.perf_counter() - start
+            out_tokens = data.get("usage", {}).get("completion_tokens", 0)
+            if out_tokens:
+                speeds.append(out_tokens / elapsed)
+                ttfts.append(elapsed)  # 非流式近似；严谨 TTFT 请改流式首包计时
+    return {
+        "model": model,
+        "median_latency_s": round(statistics.median(ttfts), 3) if ttfts else None,
+        "mean_tok_per_s": round(statistics.mean(speeds), 1) if speeds else None,
+        "samples": len(speeds),
+    }
+
+
+if __name__ == "__main__":
+    for name, ep, mdl in [
+        ("baseline", "http://127.0.0.1:8000/v1/chat/completions", "your-current-model"),
+        # ("nemotron-4-super", "<权重发布后的官方端点>", "<官方模型 ID>"),
+    ]:
+        print(name, bench(ep, mdl))
+```
+
+</Tab>
+</Tabs>
+
+## 跟进清单：接下来盯什么
+
+<Steps>
+<Step>
+### 12 月中旬：Decision 权重与许可证
+权重落地后第一件事不是跑 Demo，而是用你自己的工单/路由样本测三件事：分类准确率、低置信升级率、后训练前后差异。8B 模型本地部署的显存与延迟也一并实测，别只看新闻稿的“compact”。
+</Step>
+<Step>
+### 2027 年初：Super 的独立复测
+权重、模型卡与许可证齐了之后，用上文的评测脚本在固定提示集、固定并发、固定硬件上复测吞吐与长上下文表现，并与现役主力（如 Qwen3 系列、DeepSeek V4 系列）同台对比——那时再谈替换。
+</Step>
+<Step>
+### 企业侧：把 Model Risk Bench 接进验收流程
+网络安全、数据保护、内容、人机交互、偏见五类风险逐项过一遍，后训练缓解后复测留档。开放权重给了你改模型的自由，也把合规责任一并交给了你。
+</Step>
+</Steps>
+
+## 延伸阅读
+
+<Cards>
+  <Card
+    title="四大主力大模型横评：DeepSeek V4、Claude 5.5、GPT-5 与 Qwen3 到底怎么选？"
+    description="Nemotron 4 要挑战的现役主力长什么样？看真实 API 价格、缓存折扣与选型避坑全表。"
+    href="/news/2026-12-02-flagship-llm-showdown-deepseek-claude-gemini-qwen"
+  />
+  <Card
+    title="Claude Code + Cursor + OpenClaw + MCP 黄金工作流与五大翻车避坑"
+    description="决策路由最终要接进真实工作流：看多 Agent 编排的实测分工与防烧钱配置。"
+    href="/news/2026-12-01-claude-code-cursor-openclaw-mcp-workflow-pitfalls"
+  />
+</Cards>
