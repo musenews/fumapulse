@@ -1,0 +1,128 @@
+---
+title: "知乎热议：DeepSeek 重兵狂招“办公 Agent”与 CUA，连 JD 都写明要会 Vibe Coding！附 OpenCode + Superpowers + browser-use 零门槛抄作业"
+description: "2026 年末 DeepSeek 在杭州与北京大规模招募办公 Agent 与电脑操作智能体（CUA）团队，明确把 Vibe Coding 写进岗位要求；同期 GitHub 爆火的 OpenCode + Superpowers + browser-use 正通过 SKILL.md 把“替人干活的 AI 电脑代理”卷到人人可用。"
+date: "2026-12-02"
+category: "开源生态"
+tags: ["知乎热议", "DeepSeek", "CUA", "OpenCode", "Superpowers", "browser-use", "Agent Skills"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/browser-use/browser-use"
+sourceName: "知乎科技热榜 · GitHub Trending"
+featured: false
+---
+
+2026 年 11 月底至 12 月初，一条来自**深度求索（DeepSeek）**的招聘动态在知乎科技区和程序员圈瞬间刷屏：DeepSeek 正在杭州、北京两地大规模招募**办公 Agent（Office Agent）**与 **Computer Use Agent（CUA，电脑操作智能体）**方向的全职及实习生，涵盖 Agent 数据策略产品经理、多维度评测与核心研发岗位。
+
+真正让知乎高赞评论区炸锅的，不是大厂又招人了，而是 JD 里白纸黑字写下的两行信号：**一边死磕 Word / PPT / Excel 专业办公交付物与真实桌面 GUI 操控，另一边直接把“精通 Prompt Engineering 与 Vibe Coding（氛围编程）”列成了通用硬性要求。**
+
+<Callout type="info" title="核心信号一句话看懂">
+2026 年底，顶级模型厂的竞争主战场已经从“刷数学和代码跑分榜”彻底切向**“谁的 AI 真能接管鼠标键盘、做出老板直接能用的 PPT/Excel 并跑通跨软件流程”**。哪怕不等大厂闭源产品，今天用 GitHub 爆火的 **OpenCode + Superpowers + browser-use** 三件套，普通开发者 10 分钟就能在本地搭出一套同款模块化电脑代理。
+</Callout>
+
+## 一、拆解 DeepSeek 最新 Agent 招聘：大厂到底在押注什么？
+
+把 DeepSeek 这次放出的两条核心招聘线拆开看，你会发现它踩中的正是 2026 年底社区骂声最多、但商业价值最大的两块硬骨头：
+
+- **办公 Agent（Office Agent）**：不再满足于在对话框里吐一段 Markdown 文字，而是直接盯紧**文档（Word / Markdown）、演示文稿（PPT）、电子表格（Excel）**等真正要发给老板和客户的交付物，重点卷信息结构化表达与交互排版美学。
+- **Computer Use Agent（CUA）**：直接对标“让模型看懂屏幕、操作真实桌面软件和浏览器”的 GUI 代理路线，重点砸向**复杂软件工作流数据建设**和**多维度自动化评测（Eval）体系**。
+- **反常识的用人标准**：明确偏好深度重度用过主流 CUA / Browser Use 产品、对产出质量有洁癖、且熟练掌握 **Vibe Coding** 的实战派——换句话说，大厂自己都承认**“能把 AI 调教出稳定工程结果的人，比只会背八股文的人稀缺十倍”**。
+
+> “知乎高赞神评：去年大家还在争论 Agent 是不是伪需求，今年 DeepSeek 连招产品经理和评测都开始考 Vibe Coding 和 CUA 实操经验了——不会指挥 AI 干活，很快就像十年前不会用搜索引擎一样吃亏。”
+
+## 二、不想等闭源？GitHub 爆火三件套已经把 CUA 卷成模块化积木
+
+就在大厂重兵布局 CUA 的同时，GitHub Trending 与 Hacker News 开发者圈已经摸索出一条极简、低成本的开源替代路线：**不再堆砌臃肿的单体巨无霸 Agent，而是用统一的 `SKILL.md`（Agent Skills 技能标准）把“底座 + 工程脑子 + 浏览器手脚”解耦拼装。**
+
+目前社区实测口碑最炸裂的黄金铁三角就是 **`OpenCode` + `obra/superpowers` + `browser-use`**：
+
+| 开源组件 | 核心角色 | 解决的实际痛点 | 适合人群 |
+| :--- | :--- | :--- | :--- |
+| **[OpenCode](https://github.com/anomalyco/opencode)** | **开源 AI 编程代理底座（CLI / TUI）** | 开源版 Claude Code 替代，**不锁死单一模型商**（可自由切 DeepSeek / Claude / Gemini / 本地 Qwen3），原生支持 MCP 与 Agent Skills | 想摆脱高价单一订阅的开发者 |
+| **[obra/superpowers](https://github.com/obra/superpowers)** | **工程规范与方法论技能包（`SKILL.md`）** | 治好 AI “拿到需求就瞎改一通”的毛病，强制先 `brainstorming` 厘清边界、写计划再 TDD 测试驱动落地 | 经常被 AI 改出一堆隐蔽 Bug 的团队 |
+| **[browser-use](https://github.com/browser-use/browser-use)** | **浏览器操控技能与视觉执行引擎** | 给终端里的 AI 装上“眼睛和鼠标”，通过 CDP / 无头浏览器或云浏览器自主点击、填表、截图回归测试与抓取网页 | 需要网页自动化测试、数据采集与跨站办公的人 |
+
+## 三、拿来即用：10 分钟拼出你的本地 CUA 工作流
+
+下面这套配置直接跑通 **OpenCode（接入低价 API 或本地模型）+ Superpowers（规范思考）+ browser-use（网页实操）** 闭环，实测比闭源月费方案省 70% 以上成本：
+
+<Tabs items={['快速安装与启动 (Bash)', '自定义 Agent Skill 模板 (SKILL.md)']}>
+<Tab value="快速安装与启动 (Bash)">
+
+```bash title="setup-cua-stack.sh"
+# 1. 安装开源终端代理底座 OpenCode（支持任意模型商与本地 Ollama）
+curl -fsSL https://opencode.ai/install | bash
+
+# 2. 安装 browser-use 浏览器操控引擎（Python 3.11+）
+uv pip install browser-use playwright
+playwright install chromium
+
+# 3. 在项目根目录初始化技能目录，接入 Superpowers 与 browser-use Skill
+mkdir -p .opencode/skills
+git clone --depth 1 https://github.com/obra/superpowers.git /tmp/superpowers
+cp -r /tmp/superpowers/skills/* .opencode/skills/
+
+# 4. 启动 OpenCode，直接下达跨代码 + 浏览器验证的闭环指令
+opencode
+```
+
+</Tab>
+<Tab value="自定义 Agent Skill 模板 (SKILL.md)">
+
+```markdown title=".opencode/skills/web-verify/SKILL.md"
+---
+name: web-verify
+description: 修改前端页面后，自动调用 browser-use 打开本地预览并检查控制台报错与移动端布局。
+---
+
+# 执行规范
+1. 启动本地服务后，使用 `browser-use` 打开目标 URL（桌面 1440x900 与手机 390x844）。
+2. 检查以下三项硬指标，任意一项失败必须退回修改代码：
+   - Console 报错数为 0，无 Hydration 警告；
+   - `document.documentElement.scrollWidth <= window.innerWidth`（零横向溢出）；
+   - 核心按钮与表单提交返回预期状态。
+3. 将验证结论与关键截图路径汇报给用户，不臆造未访问页面的内容。
+```
+
+</Tab>
+</Tabs>
+
+<Callout type="warn" title="实测三大翻车避坑提醒">
+1. **别一上来就挂满 20 个 Skill / MCP**：上下文里塞太多技能描述会让模型路由变钝、Token 暴涨；日常保持 3–5 个高频 Skill 按需触发最稳。
+2. **CUA 操控真实登录态浏览器务必隔离配置**：用独立的测试 Chrome Profile 跑 `browser-use`，不要把存满网银、主邮箱和主力社媒 Cookie 的日常浏览器直接交给无人值守脚本乱点。
+3. **复杂任务一定要先做 Eval 检查点**：参考知乎高赞的“人机协作共识”——先让 AI 出方案、人工拍板，再让它分步执行并跑自动化单测，千万别一口气黑盒托管一整个复杂重构。
+</Callout>
+
+## 四、给普通开发者与打工人的四步跟进路线
+
+<Steps>
+<Step>
+### 先把重复网页操作拆成可复用 Skill
+挑出你每周最烦的 1 件重复活（比如拉竞品价格表、跑页面回归验收、汇总日报），写成一份不到 30 行的 `SKILL.md`，比每次重新写 500 字 Prompt 稳定得多。
+</Step>
+<Step>
+### 给主力终端配一个低成本模型底座
+代码架构和难啃的 Bug 用顶级旗舰，日常 `browser-use` 网页巡检和文档整理分流给 DeepSeek 缓存或本地 Qwen3，单次任务成本压到几分钱。
+</Step>
+<Step>
+### 建立自己的最小验收闭环（Eval）
+只要 AI 动了代码或生成了表格/报告，就配一条硬校验命令（类型检查、Schema 校验、截图比对），把“肉眼抽查”变成机器兜底。
+</Step>
+<Step>
+### 盯紧大厂 CUA 评测集与开源权重动向
+DeepSeek 此次组建 CUA 与办公 Agent 团队后，后续极有可能放出对应的高质量评测基准或开源多模态 GUI 权重，提前把本地 `OpenCode` + `SKILL.md` 工作流搭顺，新模型一出 1 分钟即可无缝热切换。
+</Step>
+</Steps>
+
+## 延伸阅读
+
+<Cards>
+  <Card
+    title="小红书与 GitHub 刷屏实测：Claude Code + Cursor + OpenClaw + MCP 黄金工作流"
+    href="/news/2026-12-01-claude-code-cursor-openclaw-mcp-workflow-pitfalls"
+    description="拆解终端代理、可视化 IDE 与 MCP 的真实分工，附防烧钱与防封号避坑清单。"
+  />
+  <Card
+    title="知乎万赞横评：DeepSeek V4、Claude 5.5、GPT-5 与 Qwen3 到底怎么选？"
+    href="/news/2026-12-02-flagship-llm-showdown-deepseek-claude-gemini-qwen"
+    description="一表看清 2026 年底四大主力模型真实价格、缓存折扣与多模型分流策略。"
+  />
+</Cards>
