@@ -1,0 +1,127 @@
+---
+title: "程序员圈炸锅：Cursor 正式更名 Grok Build！脱离 VS Code 重写智能体窗口提速 3 倍，老用户迁移与开源 TUI 实测避坑"
+description: "12 月 1 日 SpaceX 与 xAI 正式宣布 Cursor 品牌谢幕并整合更名为 Grok Build：全新 Agents Window 摆脱旧版 VS Code 架构限制、响应提速 3 倍，并同步主推开源终端代理 Grok Build TUI 与 ACP 协议。本文拆清老用户迁移清单、模型兼容性与三大现实槽点。"
+date: "2026-12-02"
+category: "AI 基础设施"
+tags: ["知乎热议", "Grok Build", "Cursor", "xAI", "AI 编程", "ACP 协议", "终端代理"]
+readingTime: "7 分钟"
+sourceUrl: "https://x.ai/"
+sourceName: "知乎数码科技 · Hacker News 热议"
+featured: false
+---
+
+12 月 1 日，整个程序员社区和知乎科技热榜被一条重磅消息刷屏：**陪伴无数开发者走过 Vibe Coding 启蒙期的 Cursor 品牌正式退出历史舞台，经 SpaceX 与 xAI 整合后全面更名为 `Grok Build`。**
+
+消息一出，知乎和 Hacker News 评论区瞬间分成两派：一边是老用户急着问“我配好的 Claude / Gemini 模型、历史会话和 Rules 会不会清空？”，另一边则是重度多智能体玩家盯着这次放出的**脱离旧版 VS Code 内核重写的新版 Agents Window（宣称响应提速 3 倍）**以及**开源终端版 Grok Build TUI**跃跃欲试。
+
+<Callout type="info" title="老用户最关心的 3 个底线结论">
+1. **模型没锁死**：现有编辑器核心功能、历史 Agent 会话，以及对 **Anthropic、Google、主流开源模型** 的第三方接入全部平滑保留；
+2. **团队集成要改名**：凡是在 Slack、GitHub、Linear、Jira 里用 `@Cursor` 触发云端代理的自动化规则，需统一迁移为 **`@Build`**；
+3. **性能瓶颈真动刀了**：全新 Open Beta 阶段的 **Agents Window** 彻底剥离传统 VS Code 内部渲染包袱，主打同时跑几十上百个并发 Agent 会话不卡顿。
+</Callout>
+
+## 一、从 Cursor 到 Grok Build：到底改了什么，没改什么？
+
+这次整合不是简单的“换个 Logo”，而是把 AI 编程工具的交互重心，从**“人盯着单文件写代码、AI 在旁边补全”**彻底转向**“人在指挥台并行调度几十个云端/本地 Agent，顺手做最终 Diff 验收”**。
+
+| 维度 | 旧版 Cursor 形态 | 新版 Grok Build（12 月更新） | 开发者真实体感变化 |
+| :--- | :--- | :--- | :--- |
+| **多 Agent 窗口架构** | 寄宿在传统 VS Code 进程模型内，开 10+ 并发任务易卡顿掉帧 | **全新重写 Agents Window（Open Beta）**，脱离旧版 VS Code 内核约束 | 官方宣称交互响应**提速 3 倍**，桌面端与网页端云代理体验统一 |
+| **终端与自动化形态** | 偏桌面 IDE 交互为主 | 同步主推开源 **Grok Build TUI**（支持全屏鼠标交互、Headless 无头模式与 **ACP 协议**） | 能直接嵌进 CI 流水线、定时脚本或其他客户端，正面硬刚 Claude Code / OpenCode |
+| **触发与协作指令** | Slack / GitHub / Linear / Jira 中使用 `@Cursor` | 全面切换为 **`@Build`** | 现有团队 Webhook、PR 机器人与 Issue 模板需要批量替换 |
+| **底层模型支持** | 多模型切换（Claude / GPT / Gemini / 自定义） | 默认强化 xAI **Grok 4.7**，同时**保留第三方模型支持** | 暂时不必担心被迫“只准用 Grok”，但定价与额度策略仍需持续观察 |
+
+> “Hacker News 高赞吐槽：以前大家调侃 Cursor 只是套壳 VS Code，结果被收购更名后它第一刀砍掉的就是 VS Code 遗留包袱——把单人编辑器改造成并发 Agent 调度台，这步确实踩在 2026 年底的痛点上。”
+
+## 二、横评三大主力 AI 编程工作台：今天到底怎么站队？
+
+随着 **Grok Build**、**Claude Code** 与开源的 **OpenCode** 三足鼎立，开发者工具链的分层已经非常清晰：
+
+- **Grok Build（桌面 Agents Window + 开源 TUI）**：强项在于**超大规模并发 Agent 调度界面**和云端/本地统一体验，适合同时盯十几个子任务、习惯在 Slack/GitHub/Linear 里 `@Build` 派活的研发团队。
+- **Claude Code**：长程复杂仓库重构与代码边界审慎度依然是不少程序员心中的标杆，但在高并发可视化多会话管理与订阅账单成本上偏克制。
+- **OpenCode + Superpowers**：纯开源、完全自控模型账单（可随时切 DeepSeek 峰谷缓存或本地 Qwen3），配合 `SKILL.md` 和 `browser-use` 适合极客与数据不出内网的私有团队。
+
+## 三、老用户无缝迁移与脚本排查清单
+
+如果你的团队之前在 GitHub Actions、PR 模板、Slack 机器人或本地脚本里写死了 `@Cursor`，可以用下面这段极简排查与无头流水线模板直接自检，避免某天机器人突然“失联”：
+
+<Tabs items={['一键扫描旧 @Cursor 引用 (Bash)', 'Headless / ACP 接入参考 (YAML)']}>
+<Tab value="一键扫描旧 @Cursor 引用 (Bash)">
+
+```bash title="audit-cursor-to-build.sh"
+# 1. 扫描仓库内所有 GitHub 工作流、PR 模板、文档中残留的 @Cursor 触发词
+git grep -n -i "@cursor" -- .github/ docs/ scripts/ README.md || echo "✅ 未发现残留 @Cursor 引用"
+
+# 2. 检查团队常见自动化配置文件（Linear / Slack / Webhook 脚本）
+rg -n "@[Cc]ursor" . --glob '!node_modules/**' --glob '!out/**'
+
+# 3. 批量预览替换差异（先 dry-run 确认无误后再写回）
+git grep -l "@Cursor" -- .github/ | xargs -r sed -n 's/@Cursor/@Build/gp'
+```
+
+</Tab>
+<Tab value="Headless / ACP 接入参考 (YAML)">
+
+```yaml title=".github/workflows/agent-pr-triage.yml"
+name: Parallel Agent Triage (Build / ACP Ready)
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  dispatch-agent:
+    # 兼容过渡期：同时识别新的 @Build 与提醒旧的 @Cursor
+    if: contains(github.event.comment.body, '@Build')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run headless TUI / ACP task
+        run: |
+          echo "Triggered by @Build on issue #${{ github.event.issue.number }}"
+          # 生产环境可在此对接 Grok Build TUI headless 模式或任意 ACP 兼容代理
+```
+
+</Tab>
+</Tabs>
+
+<Callout type="warn" title="切换前的三个现实避坑提醒">
+1. **先别一口气把核心仓库切到 Open Beta 并发大军**：Agents Window 目前处于公测阶段，同时开几十个并行分支改动极易引发 Git 合并冲突和隐藏回归，建议先在测试仓或独立 Feature Branch 压测。
+2. **盯紧“第三方模型账单”与默认路由**：更名整合后默认模型与配额可能偏向 xAI 自家 Grok 系列，习惯拿 Claude 写核心支付/底层架构代码的人，升级后第一件事就是进设置核对默认模型锁定开关。
+3. **规则文件坚持中立化**：把项目规范尽量沉淀在标准 `AGENTS.md` 和通用 `SKILL.md` 里，不要把全部团队知识锁死在某一家 IDE 的私有配置格式中，这样无论哪家被收购改名，10 分钟就能丝滑迁移。
+</Callout>
+
+## 四、给开发者的四步稳妥过渡建议
+
+<Steps>
+<Step>
+### 先清查仓库与 IM 里的 `@Cursor` 触发词
+用 `git grep -i "@cursor"` 把 `.github/`、Issue 模板与 Slack 机器人里的旧触发词列出清单，统一升级为 `@Build`。
+</Step>
+<Step>
+### 核对第三方模型 Key 与默认路由策略
+升级到 Grok Build 客户端后，手动确认 Claude / Gemini / 自定义兼容端点配置是否完好，避免复杂重构任务被静默降级到不熟悉的模型。
+</Step>
+<Step>
+### 单独拿非核心分支试水新版 Agents Window 与 TUI
+感受脱离旧版 VS Code 后的并发响应速度，测试开源 TUI 的 Headless 无头模式和 ACP 协议是否适合接入现有 CI。
+</Step>
+<Step>
+### 保持多工具冗余备份
+主力桌面端之外，本地常备一套开源 `OpenCode` 或 `Claude Code` 终端配置，把提示词与工程规范全放在仓库里的 `AGENTS.md`，永远掌握工具切换主动权。
+</Step>
+</Steps>
+
+## 延伸阅读
+
+<Cards>
+  <Card
+    title="知乎热议：DeepSeek 重兵狂招“办公 Agent”与 CUA，附 OpenCode + Superpowers + browser-use 抄作业"
+    href="/news/2026-12-02-deepseek-cua-hiring-opencode-superpowers-browser-use"
+    description="拆解 DeepSeek 最新 Agent 招聘信号与开源模块化 SKILL.md 电脑代理铁三角。"
+  />
+  <Card
+    title="小红书与 GitHub 刷屏实测：Claude Code + Cursor + OpenClaw + MCP 黄金工作流"
+    href="/news/2026-12-01-claude-code-cursor-openclaw-mcp-workflow-pitfalls"
+    description="复盘终端代理、桌面 IDE 与 MCP 协同分工，避开烧钱与封号五大雷区。"
+  />
+</Cards>
