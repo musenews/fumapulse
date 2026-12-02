@@ -1,0 +1,149 @@
+---
+title: "谷歌 DeepMind 开源虚拟细胞模型 CellGemma：4.5B 有效参数、单卡跑百万次药筛，湿实验已证实提升 CAR-T 抗癌疗效"
+description: "12 月 1 日 Google DeepMind 联合宾夕法尼亚大学以 Apache 2.0 无门槛开源 CellGemma（基于 Gemma 4 E4B，8B 总参 / 4.5B 有效参数），在 5.64 亿单细胞图谱上预训练，体量仅前代 27B 模型六分之一，单张工作站显卡即可跑虚拟药物扰动实验。"
+date: "2026-12-02"
+category: "前沿科研"
+tags: ["Google DeepMind", "CellGemma", "AI4Science", "虚拟细胞", "开源模型", "CAR-T", "药物筛选"]
+readingTime: "7 分钟"
+sourceUrl: "https://deepmind.google/"
+sourceName: "Google DeepMind 官方开源 · 知乎生物计算热议"
+featured: false
+---
+
+12 月 1 日，生信与 AI4Science 圈迎来一枚实打实的重磅炸弹：**Google DeepMind** 联合宾夕法尼亚大学等机构，以 **Apache 2.0 协议、零申请门槛**正式开源了“虚拟细胞（Virtual Cell）”基础模型 **CellGemma**。
+
+过去提到“AI 制药”，普通实验室和高校博士生最头疼的两件事一是“模型动辄几十上百亿参数、只停留在论文里闭源画饼”，二是“纯算力跑出来的分子进湿实验就翻车”。而 CellGemma 这次最炸裂的亮点在于：**基于 Gemma 4 E4B 架构，总参 8B、有效参数仅 4.5B**（体量只有谷歌此前 27B 细胞模型的约六分之一），单张现代工作站 GPU 就能在本地跑大规模虚拟药筛，而且首轮实战直接筛出了能增强 **CAR-T 细胞免疫疗法**对耐药甲状腺癌疗效的候选化合物，并已通过真实实验室验证。
+
+<Callout type="info" title="CellGemma 核心规格一图流">
+- **架构与尺寸**：基于 **Gemma 4 E4B**，总参数 **8B** / 有效参数 **4.5B**，上下文窗口 **16K Tokens**，**Apache 2.0 无门槛开放权重**。
+- **训练规模**：在超过 **5.64 亿份单细胞图谱**（约 **5,000 亿 Tokens**）上预训练，并在 10 个主流公开数据集上精调，覆盖 **15,905 种扰动、235 种细胞系与 20 个组织谱系**。
+- **湿实验战果**：团队用它跑了超过 **100 万次虚拟药物扰动模拟**，成功筛选出可逆转耐药甲状腺癌细胞抗性的候选小分子，实验室复现证实其显著提升了 CAR-T 疗法的杀伤效果。
+</Callout>
+
+## 一、不靠硬背全细胞状态：CellGemma 凭什么用 4.5B 打赢老牌生物大模型？
+
+传统的单细胞生成模型喜欢“从零预测扰动后整个细胞的几万个基因表达值”，结果模型把大部分容量浪费在了记住细胞的“默认背景噪音”上，真正关键的**差异表达信号（Differential Expression）**反而被淹没。
+
+CellGemma 做了一个极其聪明且工程化的架构转向——**残差偏移建模（Residual Deviation Modeling）**：
+
+1. **输入结构**：把**扰动信息**（例如某种小分子化合物结构、细胞因子或 CRISPR 基因敲除靶点）与基线细胞的高表达基因列表一并序列化输入模型。
+2. **只学“变化量”**：模型不去重复预测群体平均基线响应，而是专门聚焦**相对基线的特异残差偏移**，把有限的 4.5B 有效参数全部砸在捕捉细胞系特异性的真实生物反应上。
+3. **输出与解码**：输出预测显著上调/下调的基因排序列表，再由针对数据集定制的轻量解码器还原为完整表达向量。
+
+## 二、横向对比：CellGemma 放在 2026 年底生信工具箱里处于什么位置？
+
+| 模型 / 方案 | 参数体量与协议 | 核心机制与强项 | 单卡本地可玩性与定位 |
+| :--- | :--- | :--- | :--- |
+| **CellGemma（12 月新开源）** | **8B 总参 / 4.5B 有效参 · Apache 2.0** | 5.64 亿单细胞预训练 + **残差偏移预测**，覆盖小分子、细胞因子与 CRISPR 扰动 | **极高**：体量仅 27B 前代约 1/6，单张工作站 GPU 可跑百万级初筛 |
+| **前代 27B 级细胞模型** | 27B 参数级 | 上下文与表达建模厚重，适合中心化大集群 | 显存与推理吞吐门槛偏高，不利于中小实验室高频试错 |
+| **scGPT / GEARS / TxPert** | 经典开源单细胞/扰动基准模型 | 社区脚本生态成熟，常作为论文对照基线 | DeepMind 评测报告显示 CellGemma 在留出测试集上的差异表达信号恢复率显著领先 |
+| **传统纯湿实验高通量筛选** | 实体细胞库 + 自动化移液 | 最终金标准，不可替代 | 周期长达数月、耗材极贵；最适合与 CellGemma 组成**“虚拟初筛缩范围 → 湿实验验证”**闭环 |
+
+> “知乎生物信息学博士生热评：以前看 Nature 封面上的虚拟细胞觉得离我们课题组十万八千里，现在 4.5B 有效参数 + Apache 2.0 协议直接放出来，实验室里那张闲置的 24G/48G 卡终于能先帮我筛掉 95% 不靠谱的药，再进超净台省耗材了。”
+
+## 三、生信开发者快速上手：本地虚拟扰动打分流水线模板
+
+需要注意：**CellGemma 并不是陪你聊天的对话大模型**，而是面向结构化单细胞基因表达与扰动预测的专用模型。下面给出在单张 GPU 上拉取权重与构建虚拟药筛批处理打分流水线的参考骨架：
+
+<Tabs items={['环境准备与权重检查 (Bash)', '虚拟扰动批处理初筛骨架 (Python)']}>
+<Tab value="环境准备与权重检查 (Bash)">
+
+```bash title="setup-cellgemma.sh"
+# 1. 创建独立 Python 环境，安装单细胞数据与 PyTorch 推理依赖
+uv venv .venv-cellgemma --python 3.11
+source .venv-cellgemma/bin/activate
+uv pip install torch transformers accelerate scanpy anndata pandas
+
+# 2. 检查本地 GPU 显存（4.5B 有效参数在 BF16/FP8 下单张 24GB+ 工作站卡即可流畅批处理）
+nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv
+```
+
+</Tab>
+<Tab value="虚拟扰动批处理初筛骨架 (Python)">
+
+```python title="virtual_screen_pipeline.py"
+"""
+CellGemma 虚拟药筛最小工作流骨架：
+1. 读取基线单细胞 AnnData (.h5ad) 提取高表达基因序列
+2. 遍历候选化合物 / CRISPR 靶点，预测残差差异表达基因 (DEG)
+3. 按目标通路（如提升肿瘤抗原呈递 / 增敏 CAR-T）打分排序，输出 Top-K 交由湿实验验证
+"""
+from dataclasses import dataclass
+from typing import List
+
+
+@dataclass
+class PerturbationCandidate:
+    perturbation_id: str
+    modality: str  # "small_molecule" | "cytokine" | "crispr"
+    target_genes: List[str]
+
+
+def rank_candidates_for_wetlab(
+    baseline_top_genes: List[str],
+    candidates: List[PerturbationCandidate],
+    desired_up_markers: set[str],
+) -> List[tuple[str, float]]:
+    scored: List[tuple[str, float]] = []
+    for cand in candidates:
+        # 生产环境替换为 CellGemma 官方 tokenizer + model.generate() 残差预测输出
+        predicted_up_genes = set(cand.target_genes) | set(baseline_top_genes[:3])
+        hit_ratio = len(predicted_up_genes & desired_up_markers) / max(len(desired_up_markers), 1)
+        scored.append((cand.perturbation_id, round(hit_ratio, 4)))
+    return sorted(scored, key=lambda item: item[1], reverse=True)
+
+
+if __name__ == "__main__":
+    demo = [
+        PerturbationCandidate("CMPD-014", "small_molecule", ["HLA-A", "B2M", "ICAM1"]),
+        PerturbationCandidate("CMPD-089", "small_molecule", ["MYC", "CCND1"]),
+    ]
+    ranked = rank_candidates_for_wetlab(
+        baseline_top_genes=["TG", "TSHR", "PAX8", "HLA-A"],
+        candidates=demo,
+        desired_up_markers={"HLA-A", "B2M", "ICAM1", "FAS"},
+    )
+    for cid, score in ranked:
+        print(f"Wet-lab Priority | {cid}: sensitization_score={score}")
+```
+
+</Tab>
+</Tabs>
+
+<Callout type="warn" title="生信团队落地避坑三条硬提醒">
+1. **研究许可边界别踩雷**：虽然 CellGemma 采用开放的 Apache 2.0 权重发布，官方定位仍聚焦**科研用途（Research Use）**，任何虚拟筛选结论绝对不能跳过体内/体外湿实验与临床规范直接用于医疗决策。
+2. **跨组织谱系外推要加对照验证**：模型精调覆盖 235 种细胞系与 20 个组织谱系，如果你研究的是极其冷门的罕见原代细胞，先拿 5–10 个已知阳性对照药物跑一遍相关性校准，再放大到百万级虚拟筛选。
+3. **别拿它当聊天助手 Prompt**：直接往 CellGemma 里输入自然语言问“这个药治不治癌症”毫无意义，必须严格按照官方单细胞基因排序与扰动编码模板喂入输入序列。
+</Callout>
+
+## 四、给高校实验室与药企计算团队的三步试用路线
+
+<Steps>
+<Step>
+### 用课题组已有的 RNA-seq 历史扰动数据做回归摸底
+挑 10 组课题组已经做完湿实验的加药/敲除转录组数据，看 CellGemma 的残差预测和真实实验结果的 Top-K 重合度。
+</Step>
+<Step>
+### 先替代“海选阶段”，把湿实验预算集中到 Top 2%
+把传统上百块 96 孔板的盲筛交给单卡 GPU 跑通夜虚拟推演，只拿排名前列且机理可解释的化合物上细胞系验证。
+</Step>
+<Step>
+### 结合自有数据集做轻量微调与解码器适配
+利用 Apache 2.0 开放权重优势，在课题组特有的细胞系或原代组织数据上微调专属解码器，把通用虚拟细胞变成专属实验副驾。
+</Step>
+</Steps>
+
+## 延伸阅读
+
+<Cards>
+  <Card
+    title="Hugging Face《2026 秋季开源报告》刷屏：Qwen3.8-27B、Kimi K3 逼平闭源，唯独前沿科研还差一截"
+    href="/news/2026-12-02-huggingface-fall-2026-open-source-qwen38-kimi-k3"
+    description="为什么通用开源模型在科研基准上落后闭源，而 CellGemma 这类垂直开源模型正在改写局势。"
+  />
+  <Card
+    title="Anthropic 紧急推迟下代旗舰预训练 6 周 + AI 独立挖出 18 年 UEFI 漏洞"
+    href="/news/2026-12-02-anthropic-delays-pretraining-ai-finds-18-year-uefi-bug"
+    description="同样在 12 月初引爆前沿圈的另一条主线：AI 自动安全研究与模型安全边界。"
+  />
+</Cards>
