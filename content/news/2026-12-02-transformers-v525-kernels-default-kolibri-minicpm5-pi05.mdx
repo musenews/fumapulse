@@ -1,0 +1,116 @@
+---
+title: "Transformers v5.25.0 把 kernels 变成默认依赖：升级后 from_pretrained 会自动从 Hub 拉内核、Flash Attention 开箱可用，但 Molmo2 帧采样和 MoE 张量并行都变了——升级避坑清单一次拆清"
+description: "Hugging Face 于 12 月 1 日发布 Transformers v5.25.0：kernels 成为基础依赖且默认开启，RMSNorm、RoPE 等算子自动加载 Hub 内核，Flash Attention 无需单独装包；同版新增 Kolibri 1.1、MiniCPM5-15B-A2.5B、PI0.5 等 7 个模型族。本文按官方 Release 说明拆清三处破坏性变更、Kolibri 参考实现只有 eager/SDPA 的成色，并给出可直接运行的升级对照脚本。"
+date: "2026-12-02"
+category: "开源生态"
+tags: ["Hugging Face", "Transformers", "kernels", "Flash Attention", "Kolibri", "MiniCPM5", "PI0.5", "开源"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/huggingface/transformers/releases/tag/v5.25.0"
+sourceName: "Hugging Face transformers 官方 Release 说明 v5.25.0（12 月 2 日核对）"
+featured: false
+---
+
+先把口径说清：v5.25.0 是 **12 月 1 日**发布的版本（Release 说明与 PR 编号 #47773「Kernels=True ?!」为据），不是今天的新品；它真正的新闻点不在新增模型，而在**默认行为被改了**——`pip install transformers` 从此会顺带装上 `kernels`，且 `from_pretrained` 默认自动启用 Hub 内核。本文所有规格与变更均来自官方 Release 说明原文；新模型基准分数为各模型论文/官方口径，Transformers 团队未做独立复现。
+
+<Callout type="warn" title="核心结论速览">
+v5.25.0 最该记住的是三件事。第一，**kernels 默认开**：`use_kernels` 默认值变为 `True`，RoPE、RMSNorm、激活、Mamba/FLA 等层会自动加载 Hub 内核，线性注意力模型（如 Qwen3.5）收益最明显；传 `attn_implementation="flash_attention_2"` 时即使没装 `flash-attn` 包也会自动回退到 Hub 内核——代价是离线/内网环境首次加载要能访问 Hub，且输出可能与旧版有数值差异。第二，**三处破坏性变更**：Molmo2 视频帧采样口径变了（9.72 秒 25fps 视频从 19 帧变 21 帧，缓存结果要重生成）、子处理器加载改走嵌套字典（旧的位置参数传法被弃用）、MoE 的张量并行（TP）被标记弃用。第三，**7 个新模型族**里成色最值得看的是 Kolibri 1.1 的索引注意力，但官方明说 Transformers 版只是参考实现、只支持 eager 与 SDPA——省内存的稀疏与 NVFP4 KV 在参考实现里拿不到算力收益，别拿它做生产吞吐预期。
+</Callout>
+
+## 默认行为变更：kernels 从可选变成标配
+
+v5.25.0 把 `kernels` 提升为 Transformers 的基础依赖，`pip install transformers` 自动带上；`from_pretrained` 默认 `use_kernels=True`，支持的层会自动替换为 Hub 内核。官方点名的收益面：RMSNorm、RoPE 等常用算子开箱加速，线性注意力模型（如 Qwen3.5）改善最明显；Flash Attention 在支持的硬件上开箱可用，不再需要单独安装 `flash-attn` 或 `kernels`。
+
+| 项目 | v5.25.0 之前 | v5.25.0 起 | 你要做的事 |
+| :--- | :--- | :--- | :--- |
+| `kernels` 包 | 可选，需手动装 | 基础依赖，pip 自动装 | 检查镜像体积与离线包清单 |
+| `use_kernels` 默认值 | 关（旧行为） | **开**，自动加载 Hub 内核 | 内网/离线环境预下载内核或显式关 |
+| Flash Attention | 需单独装 `flash-attn` | 传参即可，缺包自动回退 Hub 内核 | 删掉自维护的 flash-attn 编译流程 |
+| 恢复旧行为 | — | `from_pretrained(..., use_kernels=False)` | 升级对照时先关内核跑基线 |
+| 内核清理 | 含 megablocksmoe、错误的 FalconMamba 内核 | 两者已移除，fla Hub 内核升 v3 | 依赖旧内核的自定义代码要改 |
+
+两个真实坑要提前知道。其一，**数值一致性**：内核替换的是同一算子的不同实现，bf16 下输出会有微小差异；做回归测试、复现论文数字、或对 logits 做严格断言的流水线，升级后必须重跑基线，别把差异误判成模型坏了。其二，**网络依赖**：Hub 内核是运行时下载的，完全离线的生产环境若没预置缓存，首次加载会失败或回退——官方给的逃生口就是 `use_kernels=False`。同版还移除了 megablocksmoe 与一个「不正确的」FalconMamba `mamba_inner_fn` 内核，并给 deformable attention 内核加了 ROCm 支持；用 FalconMamba 的人升级后行为会变，这正是修复的意义。
+
+## 破坏性变更三处：视频帧、处理器、MoE 并行
+
+Release 说明用 🚨 标记的变更里，三处会真实咬到存量代码：
+
+- **Molmo2 视频采样**：`Molmo2VideoProcessor` 的帧采样改为与 Hub 处理器的 `sample_frames` 一致，官方例子是 9.72 秒、25fps 视频从 19 帧变 21 帧。代码不用改，但**历史缓存结果作废**，评测分数会小幅漂移；同时 Molmo2 的图像/视频 pooling 索引改为逐条计算、不再带批内偏移，依赖批全局偏移的代码必须改。
+- **子处理器加载重构**：解析改走嵌套处理器字典，新增公开的 `ProcessorMixin.from_dict`，旧的非关键字参数传法被弃用。写过自定义 processor 或远程代码处理器的项目要迁到关键字传参。
+- **MoE 张量并行弃用**：`[EP/TP] Deprecate TP on MoE`（#50897）——MoE 模型走专家并行（EP）是正道，TP 路径开始退场。正在用 TP 切 MoE 的部署要排迁移计划；同版还把 DeepSeek-V3 的注意力在 TP 下做了分片，属于过渡期的兼容动作。
+
+生成侧有两个不显眼但实用的修复：带循环状态的缓存现在可回滚，线性注意力模型（如新近 Qwen 变体）也能用辅助生成（assisted decoding）；投机采样一个「可能接受零概率草稿 token」的 bug 被修掉。线性注意力模型还能从已有 Cache 重启生成，长会话断点续跑的工程面变宽了。
+
+## 新模型族：7 个里挑 3 个看成色
+
+同版新增 7 个模型族。Amazon Ergo（1.1T MoE、55B 激活、1M 上下文，发布当天进库，PR #51575）本站已单独拆过，这里只带一句：首日进库说明 Transformers 的模型接入流水线对大厂发布是「当天」级响应。下面三家更值得拆：
+
+| 模型 | 出品方 | 架构要点 | 官方口径的成色边界 |
+| :--- | :--- | :--- | :--- |
+| Kolibri 1.1 | Aleph Alpha | MoE + 滑窗注意力；每 5 层一层 `indexed_attention`：每 query 看前 8 + 最近 128 + 打分最高的 2048 个 key；KV 量化 NVFP4 | **参考实现只支持 eager/SDPA**，稀疏与 4-bit KV 的收益在参考实现里拿不到 |
+| MiniCPM5-15B-A2.5B | 面壁智能 | 15B 总参、2.5B 激活；门控 GQA；首层 dense，其后共享专家 + 160 选 16 路由专家 | 规格为官方模型卡口径，本版只给接入未给分数 |
+| PI0.5 | Physical Intelligence | VLA：PaliGemma 骨干 + Gemma 动作专家（flow matching）；机器人状态离散成 256 个 bin 写进文本提示；去噪时间步经 adaptive RMS norm 注入 | 动作专家设计为论文口径，Transformers 版为推理接入 |
+| Param2Moe | BharatGen AI | 17B/2.4B 激活；英语+印地语+21 种印度语言；6/64 路由 + 2 共享，sigmoid 路由 | 架构同 GLM-4-MoE，复用其实现、仅 config 不同 |
+| LLaVA-OneVision-1.5 | — | 原生分辨率视觉编码器 + Qwen3 骨干；支持 4B/8B Instruct | 论文称 8B 在 27 项基准中 18 项超 Qwen2.5-VL-7B、4B 全胜 3B（论文自测） |
+| Ovis2.5 | AIDC-AI | 原生分辨率 patch 序列（不切固定 tile）+ Qwen3 骨干；可选 thinking 提示格式 | 接入级支持，分数看原论文 |
+
+Kolibri 1.1 的设计是这批里最有想法的一个：索引注意力把「全上下文」拆成三段——开头 8 个 token（保住指令锚点）、最近 128 个（保住局部连贯）、外加全上下文里打分最高的 2048 个 key（保住远距离相关信息），KV 再压到 NVFP4。但官方把话说得很直白：Transformers 版是**参考实现**，只跑 eager 与 SDPA。也就是说，你能用它验证「模型对不对」，不能用它验证「模型快不快」——稀疏注意力省下的算力、NVFP4 省下的显存，在参考实现里都兑现不了。拿 Kolibri 做选型的人，吞吐数字必须等厂商自己的推理栈或社区内核，Release 说明里没有任何速度承诺，这一点别替它脑补。
+
+PI0.5 的改动点对机器人方向的人更实在：把机器人状态从「投影进动作专家」改成「离散成 256 个 bin 写进文本提示」，等于让语言骨干直接读状态，动作专家只管用 flow matching 出动作块；去噪时间步改经 adaptive RMS norm 注入。这类「状态进提示」的路线让 VLA 更容易借用语言模型的上下文学习能力，代价是提示长度随状态维度涨——做真机部署时要把这笔 token 账算进去。
+
+## 升级对照脚本：先关内核跑基线，再开内核比差异
+
+升级 v5.25.0 的正确姿势是同机同模型跑两遍：关内核得到旧行为基线，开内核看数值差异与速度差异。下面这段可直接改模型名复用：
+
+```python
+import time
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+MODEL = "Qwen/Qwen3.5-4B"  # 换成你自己的模型
+PROMPT = "用一句话解释什么是专家并行。"
+
+tok = AutoTokenizer.from_pretrained(MODEL)
+inputs = tok(PROMPT, return_tensors="pt").to("cuda")
+
+def run(use_kernels: bool):
+    model = AutoModelForCausalLM.from_pretrained(
+        MODEL,
+        device_map="auto",
+        torch_dtype=torch.bfloat16,
+        attn_implementation="flash_attention_2",
+        use_kernels=use_kernels,  # v5.25.0 新增的开关，默认 True
+    )
+    torch.cuda.synchronize()
+    t0 = time.perf_counter()
+    with torch.no_grad():
+        out = model.generate(**inputs, max_new_tokens=64, do_sample=False)
+    torch.cuda.synchronize()
+    dt = time.perf_counter() - t0
+    text = tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+    del model
+    torch.cuda.empty_cache()
+    return dt, text
+
+t_old, txt_old = run(use_kernels=False)   # 旧行为基线
+t_new, txt_new = run(use_kernels=True)    # v5.25.0 默认行为
+print(f"关内核: {t_old:.2f}s | 开内核: {t_new:.2f}s | 提速 {t_old/t_new:.2f}x")
+print("文本一致:", txt_old == txt_new)
+if txt_old != txt_new:
+    print("--- 关内核 ---\n", txt_old)
+    print("--- 开内核 ---\n", txt_new)
+```
+
+判读方法：贪心解码下文本若不一致，先别慌——bf16 内核差异会让个别 token 翻面，这是数值层面的正常漂移；真正要报警的是文本大面积乱码或速度反而变慢（多半是内核没命中、回退到了慢路径，或 Hub 内核与本地 torch 版本不匹配）。离线环境跑这段脚本前，先在有网的机器上把内核缓存预热进镜像，或直接全程 `use_kernels=False` 并把这一行写进部署配置，别让生产加载去赌网络。
+
+## 谁该现在升、谁该等一等
+
+- **现在就升**：用 Qwen3.5 等线性注意力模型、还在手写编译 `flash-attn`、或等 Kolibri/MiniCPM5/PI0.5 接入的人——这版的收益就是冲着你们来的。
+- **升之前先跑对照**：有严格数值回归（评测流水线、复现实验、logits 断言）的团队，用上面的脚本把基线差异量化了再切默认。
+- **等一等**：Molmo2 视频评测在跑长周期对照、MoE 部署重度依赖 TP、或自定义 processor 深度耦合旧传参方式的项目——三处破坏性变更都咬你们，排好迁移再升。
+- **离线/内网部署**：先解决 Hub 内核的预置与版本锁定问题，再谈默认开启；`use_kernels=False` 是官方给的正规逃生口，不是 hack。
+
+一句话总结：v5.25.0 把「装内核、开加速」从手动挡换成了自动挡，方向对所有人都是好的，但自动挡的代价是默认行为变了——升级前跑一遍对照脚本，把差异看在眼里再切，这版就升得稳。
+
+---
+
+**来源**：Hugging Face transformers 官方 Release 说明 v5.25.0（https://github.com/huggingface/transformers/releases/tag/v5.25.0），12 月 2 日核对。本文涉及的模型规格与变更均引自该 Release 说明原文；LLaVA-OneVision-1.5 等基准对比为其论文自测口径，未经独立复现。Ergo 的完整拆解见本站《AWS re:Invent 2026》一文。
