@@ -1,0 +1,84 @@
+---
+title: "知满科技墨子 Micius-Flash-27B 开源：硬件代码 64.2% 追平 60 倍体量的 1.6T 模型，但自家 SemiBench 只考 49.7 分——这张成绩单该怎么读"
+description: "知满科技 12 月 2 日正式开源半导体科学工程大模型墨子 Micius-Flash-27B：27B 多模态、256K 上下文，权重、推理评测代码与三套半导体评测集同步放出，官方称单张 80GB 显卡可跑。本文按其 GitHub README 与 arXiv 技术报告拆解 MOPD 蒸馏、64.2% 与 62.4% 两个头条数字的口径、SemiBench 49.7 分的自曝短板，并给出可直接运行的部署与评测命令。"
+date: "2026-12-02"
+category: "芯片与算力"
+tags: ["知满科技", "Micius-Flash", "墨子", "半导体", "EDA", "Verilog", "开源模型", "芯片设计"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/Zhiman-BJ/Micius-Flash"
+sourceName: "知满科技 Micius-Flash GitHub 官方仓库 README（12 月 2 日核对）· 技术报告 arXiv 2611.10015"
+featured: false
+---
+
+12 月 2 日，知满科技正式开源半导体科学工程大模型**墨子 Micius-Flash-27B**：模型权重（Hugging Face，zhiman-ai/Micius-flash）、推理与评测代码、三套半导体评测集同步开放，在线体验与 API 已上线。先把口径钉死：下文全部成绩均为**厂商自测、无独立复现**，且评测集与训练数据同源于自建管道；许可证分两层——GitHub 代码 Apache 2.0，模型权重为知满非商用研究许可，商用前先核条款。
+
+<Callout type="warn" title="核心结论速览">
+Micius-Flash 是 27.4B 多模态工程模型（64 层混合注意力、256K 上下文），专攻半导体：写 Verilog/VHDL、看电路图、操作 EDA 与 KiCad 推进到工程文件。头条数字：12 项硬件代码评测平均 64.2%，与 1.6T 体量开源模型（63.8%）相当；半导体 Agent 评测 62.4%，高同尺寸基线 17.2 点。但同一张官方大表里，自家 SemiBench 知识题它只得 49.70，低于 DeepSeek V4-Pro 的 67.66 与 GPT-5.6 Sol 的 88.02——强在「动手」，弱在「答题」，这正是读这张成绩单的钥匙。
+</Callout>
+
+## 模型账：四位专家老师，蒸馏进一个 27B 学生
+
+Micius-Flash 的训练配方是两段式：先用「知识树驱动的数据飞轮」产数据——知识树构建与扩展、数据合成、质量验证加难例增强；再用 **MOPD（多教师同策略蒸馏）**合并能力：四位领域专家（半导体知识与推理、硬件编码、多模态理解、Agent 工具使用）先各自 SFT，学生模型在自己生成的同策略轨迹上，按任务类别接受对应教师的 token 级监督（top-32 前向 KL）。
+
+| 规格 | Micius-Flash（官方 README） |
+| :--- | :--- |
+| 参数量 | 27.4B（BF16，视觉-语言），权重约 54.7GB、11 个 safetensors 分片 |
+| 架构 | 64 层混合注意力（48 层线性注意力 + 16 层全注意力）+ 27 层视觉编码器 |
+| 上下文 | 262,144 tokens（256K） |
+| 输入 | 文本、图像、视频（原生多模态） |
+| 思考控制 | `reasoning_effort` = low / medium / xhigh，或 `enable_thinking=false` |
+| 工具调用 | OpenAI function-calling API（底层 Qwen3-Coder XML 格式） |
+| 部署 | SGLang / vLLM / Transformers；官方称单张 80GB 显卡可运行，长上下文建议多卡 |
+
+27B 的定位本身就是取舍：容量全押半导体工程，通用常识与开放域写作不是它的战场。官方评测表也诚实地留了通用项——MMLU-Pro 84.20、HMMT 87.90，与同尺寸通用模型同量级，没有塌陷，但也没有卖点。
+
+## 成绩单账：64.2 与 62.4 旁边，站着一个 49.7
+
+官方大表（全部模型以最大思考强度评测，GPT-5.6 Sol 为 xhigh）值得整表读。先看三个头条数字的构成：
+
+| 指标 | Micius-Flash | 同尺寸基线（Qwen3.8-27B） | 差值 |
+| :--- | :--- | :--- | :--- |
+| 硬件代码 12 项平均 | 64.2% | 49.2%（报告口径） | +15.0 |
+| Semiconductor Agent（197 个可执行环境） | 62.41 | 45.22 | +17.2 |
+| PCB Agent（30 个 KiCad 端到端任务） | 83.30 | 60.00 | +23.3 |
+
+单项上有真亮点：RTLLM-v2 79.10 与 GPT-5.6 Sol 并列最佳；电路视觉两项 RFSchemBench 72.40、CircuitSense 71.00 为全表最佳；NetlistBench 83.80 仅次于 Kimi K2.6 的 90.56。Agent 三项（Semiconductor Agent、GameCraft-Bench、PCB Agent）官方称均为参评模型第二，仅次于 GPT-5.6 Sol——注意「第二」的含金量要打折：GPT-5.6 Sol 在 Semiconductor Agent 上是 87.25，与 62.41 差 25 个点，这是量级差，不是惜败。
+
+然后是自曝短板：**SemiBench**（167 道半导体知识与推理选择题，知满自建）上 Micius-Flash 只得 **49.70**，低于 MiniMax M3 的 56.89、DeepSeek V4-Pro 的 67.66、Gemini 3.0 Flash 的 68.50，更远低于 GPT-5.6 Sol 的 88.02。ArchXBench 53.50、NotSoTiny 16.10、Rule2DRC 48.30 也在中游。读法很清楚：MOPD 把「动手能力」蒸进来了——写代码、调工具、用执行反馈迭代；但纯知识问答的存量没有同步补上。一个会改 Verilog、会跑 DRC 的模型答不好自家选择题，这不矛盾：工程能力靠轨迹训练，知识覆盖靠语料广度，两条管道的投入不在一个量级。
+
+## 口径账：合成数据训、合成基准测，这条链要看清
+
+三点口径陷阱，官方材料里都能查到，读的时候自己扣分：
+
+- **训练与评测同源**：20 多个数据集、约 1.5 万条记录来自自建合成管道；SemiBench、Semiconductor Agent、PCB Agent 三套基准也是为报告自建。分布重合意味着分数上限被系统性抬高，跨到真实遗留代码（风格混乱、依赖老库）时的衰减未知。
+- **「追平 1.6T 模型」的参照物**：64.2% vs 63.8% 的对比对象是某 1.6T 开源大模型在同 12 项硬件代码评测上的平均——通用模型在这类窄域任务上本就不占便宜，60 倍体量差换来的平局，证明的是「垂直蒸馏有效」，不是「27B 等于 1.6T」。
+- **评测可复现，但验证器要花钱**：三套基准代码全开源、一条命令可跑；但两个 Agent 基准的评分用独立验证器 Agent，需要 Codex CLI 与验证器 API Key——复现门槛不在模型，在评审侧。基准数据官方明确「请勿用于训练」，这是防污染的君子协定。
+
+## Harness 账：真正的产品是工具闭环，不是权重
+
+Micius Harness 把模型接到 EDA 工具、KiCad 与执行环境上：生成与验证分离，模型负责多步规划、写代码、读工具执行反馈、调试迭代，独立验证器按冻结量规打分。官方案例覆盖 PCB 设计、芯片设计流程自动化与工业软件开发。这一层才是与「聊天式代码助手」的分界：输出物是可验证的工程文件（原理图、PCB、网表），对错由工具链判定，不由模型自述。
+
+## 部署与评测抄作业
+
+```bash
+# 1. 拉代码与评测工具（纯 Python，无需 GPU 即可装评测端）
+git clone https://github.com/Zhiman-BJ/Micius-Flash.git && cd Micius-Flash
+pip install -e .
+pip install "sglang[all]"        # 或 pip install vllm
+
+# 2. 起服务（OpenAI 兼容接口 :30000；单卡 80GB 可跑，长上下文建议 TP 多卡）
+MODEL_PATH=zhiman-ai/Micius-Flash TP=8 bash inference/serve_sglang.sh
+
+# 3. 跑基准（SemiBench 几分钟；Agent 基准需先下环境数据并备验证器 Key）
+export BASE_URL=http://<host>:30000/v1 MODEL=Micius-Flash
+bash scripts/run_semibench.sh
+python -m micius_eval.report outputs
+```
+
+调用侧注意两点：服务脚本已启用 qwen3 reasoning parser 与 qwen3_coder 工具调用 parser，思考走 `reasoning_content`、工具调用走 `tool_calls`；推荐采样 `temperature=1.0, top_p=0.95, top_k=20`，思考强度默认 xhigh，工程批处理场景可用 `reasoning_effort=medium` 换吞吐——官方未给各档位的分数差，上线前自己测。
+
+## 判断
+
+Micius-Flash 的价值不在 64.2 这个数字本身，而在它把半导体工程的「生成—执行—验证」闭环连同基准一起开源了：权重、Harness 思路、三套可执行评测，构成一个可被第三方证伪的完整包。短板同样完整地写在自家表里：知识题 49.7 分、与前沿闭源模型 25 分的 Agent 差距、合成数据同源评测的口径折扣。接下来盯两件事：有没有第三方用真实项目代码（而非合成基准）复现它的硬件代码能力；以及非商用研究许可是否会推出商用通道——EDA 场景的付费方全在企业侧，许可不松绑，这条线就停在研究基线的位置。
+
+*来源：知满科技 Micius-Flash GitHub 官方仓库 README 与技术报告 arXiv 2611.10015（12 月 2 日核对）；正式开源消息经凤凰网大风号 12 月 2 日 19:32 报道确认。全部成绩为厂商自测口径。*
