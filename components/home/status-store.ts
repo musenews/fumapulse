@@ -81,6 +81,17 @@ export function report(from: Element, text: string) {
   if (figure === active) setStatus(text);
 }
 
+/** Subscribe to active figure changes; invokes immediately with current active figure */
+export function onActive(listener: (figure: HTMLElement | null) => void): () => void {
+  let last = active;
+  listener(last);
+  return subscribe(() => {
+    if (active === last) return;
+    last = active;
+    listener(active);
+  });
+}
+
 export function onStatus(listener: (text: string) => void): () => void {
   let last = status;
   listener(last);

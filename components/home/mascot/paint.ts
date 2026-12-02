@@ -5,15 +5,16 @@ import { cellOf, CROWN_CELL, leanOf, MATE_H, MATE_PAD, MATE_W } from './sprite';
 /**
  * Direct port of fumadocs.dev components/mascot/paint.ts:
  * Renders the pixel anime mascot with theme-aware crisp outline, 1px paper halo,
- * Bayer-dithered hair/collar shading, yellow tie/boot accents, and her orbiting mini-moon ring.
+ * Bayer-dithered hair/collar shading, yellow tie/boot accents, remote LED (`lit`),
+ * and her orbiting mini-moon ring.
  */
 
 const TILT = -0.16;
 const RING_Y = 4;
 export const ORBIT_STEPS = 32;
 const STEP = 2;
-const BLINK = 31;
-const GLANCE = 56;
+const BLINK = 33;
+const GLANCE = 60;
 
 type Rgb = readonly [number, number, number];
 
@@ -64,6 +65,7 @@ function neighbours(pose: number, frame: number, x: number, y: number): number {
 export function paintMate(
   image: ImageData,
   pose: number,
+  lit: boolean,
   frame: number,
   step: number,
   rx: number,
@@ -112,9 +114,12 @@ export function paintMate(
       let out: Rgb | null = null;
       if (moon && my > 0) out = moon;
       else if (ring && v > 0) out = ink.pen;
-      else if (ch === '#') out = neighbours(pose, frame, sx, sy) === 4 ? ink.line : ink.pen;
+      else if (ch === 'o' && lit) out = ink.accent;
+      else if (ch === '#' || ch === 'o')
+        out = neighbours(pose, frame, sx, sy) === 4 ? ink.line : ink.pen;
       else if (ch === 'w') out = ink.lit;
-      else if (ch === ':') out = BAYER4[((sy % 4) + 4) % 4 * 4 + (((sx % 4) + 4) % 4)] < 8 ? ink.line : ink.lit;
+      else if (ch === ':')
+        out = BAYER4[(((sy % 4) + 4) % 4) * 4 + (((sx % 4) + 4) % 4)] < 8 ? ink.line : ink.lit;
       else if (ch === 'y') out = ink.yellow;
       else if (neighbours(pose, frame, sx, sy) > 0) out = ink.paper;
       else if (moon) out = moon;

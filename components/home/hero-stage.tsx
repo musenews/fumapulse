@@ -554,13 +554,14 @@ export function HeroStage() {
       const pose = waving ? (Math.floor(now / 260) % 2 === 0 ? SIT_WAVE_A : SIT_WAVE_B) : SIT;
       const popFlash = !reducedMotion && elapsed > 0.35 && elapsed < 0.43;
       const { eyes, step } = mateAt(ticks, pointerOffsetX);
-      const stateKey = (((popFlash ? 8 : 0) + pose * 4 + eyes) * ORBIT_STEPS + step);
+      const stateKey = ((popFlash ? 64 : 0) + pose * 4 + eyes) * ORBIT_STEPS + step;
       if (stateKey !== mateShown) {
         mateShown = stateKey;
         const lz = Math.sqrt(Math.max(0.2, 1 - Math.min(0.8, light.x * light.x + light.y * light.y)));
         paintMate(
           mateImage,
           pose,
+          false,
           eyes,
           step,
           RING_CELLS,
