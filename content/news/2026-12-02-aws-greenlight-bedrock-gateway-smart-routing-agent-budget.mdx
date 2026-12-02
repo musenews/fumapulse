@@ -1,0 +1,130 @@
+---
+title: "Agent 的钱和规矩一起管：AWS Greenlight 用数学证明锁行为、Bedrock Gateway 给每人设美元预算，智能路由号称省 40%–50%——账该怎么验？"
+description: "12 月 1 日 AWS re:Invent 2026 发布 Agent 管控三件套：Greenlight 把自然语言规则编译成数学可证的确定性约束、在模型外拦截违规动作；Bedrock Gateway 按用户/组/IAM 角色设美元预算、超额在请求到达模型前就停；智能路由按任务难度分流，AWS 称早期结果省 40%–50%，monday.com 内部基准报 57%。三者均为预览状态，本文拆清各自管什么、数字的基线在哪、以及上线前如何用影子模式验账。"
+date: "2026-12-02"
+category: "AI 基础设施"
+tags: ["AWS re:Invent", "Bedrock Gateway", "Greenlight", "智能路由", "Agent 治理", "成本优化"]
+readingTime: "7 分钟"
+sourceUrl: "https://www.aboutamazon.com/news/aws/amazon-bedrock-gateway-smart-routing-reduced-ai-costs"
+sourceName: "Amazon 官方新闻 · AWS Greenlight 官方页 · Bedrock 官方更新日志（12 月 2 日核对）"
+featured: false
+---
+
+12 月 1 日 AWS re:Invent 2026 第二天，亚马逊除了 Ergo 模型与 Trainium3SR 芯片（本站已另文拆解），还甩出了一整套给 Agent「立规矩、管钱包」的产品：**AWS Greenlight** 用自动推理（automated reasoning）把企业规则变成数学可证的约束，**Amazon Bedrock Gateway** 给每个用户、组、IAM 角色设美元预算，**智能路由（smart routing）** 按每条请求的难度自动选模型。三件套的共同主题只有一句：Agent 要从演示走进生产，先解决「它会不会乱来」和「它会花多少钱」。
+
+先说清本文口径：功能与状态来自 Amazon 官方新闻页、Greenlight 官方页与 Bedrock 官方更新日志（均为 12 月 1 日发布，12 月 2 日核对）；省钱百分比是 **AWS 早期结果与客户自报口径**，文中逐项标注基线；三件套目前都是预览，官方未公布定价。
+
+<Callout type="info" title="核心结论速览">
+**Greenlight（预览）**：用自然语言写规则（如「转账必须审批」），服务将其编译为确定性规则并部署到模型之外的执行引擎（开源沙箱 Strands Box），每个 Agent 动作先过检、违规直接拦截——规则不在提示词里，Agent 看不见也改不了。**Bedrock Gateway（门控预览）**：按用户/组/IAM 角色设日/周/月美元上限，触顶后请求在到达模型前被停，每条响应回显剩余额度，变更全记 CloudTrail。**智能路由（门控预览）**：把代码里的模型 ID 换成路由器 ID 即可，AWS 称早期结果在同等质量下省 **40%–50%**（基线是「全部请求都用家族内最强模型」），monday.com 在其内部基准上自报平均省 **57%**。三者**均未公布定价、区域与正式上线日期**，预览需申请开通。
+</Callout>
+
+## 三件套各管什么：一张表分清
+
+| 能力 | 管什么 | 机制 | 状态（12 月 1 日） |
+| :--- | :--- | :--- | :--- |
+| **AWS Greenlight** | Agent **能做什么** | 自然语言规则 → 自动推理编译为确定性约束 → 模型外执行引擎逐动作拦截 | 预览 |
+| **Bedrock Gateway** | Agent **能花多少、能用哪个模型** | 身份绑定（Okta / Entra ID / IAM）+ 美元预算 + 模型白名单 + 故障转移 | 门控预览（需申请） |
+| **智能路由** | 每条请求**该用哪个模型** | 按复杂度、模型长项、成本/质量目标与缓存状态在模型家族内分流 | 门控预览（Anthropic 与 OpenAI 模型） |
+
+三者的分工是纵深防御：Greenlight 管行为边界，Gateway 管钱与权限，路由管性价比。AWS 把这套思路叫「trust in depth」——最小权限、动作可溯源、规则绕不过、合规有证据。背景数字（AWS 口径）：Bedrock 已有 30 万+ 活跃客户（2026 年 10 月），客户支出自 2026 年初以来增长 10 倍以上；Agent 的步数事前不可知，正是支出失控的来源。
+
+## Greenlight：规则写在模型外面，证明代替抽查
+
+今天大多数团队管 Agent 靠两招：把规则写进系统提示词，或者人工盯每一步。前者的问题是提示词在模型推理回路之内——模型为了完成任务，完全可能绕开甚至忽略它；后者不规模化。Greenlight 的设计针对这两点：
+
+1. **规则编译而非提示**：组织用自然语言定义规则，Greenlight 用自动推理（以数理逻辑证明行为性质的计算机科学分支）把规则转成确定性约束。AWS 的说法是：测试只能覆盖想得到的路径，证明能保证规则在所有路径上成立。
+2. **执行在模型外**：规则部署到 Agent 框架之外的执行引擎——开源沙箱 **Strands Box**——每个动作先与规则比对，违规在执行前被拦下。Agent 看不到规则，也改不了规则。
+3. **规则可自动起草与进化**：Greenlight 能从企业业务数据、流程、安全标准、运维手册中起草规则，也能从 AWS Context 图谱与历史 Agent 行为中推断未成文的规则；上线后观察 Agent 行为、提出改进规则，由团队比对批准，人工升级（escalation）随之减少。
+4. **接入方式**：作为 Kiro 的 power、Claude Code 与 Codex 的插件提供，开发者提示一句「govern my agent」即可开始生成规则建议。
+
+自动推理在 AWS 不是新概念：它已在生产环境跑了十多年，IAM Access Analyzer（精确算出谁能访问哪些资源）与 S3 Block Public Access（验证数百万种网络与策略组合下存储桶是否公开）都靠它。Greenlight 是把这套证明能力搬到 Agent 动作上。
+
+官方点名的试用方能说明适用场景：达美航空（年运送 2 亿旅客、200 万航班）要用它验证旅行 Agent 始终遵守公司政策；贷款审计厂商 LoanLogics 的每笔贷款要过政府机构、投资方与银行的数千条政策，且必须向审计方解释「为什么通过」——确定性规则加可审计记录正是它的刚需；Datadog 把自家 AI Gateway 接到 Greenlight，用来强制执行「累计模型支出上限」这类跨动作策略。
+
+下面是一份规则包的写法示意（结构为本文按官方描述整理的示意，非官方配置格式——官方只公布了自然语言定义与插件接入方式）：
+
+```yaml
+# Greenlight 规则包示意（按官方描述整理，非官方 schema；实际以预览版文档为准）
+rules:
+  - name: "大额退款需审批"
+    natural_language: "退款金额超过 200 美元时，必须先获得人工审批"
+    enforcement: "block_before_action"   # 在动作执行前拦截
+  - name: "禁止无审批转账"
+    natural_language: "任何资金划转动作在审批状态为 approved 之前不得执行"
+    enforcement: "block_before_action"
+  - name: "客户数据不出域"
+    natural_language: "包含客户个人信息的输出不得发送到未列入白名单的外部工具"
+    enforcement: "block_before_action"
+# 规则经自动推理编译后部署到 Strands Box 执行引擎；改进建议由团队批准后生效
+```
+
+## Bedrock Gateway：预算先行，请求到不了模型就停
+
+Gateway 解决的是另一类事故：Agent 在循环里跑飞，一夜烧掉一个月的预算。它的控制面很具体：
+
+- **美元预算到人**：按用户、组或 IAM 角色设日/周/月美元上限；触顶后请求**在到达模型之前**被停止，管理员也可选择先告警、或停掉关联账户的全部 Bedrock 支出。额度可上调或追加，每次变更记录进 CloudTrail，每条响应回显剩余额度。
+- **身份与白名单**：连接 Okta、Microsoft Entra ID 或 AWS IAM，把每条请求绑定到具体的人或应用；管理员决定每个用户/组能用哪些模型，并可为模型不可用时定义故障转移模型。
+- **跨账户与跨厂商**：一个 Gateway 可跨多个 AWS 账户共享、规则一次设定全组织生效；除 Bedrock 模型外，还支持其他厂商模型与自托管模型（用客户自己的凭据路由）。注意边界：官方明确「Bedrock 模型的提示词留在 AWS 内」——经 Gateway 调外部厂商模型时，数据按该厂商通道走。
+- **可观测性**：每条请求记录到客户自己的 S3 桶（调用方、模型、成本），并可接 CloudWatch、OpenTelemetry 与 CloudTrail。AWS 博客口径还提到按模型/厂商/Token 类型/身份的细粒度成本拆分，以及 AgentCore 智能体的按 Agent、按会话成本估算。
+
+## 智能路由：省 40%–50% 的账，基线与验法
+
+智能路由的逻辑不新鲜——简单请求给小模型、复杂任务给旗舰模型——新鲜的是它被做成了 Bedrock 内置能力：评估每条请求的复杂度、模型长项、客户的成本/质量目标与缓存状态，在**模型家族内**选模型，决策耗时毫秒级；接入只需把代码里的模型 ID 换成路由器 ID，模型不可用时自动故障转移。预览期支持 Anthropic 与 OpenAI 的模型。
+
+省钱数字必须连基线一起读：
+
+| 数字 | 来源 | 基线与范围 |
+| :--- | :--- | :--- |
+| 省 **40%–50%** | AWS 早期结果（厂商口径） | 对比「全部请求都用家族内最强模型」；同等质量口径 |
+| 平均省 **57%** | monday.com 自报（经 AWS 引用） | 其内部评测基准，任务含编码与文档处理；800+ 名开发者在用 AI |
+| 降本 **35%** | Bundesliga 案例（AWS 引用） | 手工分流（简单问题给快模型）的既有成效，非智能路由实测 |
+
+换句话说，40%–50% 回答的是「相比全用最强模型能省多少」，不是「相比你现在的混用策略能省多少」。如果你已经手工分流（像 Bundesliga 那样），增量收益要小得多。好在官方给了验账工具：**影子模式（shadow mode）**——先在真实流量上试跑，逐条展示它会选哪个模型、为什么选、预计省多少，应用照常运行，确认后再切换。
+
+下面这段代码把「影子模式验账」落成可复用的估算器：拿你自己的请求日志（每条的难度分级与 Token 量）与两档模型价格，算出全旗舰基线与分流方案的差价，再决定要不要申请预览：
+
+```python
+# 智能路由收益估算器（用自己的流量分布与价格代入；非 AWS 实测）
+def routing_saving(requests, price_flagship, price_small):
+    """requests: [(input_tokens, output_tokens, is_simple), ...]
+       price_*: (input_usd_per_1m, output_usd_per_1m)"""
+    def cost(tok_in, tok_out, price):
+        return tok_in / 1e6 * price[0] + tok_out / 1e6 * price[1]
+    baseline = sum(cost(i, o, price_flagship) for i, o, _ in requests)
+    routed = sum(cost(i, o, price_small if s else price_flagship)
+                 for i, o, s in requests)
+    return {"baseline_usd": round(baseline, 2), "routed_usd": round(routed, 2),
+            "saving_pct": round((1 - routed / baseline) * 100, 1)}
+
+# 例：80% 请求为简单任务（价格为示意，须换成你的模型家族现行价）
+demo = [(2_000, 500, True)] * 800 + [(20_000, 4_000, False)] * 200
+print(routing_saving(demo, price_flagship=(4.0, 20.0), price_small=(0.5, 2.0)))
+```
+
+```python
+# 接入智能路由：把 modelId 换成控制台创建的路由器 ID（门控预览，需先申请开通）
+import boto3
+client = boto3.client("bedrock-runtime", region_name="us-east-1")
+resp = client.converse(
+    modelId="<your-router-id>",  # ← 原为具体模型 ID，现换路由器 ID
+    messages=[{"role": "user", "content": [{"text": "总结这份文档"}]}],
+)
+```
+
+验账要点：先用影子模式跑一周真实流量，看路由选择与质量抽检是否对齐，再对比估算器的预测；若你的简单请求占比低于五成，或旗舰与小模型的价差不足 5 倍，40%–50% 的官方数字对你基本不成立。
+
+## 坑点清单：预览期别签的五笔账
+
+- **三件套都没有价格**：Greenlight 与 Gateway/智能路由的官方页面均未公布定价、可用区域与正式上线日期，Gateway 与路由是门控预览（需申请、仅部分客户）。现在能做的是申请预览与影子验账，不能做的是把节省写进明年预算承诺。
+- **省钱百分比的基线是「全用最强模型」**：AWS 的 40%–50% 与 monday.com 的 57% 都以此为基线、且为厂商/客户口径。已在手工分流或混用模型的团队，增量收益必须用自己的日志重算。
+- **路由只在家族内**：智能路由在单个模型家族内选模型，不做跨厂商比价；预览期仅 Anthropic 与 OpenAI 模型。跨厂商的成本最优仍要靠 Gateway 的白名单加自己的策略。
+- **Greenlight 只管「过引擎的动作」**：规则对经执行引擎的动作生效；绕开引擎的工具通道（自建直连、未纳入沙箱的执行路径）不在证明范围内。部署时先盘点所有动作出口，再谈「数学保证」。
+- **规则进化仍需人批**：Greenlight 提出的改进规则要由团队比对批准后才生效，「越用越自主」的前提是有人持续审规则。把它当规则起草与证明工具，而不是无人值守的合规替代品。
+
+## 谁该关注、谁先等等
+
+**值得现在就申请预览的**：已在 Bedrock 上跑生产 Agent、且被「支出不可预测」卡住扩容的团队——Gateway 的到人预算加影子模式验账，是目前云厂商里最完整的现成答案；以及金融、医疗、航空等高合规行业，Greenlight 的确定性规则加审计记录对监管沟通有实际价值。
+
+**先等等的**：不在 AWS 体系内、或主力模型不在 Anthropic/OpenAI 家族的团队（预览覆盖有限）；以及需要精确成本承诺的采购——等正式定价与区域公布再签约不迟。
+
+一句话总结：AWS 这次卖的不是更强的模型，而是 Agent 的「交通规则加油表」——Greenlight 证明它不会越界，Gateway 保证它花不过预算，智能路由让它每条请求都花得值。三件套的方向是对的，但账本还停在预览期：40%–50% 要用你自己的影子流量验，价格要等官方公布。先验账，再上车。
