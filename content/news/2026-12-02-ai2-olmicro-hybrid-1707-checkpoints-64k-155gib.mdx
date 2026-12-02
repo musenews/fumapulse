@@ -1,0 +1,138 @@
+---
+title: "Ai2 开源 Olmicro：5 个混合小模型 + 1707 个训练检查点全放出，2.7B 在 64K 上下文只吃 1.55GiB——但「全开放」有一处星号"
+description: "Ai2 于 11 月 30 日发布 Olmicro：275M–2.7B 五个全开放基座模型，80% Gated DeltaNet + 20% 全注意力混合架构、无位置编码、64K 上下文，权重、数据、代码与 1707 个中间检查点（含优化器状态）一并放出。本文按 Ai2 官方发布文与 GitHub 仓库 README 拆解显存账、评测口径、复现边界，以及 trust_remote_code 等落地坑。"
+date: "2026-12-02"
+category: "开源生态"
+tags: ["Ai2", "Olmicro", "Gated DeltaNet", "混合架构", "全开放", "检查点", "Pythia", "Apache 2.0"]
+readingTime: "8 分钟"
+sourceUrl: "https://huggingface.co/blog/allenai/olmicro"
+sourceName: "Ai2 官方发布文「Introducing Olmicro」（2026-11-30）· allenai/olmicro GitHub 仓库 README（12 月 2 日核对）"
+featured: false
+---
+
+先把日期说清：Olmicro 是 **11 月 30 日**发布的（Ai2 发布文标注 2026-11-30T16:17Z，北京时间 12 月 1 日凌晨），是 Ai2「Beyond the Model」一周全开放发布序列的第一篇（共四篇）。它这两天持续被讨论的原因很实际：这是 2023 年 Pythia 之后，第一个把「现代配方 + 全程检查点 + 优化器状态 + 数据顺序」打包放出的可复现小模型套件。本文数字全部来自 Ai2 官方发布文与仓库 README，评测为 Ai2 自测口径（OlmoBaseEval 为其自家基准套件），截至 12 月 2 日无独立第三方复现。
+
+<Callout type="info" title="核心结论速览">
+Olmicro 是五个同配方基座模型（275M / 450M / 810M / 1.4B / 2.7B），架构为 4 层循环 Gated DeltaNet + 1 层全注意力交替（80%/20%），不使用位置编码，上下文 64K。真正的卖点不在分数而在「可回放」：三阶段训练共 **1707 个中间检查点**全部公开，Olmo-core 版还带优化器与数据加载器状态，可以从任意一步续训或分叉改数据配比。显存账是硬的：2.7B 在 65,536 token 时上下文显存估算 **1.55GiB**，约为等效全注意力模型（7.50GiB）的五分之一。坑也写在明处：长上下文阶段的确切训练数据**不公开**（公开的是同分布的另一份样本）、架构尚未进 Transformers/vLLM 上游、加载必须 `trust_remote_code=True`。
+</Callout>
+
+## 配方：五种尺寸、一个三阶段流程
+
+| 项目 | 规格（官方发布文） |
+| :--- | :--- |
+| 尺寸 | 275M、450M、810M、1.4B、2.7B，同一架构与配方 |
+| 架构 | 80% 循环 Gated DeltaNet 层 + 20% 全注意力层（4:1 交替块），无显式位置编码（不用 RoPE） |
+| 预训练 | 423B–5.07T token（随尺寸） |
+| 中期训练 | +100B 精选 token |
+| 长上下文扩展 | +100B token，扩到 64K |
+| 检查点 | 共 1707 个：每 1000 步一个（小于 2.7B 的模型在长上下文阶段每 5000 步一个） |
+| 许可 | 模型与代码 Apache 2.0；训练数据 ODC-BY 1.0 |
+
+两个设计选择值得抄。其一，**去掉位置编码**：循环层按顺序处理 token，天然携带顺序信息，于是扩长上下文时不用像 RoPE 那样做缩放外推，三阶段架构保持不变。其二，**4:1 的混合比**：Ai2 把 Olmo Hybrid 的 3:1 提到 4:1，只有五分之一的层需要随长度增长的 KV 缓存，其余层维护固定大小的状态——显存账的全部秘密就在这里。
+
+训练成本给了可参照的锚点：275M 预训练约 1 天跑完一个 8 卡 B300 节点；2.7B 约 1 周跑 16 个这样的节点。按本站换算，2.7B 预训练约合 896 GPU·天（16×8×7），这是「小实验室摸得着、大实验室也愿意拿来做消融」的量级。
+
+## 显存账：64K 上下文 1.55GiB，比权重本身还小
+
+官方估算（65,536 token，2.7B）：
+
+| 模型 | 上下文显存（估算） | 相对 Olmicro 2.7B |
+| :--- | :---: | :--- |
+| **Olmicro 2.7B** | **1.55GiB** | — |
+| 等效全注意力 2.7B（假想对照） | 7.50GiB | 约 4.8 倍 |
+| SmolLM3 3B | 4.50GiB | 约 2.9 倍 |
+| Llama 3.2 3B | 7.00GiB | 约 4.5 倍 |
+
+换算一下：1.55GiB 比全注意力对照少 79%，比 SmolLM3 少约 66%。更关键的是量级关系：2.7B 权重以 bf16 计约 5.0GiB（本站换算），也就是说**满 64K 上下文的状态比权重还小**。这意味着消费级显卡上可以同时塞多个长上下文请求，RL 采样时也能并行生成更多响应——对小团队做后训练实验，这是实打实的吞吐红利。
+
+也要听 Ai2 自己泼的冷水：在 32,768 token 的长上下文综合评测上，更新的混合/滑窗模型（Qwen3.5、Gemma 4、Granite 4.0 H）在相近或更低显存下总分更高；Olmicro 2.7B 赢下的是长文档问答与上下文学习（ICL）两项，分别压过 Qwen3.5 4B 与 Gemma 4 E4B。混合架构省显存是真的，但「省显存且全面最强」不是。
+
+## 分数怎么读：自家基准、受控对照
+
+Ai2 用自家 OlmoBaseEval（选择题、阅读理解、数学、代码等五组任务簇）与 37 个开放基座模型同台对比：
+
+| 指标 | Olmicro 2.7B | 对照 |
+| :--- | :---: | :--- |
+| OlmoBaseEval 五簇平均 | 56.5 | SmolLM3 3B 为 56.7 |
+| 训练 token（总） | 5.27T | SmolLM3 11.2T（不到一半） |
+| 生成式 QA 簇（DROP/SQuAD/CoQA 等） | 68.6 | SmolLM3 67.8；Qwen2.5 3B 64.5 |
+
+读法：2.7B 用不到一半的 token 追平 SmolLM3 3B 的总分，生成式 QA 反超；Ai2 称在「同等训练算力」对照里只有 Falcon-H1 分数更高（其算力为 Ai2 对非蒸馏模型的估算，口径自家）。另一个有信息量的结果是可预测性：用四个小尺寸拟合的对数线性趋势线，预测 2.7B 的分数误差在 0.3 分以内——这正是「受控套件」的用途：先在小尺寸上跑便宜实验，再外推大尺寸。
+
+长上下文部分发布文只给了定性结论（32K 下在 HELMET、RULER 上优于多数同尺寸基座），没有附数字表；要引用具体分数请查其 65 页技术报告，别拿发布文的形容词当数据。
+
+后训练实验是第二组硬数字。直接对基座做 RL（无 SFT、只奖励正确答案、400 步），五个尺寸的 MATH-500 全部至少翻倍：
+
+| 后训练（2.7B） | MATH-500 | AIME 2026（pass@1） |
+| :--- | :---: | :---: |
+| 基座 | 37.4% | 1.5% |
+| +400 步 RL | 77.3% | 14.5% |
+| +Dolci 3 Think SFT | — | 35%（对照 Qwen3.5 4B 为 38.9%） |
+
+协议细节必须连同数字一起读（官方图注）：每题 4 个采样、响应上限 32,768 token、温度 1.0、top-p 0.95，超时截断按错计；275M/450M 两档过滤了恒定奖励组，且各尺寸训练题池不同——跨尺寸比 RL 增益时这几条会污染结论。成本侧：1.4B 及以下尺寸的 RL 运行在单节点 7 小时内完成，这才是这组实验对小团队的真正卖点。
+
+## 「全开放」的星号：复现边界写在 README 里
+
+仓库 README 对复现的表述罕见地具体，建议逐条对照再决定要不要押注：
+
+- **预训练可复现**：公开镜像（olmo-data.org，无需凭据）数据、同顺序、同超参同种子；从发布检查点续训，前 100 步逐步 loss 差约 1e-3（批次不同时约 4e-2），1000 步内无漂移。
+- **不是逐比特一致**：跨 GPU 型号、注意力内核、卡数结果不逐比特相同；从零训的初始权重只保证分布一致。
+- **中期训练近乎全对**：275M、450M、2.7B 三档公开数据与原运行指纹完全一致；810M 与 1.4B 有 0.18% 的 token 不同。
+- **长上下文阶段数据不公开**：公开的是 Olmo Hybrid 的长上下文混合数据的另一份样本，原运行的确切数据未放出。这是「全开放」唯一的硬缺口——想逐比特复现 64K 阶段的结论，做不到；想复现方法与量级，可以。
+
+## 落地坑与可复用代码
+
+- **基座不是聊天模型**：没有对话模板，用补全式提示；拿它当助手需要自己做 SFT/RL。
+- **`trust_remote_code=True` 必需**：`olmicro` 架构尚未进入 Transformers 与 vLLM 上游，模型仓自带建模代码；vLLM 需装仓库的 `plugins/vllm_plugin`，且与 FlashAttention 4 的 `apache-tvm-ffi` 依赖冲突，要分环境。官方提醒：上游合并后插件类名可能变，生产代码别深度耦合插件内部。
+- **版本钉死**：官方快速上手钉 `torch==2.11.0`、`transformers>=5.12,<5.16`、`flash-linear-attention==0.5.2`；不装 flash-linear-attention 会落到慢得多的 PyTorch 路径。`wandb 0.29+` 与 Olmo-core 2.6.0 组合会在运行结束时报错（README 明示），别顺手升级。
+- **检查点寻址**：每个检查点是 HF 模型仓的一个分支，命名 `stage<k>-step<7位步数>`（1 预训练 / 2 中期 / 3 长上下文），`main` 即最终长上下文检查点。
+
+加载任意中间检查点做能力涌现对照（官方代码节选）：
+
+```python
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+repo = "allenai/olmicro-1.4b-base"
+
+tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=True)
+model = AutoModelForCausalLM.from_pretrained(
+    repo, trust_remote_code=True, dtype=torch.bfloat16
+).to("cuda")
+
+# 关键：revision 传分支名即可回到任意训练步
+# 例：stage1-step0100000 = 预训练第 100000 步
+model_mid = AutoModelForCausalLM.from_pretrained(
+    repo, revision="stage1-step0100000",
+    trust_remote_code=True, dtype=torch.bfloat16,
+).to("cuda")
+
+inputs = tok("The capital of France is", return_tensors="pt").to("cuda")
+print(tok.decode(model.generate(**inputs, max_new_tokens=20)[0]))
+```
+
+从发布检查点分叉续训（带优化器与数据位置恢复，官方命令）：
+
+```bash
+git clone https://github.com/allenai/olmicro && cd olmicro
+uv sync
+
+# 下载带优化器状态的 Olmo-core 检查点
+uv run scripts/download_checkpoint.py --size 275m --stage 1 --step 100000 \
+  --out ckpts/275m-s1-step100000
+
+# 以新 save-folder 续训（恢复权重、优化器、步数与数据位置）
+uv run torchrun --nproc-per-node 8 scripts/train/pretrain.py --size 275m \
+  --save-folder runs/275m-s1-from-100k --resume ckpts/275m-s1-step100000
+
+# 复现官方评测
+uv run scripts/eval/olmo_eval/run.py allenai/olmicro-1.4b-base
+```
+
+## 适合谁，不适合谁
+
+适合：做训练动力学、可解释性、数据配比消融的研究者（1707 个带状态的检查点目前无可替代）；想在单节点上验证后训练想法的小团队（1.4B 以下 RL 一夜可跑完）；需要 64K 长文档、显存又紧的端侧/私有化部署（1.55GiB 上下文状态是真账）。
+
+不适合：要现成聊天助手的产品（这是基座，后训练成本自付）；数学/代码要开箱最强的场景（Ai2 承认其基座在这两项落后于重数学代码配比的同尺寸模型，靠后训练补）；需要逐比特复现长上下文结论的审计型工作（该阶段数据未公开）。
+
+一句话：Olmicro 的分数只是「同级够用」，它的不可替代性在于把训练过程本身做成了可回放、可分叉的实验仪器——Pythia 当年靠这一点活了三年，这次 Ai2 把仪器升级到了混合架构与 64K 时代。
