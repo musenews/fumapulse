@@ -1,0 +1,189 @@
+---
+title: "12 月模型退役潮已生效：Gemini 2.5 被静默改道、Sonnet 4.5 已下线、GPT-5 与 o3 还剩 9 天，一次查清迁移与账单"
+description: "12 月 1 日起 gemini-2.5-pro 与 gemini-2.5-flash 的请求已被 Google 自动改道到新模型并按新价计费，Claude Sonnet 4.5 已于 11 月 30 日退役，OpenAI 的 GPT-5 与 o3 将于 12 月 11 日停服。本文按三家官方弃用页逐项核对替换关系与价格，并给出可直接运行的审计与迁移代码。"
+date: "2026-12-02"
+category: "AI 基础设施"
+tags: ["模型退役", "Gemini API", "OpenAI", "Claude", "API 迁移", "成本优化"]
+readingTime: "8 分钟"
+sourceUrl: "https://aistudio.google.com/docs/deprecations"
+sourceName: "Google Gemini API 官方弃用页 · OpenAI / Anthropic 官方弃用页（12 月 2 日核对）"
+featured: true
+---
+
+如果你在代码里写死了 `gemini-2.5-pro`，从 12 月 1 日起，回答你的已经不是它了。Google 官方弃用页写得很直白：`gemini-2.5-pro` 已弃用且不再出现在 AI Studio 中，**API 请求会被自动改道到 `gemini-3.8-flash`，并按 Gemini 3.8 Flash 的价格计费**；`gemini-2.5-flash` 同理改道到 `gemini-3.5-flash-lite`。请求不会报错，监控不会报警，变的只有模型行为和账单。
+
+同一周里，Anthropic 的 Claude Sonnet 4.5 已在 11 月 30 日正式退役，退役模型的请求直接失败；OpenAI 的 GPT-5 家族与 o3 则定在 12 月 11 日停服。三种退役方式、三种完全不同的故障形态，挤在同一个 12 月。本文把三家官方弃用页与 Google 官方定价页逐项核对了一遍（12 月 2 日核对），先给全表，再算账，最后给可直接抄走的审计代码。
+
+<Callout type="info" title="核心结论速览">
+**已生效（12 月 1 日）**：`gemini-2.5-pro` 改道 `gemini-3.8-flash`（12 月内 $0.75/$3.75，2027 年 1 月 1 日起翻倍为 $1.50/$7.50）；`gemini-2.5-flash` 改道 `gemini-3.5-flash-lite`（$0.30/$2.50）。**明天（12 月 3 日）**：`gemini-omni-1.1-flash` 改道 `gemini-omni-1.2-flash`，视频输出价从 $17.50 降到 $12.00 / 每百万 Token。**已下线（11 月 30 日）**：`claude-sonnet-4-5-20250929` 在 Anthropic 自营平台退役，请求返回 404，替换为 `claude-sonnet-5-5`。**还剩 9 天（12 月 11 日）**：OpenAI 的 `gpt-5`、`gpt-5-mini`、`gpt-5-nano`、`gpt-5-pro`、`o3`、`o3-pro` 全部停服，停服后不再接受请求——这一批不会改道，只会报错。
+</Callout>
+
+## 全表：12 月退役潮逐项核对
+
+以下日期、替换关系均来自各厂商自己的弃用页；价格来自 Google 官方定价页（付费层 Standard 档，美元 / 每百万 Token，输出价含思考 Token）。
+
+### Google：改道型退役，不报错、按新价收费
+
+| 你代码里写的模型 ID | 12 月 1 日起实际作答 | 计费价格（输入/输出） | 备注 |
+| :--- | :--- | :---: | :--- |
+| `gemini-2.5-pro` | `gemini-3.8-flash` | $0.75 / $3.75（至 12 月 31 日）；$1.50 / $7.50（2027 年 1 月 1 日起） | Pro 档被 Flash 档接替，属跨档替换，必须重测 |
+| `gemini-2.5-flash` | `gemini-3.5-flash-lite` | $0.30 / $2.50 | Batch 档 $0.15 / $1.25 |
+| `gemini-2.5-flash-lite` | 不变，继续服务 | — | 官方明确未弃用；但访问要求此前用过 Gemini 2.5 模型 |
+| `gemini-omni-1.1-flash` | `gemini-omni-1.2-flash`（12 月 3 日起） | 视频输出 $17.50 → $12.00 | 官方等效价约 $0.10/秒 → 约 $0.07/秒（720p） |
+
+两个容易被忽略的细节：第一，3.8 Flash 的低价只到 12 月 31 日，**元旦起输入、输出、缓存价全部翻倍**（缓存命中价 $0.075 → $0.15，存储价 $0.50 → $1.00 / 每百万 Token·小时），按 12 月价格做的预算会在 1 月直接失效；第二，这不是 Google 第一次改道——弃用页同时写明 `gemini-3.7-flash` 的请求已自动改道 `gemini-3.8-flash`、`gemini-3.5-flash` 已自动改道 `gemini-3.6-flash`，端点本身不停服。凡是写了这四个旧 ID 的代码，现在跑的都不是你以为的模型。
+
+本月还有一波语音模型停服：12 月 18 日，`gemini-3.1-flash-tts-preview`、`gemini-2.5-flash-preview-tts`、`gemini-2.5-pro-preview-tts` 一并关停，官方替换为 `gemini-3.8-flash-tts` 或 `gemini-3.8-flash-lite-tts`。用预览版 TTS 的项目请把 12 月 18 日写进日历。
+
+### Anthropic：硬退役，请求直接 404
+
+| 模型 ID | 状态与日期 | 官方替换 | 影响范围 |
+| :--- | :--- | :--- | :--- |
+| `claude-sonnet-4-5-20250929`（含无日期 ID `claude-sonnet-4-5`） | 2026 年 9 月 30 日弃用，11 月 30 日退役 | `claude-sonnet-5-5` | Anthropic 自营平台：Claude API、Claude Platform on AWS、Anthropic 托管的 Google Cloud 版、Microsoft Foundry |
+| `claude-opus-4-5-20251101`（含 `claude-opus-4-5`） | 11 月 23 日弃用，2027 年 1 月 22 日退役 | `claude-opus-5-5` | 同上 |
+
+Anthropic 官方页把退役的后果写得很清楚：退役模型不再可用，Messages API 返回 404 `not_found_error`。注意范围边界——Amazon Bedrock 与 Google 托管版的 Claude Models on Google Cloud 由合作方自定生命周期，11 月 30 日这个日期不自动适用于那两条线路，须查对应平台的模型表。另一个迁移雷区在参数层：官方参数弃用表写明 `temperature`、`top_p`、`top_k` 已在 API 版本 `2026-10-21` 中移除，设置后返回 400；更早的 API 版本在 Claude 4.7 及更新模型上设置非默认值同样会报错。只换模型 ID、不清参数，照样会在上线当天被 400 打回来。
+
+### OpenAI：12 月 11 日停服，不改道、只报错
+
+OpenAI 官方弃用页把生命周期分成 Active、Deprecated、Shutdown 三档，并明确 Shutdown 即「不再通过标准 API 接受请求」。12 月 11 日这一批的通知日期是 2026 年 6 月 11 日，符合其 GA 模型至少 6 个月通知期的政策：
+
+| 12 月 11 日停服的模型 | 官方推荐替换 |
+| :--- | :--- |
+| `gpt-5`、`gpt-5-2025-08-07` | `gpt-6.2-sol` |
+| `gpt-5-mini`、`gpt-5-mini-2025-08-07` | `gpt-6.1-terra` |
+| `gpt-5-nano`、`gpt-5-nano-2025-08-07` | `gpt-6-luna` |
+| `gpt-5-pro`、`gpt-5-pro-2025-10-06` | `gpt-6.2-sol`（Responses API 中设 `reasoning.mode: pro`） |
+| `o3`、`o3-2025-04-16` | `gpt-6.2-sol` |
+| `o3-pro`、`o3-pro-2025-06-10` | `gpt-6.2-sol`（Responses API 中设 `reasoning.mode: pro`） |
+
+基于这些模型微调出的版本跟随基础模型的停服时间表，一并停服。图像侧，`gpt-image-1-mini`、`gpt-image-1.5`、`chatgpt-image-latest` 已在 12 月 1 日停服（该批条目在停服前列于 OpenAI 弃用页，现已从待停服表中移除），官方替换为 `gpt-image-2.6-sunburst` 或 `gpt-image-2.6-flare`；同一替换目标也适用于 2027 年 2 月 10 日停服的 `gpt-image-2`。此外，12 月 15 日起所有组织都不能再新建自助微调任务；2027 年 1 月 6 日 `tts-1`、`tts-1-hd`、`gpt-4o-mini-tts` 系列停服，1 月 14 日 GPT-4o 与 GPT-4.1 家族停服并统一指向 `gpt-6-luna`。把这几个日期一次排进迁移计划，比逐个救火便宜得多。
+
+## 改道为什么比停服更危险
+
+停服是响的：请求失败、告警触发、有人当天就去改模型 ID。改道是静的：状态码照常 200，可用率曲线纹丝不动，唯一的信号是回答「感觉有点不一样」、成本「好像变了一点」、或者某个解析器五十次里翻车一次。Google 的改道还有三层额外风险：
+
+- **跨档替换**：2.5 Pro 被 Flash 接替，能力档位变了。原本靠 Pro 档硬推理过的任务，现在由 Flash 档作答，通过率必须用自己的评测集重测，不能假设等价。
+- **价格阶梯**：改道后的 3.8 Flash 在 12 月是 $0.75/$3.75，1 月 1 日起翻倍。12 月对账正常、1 月账单翻倍，是完全可预见的坑。
+- **破坏性变更**：官方弃用页要求改道用户去读 3.8 Flash 与 3.5 Flash-Lite 各自的迁移指南中的 breaking API changes。也就是说，Google 自己也承认新旧模型在 API 行为上不等价——不读指南就上线，等于把兼容性测试外包给线上用户。
+
+## 账单实算：改道后到底花多少钱
+
+以月度 1,000 万输入 / 200 万输出（含思考）为例，全部按官方定价页付费层价格计算：
+
+| 路线 | 12 月成本 | 2027 年 1 月起 |
+| :--- | :---: | :---: |
+| 写 `gemini-2.5-pro`（实际 3.8 Flash Standard） | $15.00 | $30.00 |
+| 同上，切 Batch 档 | $7.50 | $15.00 |
+| 写 `gemini-2.5-flash`（实际 3.5 Flash-Lite Standard） | $8.00 | $8.00（官方未标注涨价） |
+| 同上，切 Batch 档 | $4.00 | $4.00 |
+
+视频侧同样可算：官方给出的等效价是 Omni 1.1 约 $0.10/秒、Omni 1.2 在 720p 下约 $0.07/秒（10 秒片段约 $0.70，15 秒约 $1.04）。每月生成 1,000 条 10 秒视频，12 月 3 日改道前后分别是约 $1,000 与约 $700——这批改道反而降价，但画质与一致性仍须用自己的素材重测，降价不等于等价。
+
+结论很直接：2.5 Pro 的存量流量如果质量允许，主动切到 3.5 Flash-Lite 或把异步部分切 Batch，12 月就能把成本压到改道默认值的三分之一到一半；如果质量不允许，就老老实实把模型 ID 改成 `gemini-3.8-flash` 并按 1 月翻倍后的价格做预算，别让配置里的旧字符串替你做决定。
+
+## 拿来即用：三家审计与迁移代码
+
+先扫仓库，把本月受影响的模型 ID 一次找全（包括写在环境变量与配置文件里的）：
+
+```bash title="audit-retiring-models.sh"
+# 在仓库根目录执行：扫出 12 月退役潮涉及的全部模型 ID
+grep -rnE "gemini-2\.5-(pro|flash)|gemini-omni-1\.1-flash|gemini-3\.(5|7)-flash|claude-sonnet-4-5|claude-opus-4-5|gpt-5(-mini|-nano|-pro)?\b|o3(-pro)?\b|gpt-image-1|chatgpt-image-latest" \
+  --include="*.py" --include="*.ts" --include="*.js" --include="*.go" \
+  --include="*.yaml" --include="*.yml" --include="*.json" --include="*.toml" \
+  --include="*.env*" . | grep -v node_modules
+```
+
+再把替换关系固化成一张可审计的映射表，迁移时逐项打勾，而不是靠记忆改字符串：
+
+```python title="model-migration-map.py"
+"""12 月模型退役潮迁移映射：替换关系与日期源自三家官方弃用页（2026-12-02 核对）。"""
+
+# 旧 ID -> (新 ID, 生效日期, 退役方式)
+MIGRATION = {
+    # Google：静默改道，按新模型计费
+    "gemini-2.5-pro": ("gemini-3.8-flash", "2026-12-01", "reroute"),
+    "gemini-2.5-flash": ("gemini-3.5-flash-lite", "2026-12-01", "reroute"),
+    "gemini-3.7-flash": ("gemini-3.8-flash", "already", "reroute"),
+    "gemini-3.5-flash": ("gemini-3.6-flash", "already", "reroute"),
+    "gemini-omni-1.1-flash": ("gemini-omni-1.2-flash", "2026-12-03", "reroute"),
+    "gemini-2.5-flash-preview-tts": ("gemini-3.8-flash-tts", "2026-12-18", "shutdown"),
+    "gemini-2.5-pro-preview-tts": ("gemini-3.8-flash-tts", "2026-12-18", "shutdown"),
+    # Anthropic：硬退役，请求返回 404（仅 Anthropic 自营平台）
+    "claude-sonnet-4-5-20250929": ("claude-sonnet-5-5", "2026-11-30", "retired"),
+    "claude-sonnet-4-5": ("claude-sonnet-5-5", "2026-11-30", "retired"),
+    "claude-opus-4-5-20251101": ("claude-opus-5-5", "2027-01-22", "retired"),
+    # OpenAI：停服后不再接受请求
+    "gpt-5": ("gpt-6.2-sol", "2026-12-11", "shutdown"),
+    "gpt-5-mini": ("gpt-6.1-terra", "2026-12-11", "shutdown"),
+    "gpt-5-nano": ("gpt-6-luna", "2026-12-11", "shutdown"),
+    "gpt-5-pro": ("gpt-6.2-sol", "2026-12-11", "shutdown"),  # 需 reasoning.mode: pro
+    "o3": ("gpt-6.2-sol", "2026-12-11", "shutdown"),
+    "o3-pro": ("gpt-6.2-sol", "2026-12-11", "shutdown"),  # 需 reasoning.mode: pro
+    "gpt-image-1.5": ("gpt-image-2.6-sunburst", "2026-12-01", "shutdown"),
+    "gpt-image-1-mini": ("gpt-image-2.6-flare", "2026-12-01", "shutdown"),
+    "chatgpt-image-latest": ("gpt-image-2.6-sunburst", "2026-12-01", "shutdown"),
+}
+
+# 明确不受影响、不要误改的 ID
+KEEP = {"gemini-2.5-flash-lite"}  # Google 官方：未弃用
+
+
+def resolve(model_id: str) -> str:
+    """返回应实际调用的模型 ID；旧 ID 一律映射到官方替换。"""
+    if model_id in KEEP:
+        return model_id
+    return MIGRATION.get(model_id, (model_id,))[0]
+
+
+if __name__ == "__main__":
+    for old, (new, when, how) in MIGRATION.items():
+        print(f"{old:32s} -> {new:24s} {when}  {how}")
+```
+
+OpenAI 侧还有一个官方推荐的程序化监控法：调用 `GET /v1/models`（或 Retrieve a model 接口），检查每个模型可选的 `shutdown_date` 字段，把它接进 CI 或每周巡检，停服日期变更会自动暴露，而不是等到报错那天：
+
+```python title="watch-shutdown-dates.py"
+"""每周巡检：列出 OpenAI 账号下带 shutdown_date 的模型，提前暴露停服风险。"""
+import os
+import requests
+
+resp = requests.get(
+    "https://api.openai.com/v1/models",
+    headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
+    timeout=30,
+)
+resp.raise_for_status()
+
+for model in resp.json().get("data", []):
+    shutdown = model.get("shutdown_date")
+    if shutdown:
+        print(f"{model['id']:32s} shutdown_date={shutdown}")
+```
+
+Anthropic 侧的等价动作是官方审计法：Claude Console 的 Usage 页点 Export，下载按 API Key 与模型拆分的 CSV，逐个 Key 确认没有还在调用已退役 ID 的流量。Google 侧没有等价的「谁还在写旧 ID」报表——因为改道不报错，只能靠上面的仓库扫描加账单核对：12 月账单里若出现 3.8 Flash 或 3.5 Flash-Lite 的用量而你的代码从未写过它们，说明改道流量正在替你花钱。
+
+<Callout type="warn" title="避坑清单：迁移时最容易漏的五件事">
+1. **别把改道当等价**：2.5 Pro 到 3.8 Flash 是跨档替换，先读官方迁移指南的 breaking changes，再用自己的评测集测结构化输出、工具调用与长上下文，通过率达标才切全量。
+2. **预算按 1 月价做**：3.8 Flash 的 $0.75/$3.75 只到 12 月 31 日，1 月 1 日起 $1.50/$7.50，缓存与存储价同步翻倍。
+3. **Claude 换 ID 时清参数**：`temperature`、`top_p`、`top_k` 在新 API 版本下会返回 400，迁移 Sonnet 5.5 时一并移除，改用提示词引导行为。
+4. **分清平台**：Anthropic 的退役日期只管自营平台，Bedrock 与 Google 托管版另有时间表；Google 的改道针对 Gemini Developer API，Vertex AI 侧走自己的退役安排，查你实际调用的那条线路。
+5. **微调模型同命**：OpenAI 微调版本跟随基础模型停服，且 12 月 15 日起不能再新建自助微调任务，存量微调资产要提前规划去留。
+</Callout>
+
+## 接下来 30 天的行动顺序
+
+- **今天**：跑一遍仓库扫描，确认 Gemini 旧 ID 的实际落点；把配置里的 `gemini-2.5-pro`、`gemini-2.5-flash` 主动改成新 ID 并完成评测，让行为变化发生在你选的时间，而不是厂商选的时间。
+- **12 月 3 日前**：Omni 1.1 的存量调用切到 1.2 并重测视频质量，顺手把单秒成本从约 $0.10 降到约 $0.07。
+- **12 月 11 日前**：GPT-5 家族与 o3 的全部流量切到 `gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-6-luna`，Pro 档记得带 `reasoning.mode: pro`；图像链路确认已不在用 12 月 1 日停服的三个旧 ID。
+- **12 月 18 日前**：预览版 TTS 切到 3.8 TTS 系列。
+- **1 月 1 日前**：按 3.8 Flash 翻倍后的价格重做预算；1 月 22 日前完成 Opus 4.5 到 Opus 5.5 的迁移。
+
+模型退役不会停：Anthropic 承诺公开模型至少提前 60 天通知，OpenAI 对 GA 模型至少提前 6 个月，Google 的改道则可能不报错地发生。把 `shutdown_date` 巡检和仓库扫描做成每周自动任务，是这波退役潮留给所有团队的最便宜的一课。
+
+## 信源与核对说明
+
+- Google：Gemini API 官方弃用页（`gemini-2.5-pro`、`gemini-2.5-flash` 于 2026 年 12 月 1 日改道及替换关系、`gemini-2.5-flash-lite` 未弃用、12 月 18 日 TTS 预览版停服）；Gemini Developer API 官方定价页（3.8 Flash、3.5 Flash-Lite、Omni 1.1/1.2 价格与 12 月 3 日改道说明），均于 12 月 2 日核对。
+- OpenAI：官方弃用页（12 月 11 日停服清单与替换、12 月 15 日微调截止、停服定义、`shutdown_date` 监控法），12 月 2 日核对；图像模型 12 月 1 日停服为停服前该页所列条目，替换目标与现行页面中 `gpt-image-2` 的替换一致。
+- Anthropic：官方模型弃用页（Sonnet 4.5 于 11 月 30 日退役、Opus 4.5 于 2027 年 1 月 22 日退役、404 行为、平台适用范围、参数弃用表），12 月 2 日核对。
+- 文中成本均为按官方单价与文中假设用量计算的示意值，不含税费与渠道折扣；模型能力是否等价须以各自任务集实测为准，本文未做厂商未声明的等价承诺。

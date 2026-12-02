@@ -1,0 +1,218 @@
+---
+title: "Gemini 4 两款旗舰 12 月 1 日价格翻倍：Carbon 与 Argon 涨到 $4/$20，Neon 反而便宜 25%，账单怎么救？"
+description: "Google 官方定价页已更新：Gemini 4 Carbon 与 Argon 标准价从 $2/$10 翻倍至 $4/$20，Neon 维持 $3/$15 形成价格倒挂。本文算清三种真实负载的月账单，并给出可直接复用的成本计算器与分流路由。"
+date: "2026-12-02"
+category: "基础模型"
+tags: ["Gemini 4", "API 价格", "Google", "模型路由", "成本优化"]
+readingTime: "7 分钟"
+sourceUrl: "https://ai.google.dev/gemini-api/docs/pricing"
+sourceName: "Google Gemini Developer API 官方定价页"
+featured: true
+---
+
+12 月 1 日，Google 的 Gemini 4 促销价到期了。官方定价页现在写得明明白白：**Gemini 4 Carbon 与 Gemini 4 Argon 的标准价已从每百万 Token 输入 $2、输出 $10，翻倍到输入 $4、输出 $20**，缓存命中价同步从 $0.10 涨到 $0.20。Neon 与 Hydrogen 两款没有涨价，于是出现了一个反直觉的局面：定位在旗舰之下的 Neon（$3/$15），现在比 Carbon 和 Argon 便宜整整 25%。
+
+这不是传闻，也不是第三方榜单的估算。以下所有现价均逐项核对自 Google 官方定价页（12 月 1 日核对）；翻倍前的 $2/$10 为该页此前标注的促销期价格，多家在 12 月 1 日核对官方页的公开记录一致。官方页未显示过渡价或老用户锁定价，做预算时请直接按新价算。
+
+<Callout type="info" title="核心结论速览">
+Carbon 与 Argon 标准价 **$4/$20**、Batch 价 **$2/$10**（恰好等于翻倍前的标准价）、Priority 价 **$7.20/$36**；Neon 标准价 **$3/$15**、Hydrogen 标准价 **$1.50/$7.50** 且四款中只有 Hydrogen 有免费层。输出价包含思考 Token，输出单价是输入的 5 倍——**真正决定账单的往往不是输入长度，而是模型想了多久**。救账单的三板斧：异步任务切 Batch、默认流量先评测 Neon、给思考长度设预算。
+</Callout>
+
+## 官方新价全表：四款模型一次看清
+
+以下为官方定价页付费层价格，单位均为美元 / 每百万 Token；缓存价为上下文缓存命中价，四款均标注仅支持隐式缓存（implicit caching only，不支持显式缓存）。
+
+| 模型 | Standard 输入/输出 | Batch 与 Flex 输入/输出 | Priority 输入/输出 | 缓存命中价（Standard） | 免费层 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Gemini 4 Carbon** `gemini-4-carbon` | **$4.00 / $20.00** | $2.00 / $10.00 | $7.20 / $36.00 | $0.20 | 无 |
+| **Gemini 4 Argon** `gemini-4-argon` | **$4.00 / $20.00** | $2.00 / $10.00 | $7.20 / $36.00 | $0.20 | 无 |
+| **Gemini 4 Neon** `gemini-4-neon` | **$3.00 / $15.00** | $1.50 / $7.50 | $5.40 / $27.00 | $0.15 | 无 |
+| **Gemini 4 Hydrogen** `gemini-4-hydrogen` | **$1.50 / $7.50** | $0.75 / $3.75 | $2.70 / $13.50 | $0.075 | 有 |
+
+官方对四款的定位原文（厂商口径，选型时请用自己的评测集验证）：
+
+- **Carbon**：官方称其为最强推理模型，面向复杂软件工程、深度数学与科学解题、高事实准确率、多步自主 Agent，支持最长 1M Token 的长解码生成。
+- **Argon**：高效型前沿推理模型，官方称其在复杂编码、Agent、数学与科学任务上以更快响应、更低的每轮 Token 消耗提供 Gemini 4 级智能——注意，这意味着 Argon 与 Carbon 同价时，比的是每任务实际消耗的 Token 数，而不是单价。
+- **Neon**：前沿级智能加快速端到端任务完成，统一 1M Token 上下文窗口，长解码最长 1M Token。
+- **Hydrogen**：面向日常编码与 Agent 工作流的速度与效率档，同样是统一 1M Token 上下文窗口。
+
+两个结构性事实值得先记住：**Batch 价恰好是 Standard 的一半**（官方付费层说明亦写明 Batch API 降本 50%），所以 Carbon 的 Batch 价 $2/$10 正好回到翻倍前的标准价；**Priority 价是 Standard 的 1.8 倍**，为延迟买单之前先确认你的场景真的需要它。
+
+## 翻倍到底多花多少钱：三种负载实算
+
+### 负载一：单次调用 2 万输入 / 5 千输出
+
+以一次 20,000 输入 Token、5,000 输出 Token 的调用为例（输出按计费输出计，含思考）：
+
+| 路线 | 单次成本 | 每天 1,000 次 × 30 天 |
+| :--- | :---: | :---: |
+| Carbon / Argon Standard（11 月 30 日前） | $0.09 | $2,700 |
+| Carbon / Argon Standard（12 月 1 日起） | **$0.18** | **$5,400** |
+| Neon Standard | $0.135 | $4,050 |
+| Hydrogen Standard | $0.0675 | $2,025 |
+| Carbon / Argon Batch | $0.09 | $2,700 |
+| Neon Batch | $0.0675 | $2,025 |
+| Hydrogen Batch | $0.03375 | $1,012.50 |
+
+同一份负载，什么都不改、只把 Carbon 从 Standard 挪到 Batch，月账单立刻从 $5,400 回到 $2,700；若任务质量允许切到 Neon Standard，则是 $4,050，比新价 Carbon 省 25%。
+
+### 负载二：月度 1,000 万输入 / 200 万输出
+
+| 路线 | 月成本 |
+| :--- | :---: |
+| Carbon / Argon Standard（新价） | $80 |
+| Carbon / Argon Standard（旧价） | $40 |
+| Neon Standard | $60 |
+| Hydrogen Standard | $30 |
+| Carbon / Argon Batch | $40 |
+| Neon Batch | $30 |
+| Hydrogen Batch | $15 |
+
+### 负载三：高缓存命中时，缓存还能救多少？
+
+仍以 1,000 万输入 / 200 万输出为例，假设输入有 80% 命中隐式缓存（800 万按缓存价、200 万按全价）：
+
+| 路线 | 输入侧成本 | 输出侧成本 | 合计 | 对比无缓存 |
+| :--- | :---: | :---: | :---: | :---: |
+| Carbon Standard（新价） | $9.60 | $40 | **$49.60** | $80，省 38% |
+| Neon Standard | $7.20 | $30 | **$37.20** | $60，省 38% |
+
+缓存命中价仍是全价输入的 5%（$0.20 对 $4.00），输入侧能省 76%；但输出侧纹丝不动，且输出单价是输入的 5 倍。所以**输入越长、复用越高，缓存越值钱；输出和思考越长，模型选择与思考预算越值钱**。把动态时间戳、随机 ID 写进系统提示词开头，会让前缀次次不同、隐式缓存无从命中，这是最常见的自伤写法。
+
+### 最容易漏算的一笔：思考 Token 按输出价收费
+
+官方页对四款都标注：输出价包含思考 Token，且模型处理的每一个 Token 都计费。再看负载一：若可见回答 5,000 Token 之外模型又思考了 5,000 Token，计费输出就是 10,000 Token，Carbon 新价下单次成本从 $0.18 涨到 $0.28（输入 $0.08 + 输出 $0.20）。评估任何「每任务成本」时，必须用包含思考的总输出 Token，而不是只数最终回答的长度；Argon 的厂商卖点恰是更低的每轮 Token 消耗，这笔账要在自己的任务集上实测，不能只看单价表。
+
+<Callout type="warn" title="避坑提醒：四笔隐形账">
+1. **Grounding 不是免费午餐。** 官方页写明：Google Search 与 Maps 接地每月共享 5,000 次免费请求（Gemini 3 及更新模型共享），之后 $14 / 千次，且有每日 1,500 次上限；一次用户请求可能触发多次搜索查询并逐次计费。使用接地时，内部工具系统指令与函数声明的 Token 同样计费。
+2. **别指望老价格锁定。** 官方页未显示过渡档或存量用户保护价；跨 12 月 1 日的对账请以账单明细为准，预算按新价做。
+3. **Priority 是 1.8 倍价。** Carbon Priority 为 $7.20/$36，只有对延迟有硬指标的在线链路才值得。
+4. **免费层只有 Hydrogen。** Carbon、Argon、Neon 在官方页均为免费层不可用，做免费原型请直接用 Hydrogen 或其免费额度，别在集成阶段才发现旗舰调不通。
+</Callout>
+
+## Neon 倒挂：为什么先评测便宜的那款？
+
+12 月 1 日之前，Neon 的 $3/$15 看起来比 Carbon 的促销价 $2/$10 贵；翻倍之后，Neon 在输入、输出两个计量上都比 Carbon 与 Argon 便宜 25%，缓存价 $0.15 也低于 $0.20。官方给 Neon 的定位是「前沿级智能 + 快速端到端任务完成」，给 Carbon 的定位是最强推理与高事实准确率。合理的默认策略不是立刻全量切换，而是：
+
+- **把 Neon 设为默认候选**，用自己的任务集测通过率、总输出 Token（含思考）与端到端延迟；
+- **Carbon 只留给评测证明 Neon 过不了的硬任务**（复杂重构、深度数学、多步 Agent 的关键节点）；
+- **Argon 与 Carbon 同价时比每任务总消耗**：谁在你的任务上用的计费 Token 更少，谁就更便宜，单价表回答不了这个问题；
+- **Hydrogen 承担日常与免费层流量**，其 Batch 价 $0.75/$3.75 是全表最低的付费档。
+
+## 拿来即用：成本计算器与分流路由
+
+下面这套 Python 代码把官方价格写死为可审计的常量（请按官方页更新日期维护），先算账、再路由：异步任务走 Batch，默认任务先走 Neon，硬任务才升级 Carbon，并对思考长度做预算熔断。
+
+<Tabs items={['成本计算器与路由 (Python)', '分流策略速查 (YAML)']}>
+<Tab value="成本计算器与路由 (Python)">
+
+```python title="gemini4-cost-router.py"
+"""Gemini 4 成本计算器：价格源自 Google 官方定价页（2026-12-01 核对）。
+
+用法：先用 estimate() 对比各路线月成本，再用 route() 决定单次调用去向。
+输出 Token 必须包含思考 Token，否则会系统性低估账单。
+"""
+
+# 美元 / 每百万 Token：(输入, 输出含思考, 缓存命中)
+PRICES = {
+    "gemini-4-carbon":   {"standard": (4.00, 20.00, 0.20),  "batch": (2.00, 10.00, 0.10),  "priority": (7.20, 36.00, 0.36)},
+    "gemini-4-argon":    {"standard": (4.00, 20.00, 0.20),  "batch": (2.00, 10.00, 0.10),  "priority": (7.20, 36.00, 0.36)},
+    "gemini-4-neon":     {"standard": (3.00, 15.00, 0.15),  "batch": (1.50, 7.50, 0.075),  "priority": (5.40, 27.00, 0.27)},
+    "gemini-4-hydrogen": {"standard": (1.50, 7.50, 0.075),  "batch": (0.75, 3.75, 0.0375), "priority": (2.70, 13.50, 0.135)},
+}
+
+
+def estimate(model: str, tier: str, input_tokens: int, output_tokens: int, cache_hit_rate: float = 0.0) -> float:
+    """估算单次调用成本（美元）。output_tokens 含思考 Token。"""
+    price_in, price_out, price_cache = PRICES[model][tier]
+    cached = input_tokens * cache_hit_rate
+    fresh = input_tokens - cached
+    return (fresh * price_in + cached * price_cache + output_tokens * price_out) / 1_000_000
+
+
+def route(task: str, *, async_ok: bool, hard: bool, latency_sensitive: bool) -> tuple[str, str]:
+    """返回 (模型, 计费层)。原则：能异步就 Batch，默认 Neon，硬任务才上 Carbon。"""
+    if async_ok:
+        return ("gemini-4-carbon", "batch") if hard else ("gemini-4-neon", "batch")
+    if latency_sensitive and hard:
+        return ("gemini-4-carbon", "priority")
+    if hard:
+        return ("gemini-4-carbon", "standard")
+    return ("gemini-4-neon", "standard")
+
+
+if __name__ == "__main__":
+    # 负载一：2 万输入 / 5 千输出，每天 1000 次跑 30 天
+    for model, tier in [("gemini-4-carbon", "standard"), ("gemini-4-neon", "standard"),
+                        ("gemini-4-carbon", "batch"), ("gemini-4-hydrogen", "standard")]:
+        once = estimate(model, tier, 20_000, 5_000)
+        print(f"{model} {tier}: 单次 ${once:.4f}，月 ${once * 1000 * 30:,.2f}")
+    # 负载三：1000 万输入（80% 缓存命中）/ 200 万输出
+    print("Carbon 高缓存月成本:", round(estimate("gemini-4-carbon", "standard", 10_000_000, 2_000_000, 0.8), 2))
+    print("硬任务异步路由:", route("repo-refactor", async_ok=True, hard=True, latency_sensitive=False))
+```
+
+</Tab>
+<Tab value="分流策略速查 (YAML)">
+
+```yaml title="gemini4-routing-2026-12.yaml"
+# 2026-12-01 涨价后的默认分流（上线前用自己的评测集验证通过率与总 Token）
+default:
+  model: gemini-4-neon        # $3/$15，比 Carbon 便宜 25%
+  tier: standard
+hard_tasks:                   # 复杂重构 / 深度数学 / 多步 Agent 关键节点
+  model: gemini-4-carbon      # $4/$20；与 Argon 同价时比每任务总消耗
+  tier: standard
+async_jobs:                   # 离线批处理、夜间任务、非实时生成
+  tier: batch                 # 半价；Carbon Batch $2/$10 = 翻倍前标准价
+everyday_and_free:            # 日常编码、原型、免费层
+  model: gemini-4-hydrogen    # $1.50/$7.50，四款中唯一有免费层
+guardrails:
+  - 输出预算按含思考的总 Token 设上限，超限降级或截断思考
+  - 系统提示词保持字节级稳定前缀，动态字段放末尾，吃满隐式缓存
+  - Grounding 单独计量：每月 5000 次免费共享额度用完后 $14/千次
+  - Priority 仅限有硬延迟指标的链路（1.8 倍价）
+```
+
+</Tab>
+</Tabs>
+
+## 1 月 1 日还有一波：Flash 线同步翻倍
+
+官方页已经把下一次调价写在价格格里：Gemini 3.8 Flash 与 3.6 Flash 的标准价 $0.75/$3.75 只到 2026 年 12 月 31 日，**2027 年 1 月 1 日起翻倍为 $1.50/$7.50**，缓存价从 $0.075 涨到 $0.15，缓存存储费从 $0.50 涨到 $1.00 / 百万 Token·小时，Batch 与 Priority 各档同步翻倍。换句话说，1 月 1 日之后 Flash 的标准价将与今天的 Hydrogen 持平。如果你的成本模型里写死了 Flash 的旧价，现在就把 1 月的预算重算一遍，别等账单来提醒。
+
+## 本周就做的四件事
+
+<Steps>
+<Step>
+### 按模型与计费层盘一遍近 30 天用量
+把调用按 Carbon/Argon/Neon/Hydrogen 与 Standard/Batch/Priority 拆开，输出 Token 必须含思考。用上文计算器重算 12 月投影，先找出涨幅最大的那条链路。
+</Step>
+<Step>
+### 把可异步的流量切到 Batch
+报表生成、离线标注、夜间批处理、非实时内容生成全部切 Batch，单价立刻减半；Carbon 的 Batch 价正好等于翻倍前的标准价，这是最无痛的一刀。
+</Step>
+<Step>
+### 用自己的评测集给 Neon 与 Argon 定级
+固定任务集、固定提示词，测通过率、含思考的总输出 Token 与延迟。Neon 过关的任务默认切 Neon；Argon 与 Carbon 同价，只按每任务总消耗决胜负。
+</Step>
+<Step>
+### 给思考与 Grounding 上预算闸门
+为每类任务设含思考的输出上限与月度成本告警；Grounding 单独计数，5000 次免费共享额度用完后按 $14/千次预提费用，并预留 1 月 1 日 Flash 翻倍的预算空间。
+</Step>
+</Steps>
+
+## 延伸阅读
+
+<Cards>
+  <Card
+    title="四大主力大模型横评：DeepSeek V4、Claude 5.5、GPT-5 与 Qwen3 到底怎么选？"
+    description="Gemini 涨价后横向格局怎么变？看各家真实 API 价格、缓存折扣与多模型分流策略。"
+    href="/news/2026-12-02-flagship-llm-showdown-deepseek-claude-gemini-qwen"
+  />
+  <Card
+    title="Claude 找到后量子加密的理论攻击：ML-KEM 今天要不要换？"
+    description="同为 12 月 1 日的重磅：Anthropic 四篇格密码论文与独立评估，开发者该做什么、不该做什么。"
+    href="/news/2026-12-02-anthropic-lattice-cryptography-mlkem-mldsa-galactic-attack"
+  />
+</Cards>

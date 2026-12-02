@@ -1,0 +1,196 @@
+---
+title: "Claude 找到后量子加密的理论攻击：Anthropic 四篇格密码论文为何说 ML-KEM 今天仍然安全？"
+description: "11 月 30 日 Anthropic 公开四篇由未发布 Claude 发现的格密码论文与 Lean 4 形式化证明，独立评估称攻击成本高到天文数字。本文拆清渐近攻击与真实参数的距离，并给出开发者今天该做的迁移清单。"
+date: "2026-12-02"
+category: "前沿科研"
+tags: ["Anthropic", "Claude", "后量子密码", "ML-KEM", "ML-DSA", "格密码"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/anthropics/formal-math/tree/main/lattices"
+sourceName: "Anthropic formal-math 官方仓库 · CIRG 独立评估"
+featured: false
+---
+
+11 月 30 日晚，Anthropic 公开了一组在周末已经引发恐慌猜测的研究：四篇关于格密码（lattice cryptography）的理论论文，核心结果由未发布的内部 Claude 研究模型发现，全部主要定理附带 Lean 4 形式化证明，代码与论文托管在官方 GitHub 仓库 `anthropics/formal-math` 的 `lattices` 目录。同一天，独立密码学家组织 CIRG（Cryptography Incident Review Group）发布了初步评估。
+
+先把结论钉死，避免标题党误导：**这组结果今天攻不破任何部署中的系统，ML-KEM 与 ML-DSA 仍然是目前最强的公钥算法之一，后量子迁移不但不该暂停，反而应该继续。** 真正值得认真对待的，是它对未来十年标准选型的长期信号。下面所有关键数字均来自 Anthropic 官方仓库与 CIRG 评估原文，社区反应逐项标注平台与时间。
+
+<Callout type="info" title="核心结论速览">
+主论文给出一个针对模格（module lattice）问题的**量子准多项式时间算法**，但它只在远大于现实部署的参数规模上渐近占优；在 ML-KEM、ML-DSA 的真实参数下，该攻击需要的计算量**远超此前已知攻击**，而此前攻击本身就已远超可实践范围，CIRG 称其规模为「天文数字级」（galactic）。Anthropic 明确表示已尝试把结果扩展为对广泛部署方案的实际威胁，未能做到。开发者今天的正确动作：**继续后量子迁移、选应用能承受的最高安全等级、用混合方案、把系统做成可快速替换算法的敏捷架构。**
+</Callout>
+
+## 四篇论文分别证明了什么
+
+格密码的安全性建立在格上困难问题之上。后量子标准 ML-KEM（NIST FIPS 203，密钥封装）与 ML-DSA（FIPS 204，数字签名）于 2024 年 8 月 13 日定稿，两者都建立在带额外代数结构的**结构化格（模格）**之上，结构带来效率，也可能带来攻击面。**非结构化格**没有这层结构，效率较低，但可供利用的攻击途径也更少。四篇论文恰好在这条分界线的两侧各推了一步：
+
+| 论文 | 标题（官方仓库原文） | 方向 | 主定理 / 进一步陈述数 |
+| :--- | :--- | :--- | :---: |
+| 1 | Galactic quasi-polynomial quantum algorithms for integral and module lattices | 结构化格：量子攻击主结果 | 81 / 104 |
+| 2 | Approximate search SVP reduces to SIS and SIVP and, quantumly, to LWE and GapSVP | 基础问题之间的归约 | 24 / 35 |
+| 3 | A converse of the dual attack, and a quantum equivalence of SIVP and LWE at small noise rates | 对偶攻击的逆命题与等价性 | 19 / 35 |
+| 4 | Public-key encryption from GapSVP within Õ(n), classically: an adaptive reduction to decision LWE in dimension kn with exponential modulus | 非结构化格：加密构造 | 8 / 16 |
+
+四篇合计 132 条主定理陈述、190 条中间定理与细节陈述，另有 63 条关于量子计算机器模型本身的定理。形式化不依赖任何未证明的猜想或已发表定理，连证明中引用的结果也一并形式化；时间复杂度以量子字 RAM 程序的步数计量。Anthropic 的总结是：第一篇降低了它对结构化格的长期信心，后三篇则提高了它对非结构化格的信心。
+
+## 「天文数字」到底有多大：渐近更快不等于今天能破
+
+### 主结果的准确表述
+
+第一篇的核心定理（仓库 `PaperDefs/P01/Cases.lean`）大意是：存在一个量子程序，能在准多项式时间内求解搜索型 Module-LWE——对每个固定秩、所有足够大的环次数、超过多项式下界的模数、以及几乎所有方阵成立。运行时间形如：
+
+```text
+time = 2 ^ (c * rank^8 * (log2 n)^2)
+```
+
+其中例外矩阵的比例至多为 `2^(-n / (240 * rank))`。读这条公式要注意三层边界：
+
+- **准多项式是渐近概念。** 它说的是当参数规模 n 增大时，攻击成本的增长速度比此前已知方法慢；常数 c 与 rank 的 8 次方意味着在现实参数下，这个「更快」完全被常数吞没。
+- **只对足够大的次数成立。** ML-KEM 与 ML-DSA 使用的环次数远小于算法开始占优的区域，仓库原文直言：结果是渐近的，算法对 ML-KEM 与 ML-DSA 的参数集不实用。
+- **需要大规模量子计算。** CIRG 强调，攻击需要大规模量子计算，其成本远高于同等规模的经典计算；而今天并不存在能运行这种规模算法的量子计算机。
+
+### 独立评估的量级判断
+
+Anthropic 在 11 月 16 日就把草稿分享给了多位外部密码学家与美国政府，CIRG 成员用约两周时间评估后在 11 月 30 日发布结论。原文的量级判断有三句最关键：
+
+1. 当该攻击应用于 NIST 的结构化格标准（ML-KEM 与 ML-DSA）时，所需计算量**远超此前已知的最佳攻击**，而此前攻击早已远超可实践范围，新攻击的规模是「天文数字级」。
+2. 该结果的意义是**渐近的**：若这些标准按某种方式放大参数，其量子安全性增长会比此前认为的慢得多；可以合理预期攻击在不久的将来会被改进，关键问题是改进是否真的会降低攻破现行标准的成本。
+3. 在经典（非量子）攻击上，Anthropic 对任何主流格密码系统（结构化与非结构化）都**没有发现改进**；在量子攻击上，对非结构化格同样没有改进，且其他结果加强了非结构化格的理论基础。
+
+换句话说，这次发现动摇的是「结构化格在超大参数下依然同等安全」的长期外推，而不是今天任何一套部署参数的安全边际。公开报道转述评估组的估算称，即便 2 的 1000 次方量级的量子操作，也不足以覆盖对最小参数集 ML-KEM-512 与 ML-DSA-44 的攻击成本——引用这一数字时请保留「评估估算」的口径，它表达的是量级，不是工程报价。
+
+| 对比维度 | 结构化格（模格） | 非结构化格 |
+| :--- | :--- | :--- |
+| 代表方案 | ML-KEM（FIPS 203）、ML-DSA（FIPS 204） | 效率较低的其他格密码系统 |
+| 优势 | 代数结构带来高效率，已成 NIST 标准 | 攻击途径更少，理论基础本次被加强 |
+| 本次结果影响 | 长期信心下降：渐近量子攻击利用了其代数结构 | 信心上升：无经典或量子攻击改进，另有新构造与归约 |
+| 今天的部署建议 | 继续使用，选最高可承受安全等级，配混合与敏捷设计 | 作为多样化备选推进标准化，接受效率代价 |
+
+## 社区反应：恐慌与「没事」之间，事实站在哪边？
+
+这组结果的公开过程本身就是一堂风险沟通课。周末先有传闻发酵，11 月 30 日论文公开后，Hacker News 相关讨论迅速冲上前排（11 月 30 日汇总中 Anthropic 密码学突破帖 464 分、403 条评论；标题泄露讨论帖 537 分、733 条评论）。应用密码学家 Nadim Kobeissi 在 11 月 30 日评价该研究「非常重大」，同时明确表示不认为它影响今天部署的比特币、以太坊等主流加密货币——这两者今天并不使用格基签名。次日他也批评 Anthropic 放任了「不受控的恐慌循环」，质问为何要靠社区成员出面安抚市场。另一边，Solana 生态公司 Helius 的 CEO Mert Mumtaz 称其为「一场虚惊」（nothingburger）。
+
+两个极端都不准确。更贴近事实的读法来自以太坊联合创始人 Vitalik Buterin 12 月 1 日的表态：该攻击未触及部分替代方法，但研究者应寻找可编程密码学友好的替代基础原语作为备份。以太坊研究员 Justin Drake 则指出攻击常数「不切实际，甚至是天文数字级」，同时提醒历史上大常数常会随时间缩小，并称以太坊基金会已把抗量子与抗 AI 的一层安全目标提前到 2028 年年中。**数学上重大、工程上遥远、战略上要提前布局**——这三句可以同时成立。
+
+<Callout type="warn" title="避坑提醒：三个最容易做错的反应">
+1. **不要因为这篇论文暂停后量子迁移。** CIRG 原文警告：推迟迁移只会延长对现有系统的依赖，而现有系统能被远少于新攻击所需的量子资源攻破。
+2. **不要把「渐近更快」读成「加密已被破解」。** 在真实参数下新攻击比已有攻击慢得多，Anthropic 亲自尝试扩展为实际威胁并确认做不到。
+3. **不要只押注单一数学基础。** 无论你今天用哪套方案，都应预留快速替换的通道；只换参数、不换架构，等于把敏捷性留给下一次突发新闻。
+</Callout>
+
+## 开发者今天该做什么：迁移清单与可复用代码
+
+CIRG 的建议可以直接翻译成工程动作：继续迁移、选最高安全等级、混合不同数学基础的方案、设计可快速替换单个算法的敏捷系统，并呼吁 NIST 等机构优先标准化更多样化的公钥密码系统，哪怕牺牲一些效率。落到代码库层面，先做一次密码资产盘点：
+
+<Tabs items={['密码资产盘点 (Python)', '复现形式化验证 (Bash)']}>
+<Tab value="密码资产盘点 (Python)">
+
+```python title="crypto-inventory.py"
+"""扫描代码库中的密码算法使用，输出后量子迁移盘点。
+
+目标不是自动改代码，而是回答三个问题：哪里还在用经典公钥算法、
+哪里已上 ML-KEM/ML-DSA、哪里是混合部署。长期保密数据（先窃取后解密）
+相关的经典-only 链路应排在迁移队列最前面。
+"""
+import re
+import sys
+from pathlib import Path
+
+PATTERNS = {
+    "classical_kex": re.compile(r"\b(X25519|ECDH|RSA|DiffieHellman|secp256k1|P-256|P-384)\b"),
+    "classical_sig": re.compile(r"\b(ECDSA|Ed25519|RSA-PSS|secp256k1)\b"),
+    "pqc_kem": re.compile(r"\b(ML-KEM|Kyber|MLKEM)\b", re.IGNORECASE),
+    "pqc_sig": re.compile(r"\b(ML-DSA|Dilithium|SLH-DSA|SPHINCS)\b", re.IGNORECASE),
+    "hybrid_hint": re.compile(r"hybrid|X25519MLKEM|MLKEM768", re.IGNORECASE),
+}
+
+SKIP_DIRS = {".git", "node_modules", "vendor", "target", ".venv"}
+
+
+def scan(root: Path) -> dict[str, list[str]]:
+    hits: dict[str, list[str]] = {name: [] for name in PATTERNS}
+    for path in root.rglob("*"):
+        if not path.is_file() or any(part in SKIP_DIRS for part in path.parts):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for name, pattern in PATTERNS.items():
+            if pattern.search(text):
+                hits[name].append(str(path.relative_to(root)))
+    return hits
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
+    result = scan(root)
+    for name, files in result.items():
+        print(f"{name}: {len(files)} 个文件")
+        for f in files[:10]:
+            print(f"  - {f}")
+    if result["classical_kex"] and not result["pqc_kem"]:
+        print("结论：密钥交换仍为经典-only，优先评估混合 ML-KEM 迁移。")
+    if result["pqc_kem"] and not result["hybrid_hint"]:
+        print("结论：已见 PQC 痕迹但未见混合提示，请人工确认是否为混合部署。")
+```
+
+</Tab>
+<Tab value="复现形式化验证 (Bash)">
+
+```bash title="verify-lattices.sh"
+# 复现 Anthropic 形式化证明的检查（官方仓库 lattices 目录说明）
+# 前置：安装 elan（Lean 工具链管理器）；构建需 12 核约 1 小时以上、
+# 12 GB 内存、21 GB 磁盘。编译 Lean 代码会以你的用户权限运行其
+# 策略与宏，请先在虚拟机或沙箱中审查并运行，不要在生产机上直接构建。
+git clone https://github.com/anthropics/formal-math.git
+cd formal-math/lattices
+
+lake exe cache get
+lake build
+lake env lean scripts/PrintAxioms.lean
+# 期望：每个被比较定理只依赖 propext、Classical.choice、Quot.sound 三个公理。
+# 更完整的 Comparator 检查（Linux）：bash ../.github/scripts/comparator-check.sh
+# 三种配置约需 60 / 40 / 5 分钟，最高约 14 GB 内存。
+```
+
+</Tab>
+</Tabs>
+
+<Steps>
+<Step>
+### 先盘点，再谈替换
+用上文脚本扫出经典密钥交换与签名的位置，标注每条链路的数据保密期限。保密期越长（医疗、政务、长期档案），「先窃取、后解密」的风险越值得优先处理。
+</Step>
+<Step>
+### 密钥交换上混合，签名留备选
+新部署优先采用经典与后量子组合的混合密钥交换，任一基础被攻破时仍有另一层兜底；签名侧除 ML-DSA 外，预留基于不同数学基础的备选方案评估位。
+</Step>
+<Step>
+### 把算法选择做成配置，而不是写死在代码里
+统一密码抽象层、版本化参数集、预置降级与替换演练。CIRG 所说的敏捷系统，落点就是下一次新闻出现时你能在天级而不是季度级完成切换。
+</Step>
+<Step>
+### 持续跟踪攻击改进，而不是只看标题
+盯三件事：准多项式攻击的常数是否被实质压低、是否出现针对现实参数的经典改进、NIST 是否新增多样化标准。任何一项落地，再重新评估安全等级与迁移节奏。
+</Step>
+</Steps>
+
+## 长期信号：AI 参与密码分析成为新常态
+
+抛开恐慌滤镜，这次发布还有一层更深的意义：结果由内部研究模型发现、形式化由 AI 模型编写、证明可被机器逐条复核，外部密码学家在公开前两周就拿到了草稿。CIRG 呼吁前沿实验室与密码学社区合作，系统评估今天与明天的密码系统，并分享尝试过什么、哪些系统抵御住了攻击、投入了多少算力——把「AI 找漏洞」从偶发新闻变成持续的、可审计的公共品。对标准制定者而言，信息同样明确：结构化格的效率优势依然真实，但多样化备选的标准化优先级应被提前，哪怕要付出效率代价。
+
+对普通开发者的最终建议只有一句：**今天什么都不用慌，但什么都应该开始盘点。** ML-KEM 与 ML-DSA 仍是可用的最强选项，真正的风险不是这篇论文，而是十年后回头看时，你的系统连替换算法的通道都没有预留。
+
+## 延伸阅读
+
+<Cards>
+  <Card
+    title="Gemini 4 两款旗舰 12 月 1 日价格翻倍：Neon 反而便宜 25%，账单怎么救？"
+    description="同为 12 月 1 日的重磅：官方新价全表、三种负载实算与可直接复用的分流路由。"
+    href="/news/2026-12-02-gemini-4-carbon-argon-price-doubling-neon-inversion"
+  />
+  <Card
+    title="四大主力大模型横评：DeepSeek V4、Claude 5.5、GPT-5 与 Qwen3 到底怎么选？"
+    description="发现这组论文的 Claude 家族在现役主力中是什么定位？看真实价格与选型避坑全表。"
+    href="/news/2026-12-02-flagship-llm-showdown-deepseek-claude-gemini-qwen"
+  />
+</Cards>
