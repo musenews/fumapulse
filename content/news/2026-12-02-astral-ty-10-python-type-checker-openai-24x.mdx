@@ -1,0 +1,90 @@
+---
+title: "Astral 的 ty 1.0 正式发布：OpenAI 已把默认类型检查器换成它，中位提速 24 倍、峰值内存降 73%——厂商基准与独立五工具实测对得上吗？"
+description: "Astral 于 12 月 1 日发布 Rust 编写的 Python 类型检查器 ty 1.0，宣布可用于生产：OpenAI 内部迁移中位提速 24 倍，厂商基准 18 个生态项目冷启动最快 16 个，一致性套件误报从 Beta 的 224/405 降到 14/13。本文按 Astral 官方发布文拆解速度、采纳与新能力的口径，并对照一份独立五工具同场实测，给出从 mypy/Pyright 迁移的 baseline 抄作业与翻车坑。"
+date: "2026-12-02"
+category: "开源生态"
+tags: ["Astral", "ty", "Python", "类型检查", "Rust", "mypy", "Pyright", "开源工具"]
+readingTime: "8 分钟"
+sourceUrl: "https://astral.sh/blog/ty-1.0"
+sourceName: "Astral 官方发布文「ty 1.0: an extremely fast Python type checker and language server」（2026-12-01，12 月 2 日核对）"
+featured: false
+---
+
+做 uv 和 Ruff 的 Astral，12 月 1 日把 Python 类型检查器 **ty 推到 1.0**，并明确说「可以推荐给所有用户用于生产」。最重的一句背书是：**ty 已是 OpenAI 默认且部署最广的类型检查器**，覆盖数百万行关键 Python，内部迁移带来中位 **24 倍提速、峰值内存降 73%**。先把口径钉死：24 倍、73%、下文全部基准与采纳数字都出自 Astral 自己的发布文，属于**厂商口径**（OpenAI 内部数据亦由 Astral 转述）；本文另引一份独立五工具同场实测作对照，两者不可混读。
+
+<Callout type="warn" title="核心结论速览">
+ty 1.0 的卖点不是「又一个快检查器」，而是三件事叠加：增量架构让编辑器内诊断快到可交互（厂商编辑器基准 17 个项目最快 14 个）；一致性套件误报/漏报从 Beta 的 224/405 压到 14/13，低于 mypy 的 190/109——但 Astral 自己承认该套件只是「真实正确性的不完美代理」；迁移工具补齐：`--fix` 自动修、`--add-ignore` 一次性加抑制注释、诊断 baseline 让 CI 只拦新错误。独立实测（201 文件、17,999 行代码库）在小仓库冷启动上测得 ty 中位 0.042 秒、约为 mypy 的 24.2 倍、Pyright 的 74.9 倍，与厂商倍数同量级，但样本小、不能外推到百万行仓库。依赖 mypy 插件的项目先别动。
+</Callout>
+
+## 速度账：厂商三组数字，各自的参照系不同
+
+| 指标 | ty 1.0（Astral 口径） | 参照 |
+| :--- | :--- | :--- |
+| OpenAI 内部迁移 | 中位提速 24 倍，峰值内存 −73% | 数百万行生产 Python，迁移前后对比（Astral 转述） |
+| 冷启动检查 | 18 个生态项目最快 16 个；几何均值比 Pyrefly 快 1.46 倍、比 Zuban 快 3.56 倍 | FastAPI、pandas、PyTorch、Home Assistant 等；PyTorch 上最快的是 Pyrefly |
+| 编辑器增量诊断 | 17 个项目最快 14 个；比 Pyrefly 快 7.73 倍、比 Zuban 快 3.22 倍 | 改动后出诊断的延迟，靠细粒度增量架构 |
+| 一致性套件 | 误报 14、漏报 13（Beta 为 224/405） | mypy 为 190/109；Astral 自称该套件是「不完美代理」 |
+
+三组数字别拼成一句「快 24 倍」：24 倍是 OpenAI 从旧工具迁过来的中位收益，1.46/3.56 倍是与同为 Rust 的新对手（Meta 的 Pyrefly、Zuban）的冷启动差距，7.73 倍是编辑器场景的增量优势。真正的结构性卖点是增量：ty 围绕细粒度增量分析设计，改一行不必重查全仓，这也是它在编辑器里甩开对手的根源；Astral 还预告要把增量能力扩展到编辑器之外的流程。
+
+**独立对照**：一份 12 月 2 日的五工具同场实测（ty 1.0.0、Pyrefly 1.5.1、Zuban 0.11.1、mypy 2.4.1、Pyright 1.1.414）在同一 201 文件、17,999 行类型化代码库上冷跑 3 次取中位：ty 0.042 秒、峰值内存 74.9MB，约为 mypy（1.015 秒）的 24.2 倍、Pyright（3.148 秒）的 74.9 倍。该实测的选型结论是：Astral 栈选 ty、mypy 迁移选 Zuban、无类型仓库选 Pyrefly、**插件刚需留 mypy**。注意其样本是小仓库冷启动，ty 的增量优势在编辑器长驻进程里才完全展开，百万行级结论仍只有 OpenAI 一家（厂商转述）。
+
+## 采纳账：29 倍下载背后，mypy 仍是存量王
+
+Astral 给了两组可核查的采纳数据（来源标注为 PyPI 公开数据集与 11 月对下载量前 25,000 包的审计）：
+
+- PyPI 分发文件下载，2025 年 10 月 → 2026 年 10 月：ty 170 万 → 4,960 万（29 倍）；mypy 5,520 万 → 1.987 亿；Pyright Python 包装 1,440 万 → 5,020 万；Pyrefly 39.4 万 → 1,010 万。
+- 25,000 个热门包中「用了类型检查器的仓库」里，ty 占 11.6%，列第三（mypy、Pyright 之前）；近一年新建仓库里 ty 占 22.6%、Pyright 26.0%、mypy 62.9%。
+
+读法：ty 的增速是真的，但存量格局仍是 mypy 主导；新建项目里它已与 Pyright 同量级。FastAPI、tox 等项目已在 Beta 期采用。把「OpenAI 默认」理解成生态已倒戈是误读——它证明的是超大仓可用，不是迁移已完成。
+
+## 1.0 到底新在哪：推理能力，而不只是速度
+
+- **集合论 + 渐进类型地基**：ty 用 gradual 与 set-theoretic typing 替代传统的名义子类型模型。发布文的招牌例：`satisfies_all` 把任意个谓词合取，ty 能推断出入参需同时满足「有长度」与「产出整数」，接受 `[1, 2, 3]`、拒绝迭代器；同例 mypy 推断出 `Never` 两边都拒，Pyright 在调用点报错，Pyrefly 接受了运行时会挂的迭代器。
+- **双向推理 + 新泛型求解器**：TypedDict 例中，八个受测检查器里只有 ty 既报出拼错的键 `"second"`（应为 `"seconds"`）、改对后又能通过——上下文推断把字典字面量认成 `Runner` 并带进排序键。
+- **框架内置支持**：Pydantic、Django、pytest、attrs 开箱理解。Pydantic 例：ty 接受会被转成 `Path` 的字符串、拦下 strict 布尔字段的字符串值、并警告 `simulate=True` 应传别名 `dry_run`。
+- **可选返回值推断**：无返回标注的函数可开启推断，ty 能把 `hasattr` 检查一起带到调用方；同例 Pyright/Pyrefly/Zuban 会误报，mypy 推成 `Any`。默认关闭（结果为 Unknown），属 opt-in。
+- **诊断可跨文件溯源并可自动修**：单条诊断能连到根因（如 `tuple[int]` 只有一个元素导致 `return None` 不可达）；`ty check --fix` 可自动应用修复（如删冗余 cast 并保运算顺序）。
+- **严格与宽松双向调节**：容器与属性推断更精确（能抓到 `self.attempts = 3` 后赋字符串）；isinstance 窄化默认放宽、少写 cast，soundness 优先者可开 strict generic narrowing。`--warn unsound-return` 能抓到 mypy `--strict` 放过的 `list[Any]` 返回（sqlite `fetchall()` 例）。
+
+## 迁移抄作业：baseline 让 CI 只拦新错
+
+存量仓库最怕「换工具 = 满屏新报错」。ty 的迁移路径有三档，从重到轻：
+
+```bash
+# 安装（Astral 官方方式）
+uv tool install ty@latest
+
+# 一次性给现存诊断加抑制注释，适合小仓快速清零
+ty check --add-ignore
+
+# 大仓推荐：把现存诊断记入 baseline，CI 只对新错误亮红
+ty check --update-baseline
+```
+
+baseline 需先在 `pyproject.toml` 的 `[tool.ty]` 表里配置（与已有配置合并，不要重复建表），生成文件提交进仓库；之后同文件里新出现的错误仍会让检查失败，旧账逐项还。脚本场景另有预览功能：PEP 723 内联元数据脚本可通过 `project-manager.script = "uv"` 让 ty 按脚本各自准备环境——发布文明确标注为 preview，生产 CI 先别依赖。
+
+CI 侧最小配置（版本号请按你的锁定策略固定，避免 1.0 后小版本行为漂移）：
+
+```toml
+# pyproject.toml
+[tool.ty]
+# baseline 配置与已有 [tool.ty] 合并；具体键名以 ty 配置参考为准
+```
+
+```bash
+# CI 中固定版本运行（示例：用 uvx 锁定 1.0.0）
+uvx ty@1.0.0 check
+```
+
+## 翻车坑
+
+1. **mypy 插件无平替**：深度依赖 mypy 插件（如自定义 ORM、框架插件）的仓库，ty 的内置 Pydantic/Django 支持覆盖不了插件逻辑；独立实测的结论也是「插件刚需留 mypy」。先在分支上跑一遍全量诊断再决定。
+2. **1.0 是「更严 + 更松」的混合体**：容器推断变严会冒出以前没有的报错，窄化放宽又会让一些旧 cast 变冗余。升级后第一跑请预留清账时间，别直接把红灯当工具 bug。
+3. **一致性分数别当正确性证明**：14/13 是套件分数，Astral 自己称其为不完美代理；真实仓库的误报率要以 baseline 首跑的诊断量为准。
+4. **速度倍数看场景**：冷启动小仓、编辑器增量、百万行迁移是三套账；CI 冷跑收益主要来自并行与增量缓存策略，请以自家仓库中位耗时验收。
+5. **预览功能别进生产链路**：脚本环境整合是 preview；baseline 与 `--fix` 已进 1.0，但自动修复请先在分支上看 diff 再合并。
+
+适合谁：已用 uv/Ruff 的团队、编辑器里被 Pyright/mypy 延迟拖住的大仓、以及新项目（新建仓库采纳率已与 Pyright 同级）。不适合谁：插件强依赖 mypy 的存量仓、以及需要多工具交叉验证的合规场景——先双跑一个迭代再切。
+
+来源：Astral 官方发布文（2026-12-01）https://astral.sh/blog/ty-1.0 ；独立五工具实测（201 文件 / 17,999 行，12 月 2 日）https://www.alekseialeinikov.com/en/blog/topics/programming/ty-vs-pyrefly-vs-zuban-vs-pyright-vs-mypy 。速度、采纳与一致性数字为 Astral 口径，独立实测为单一小仓库样本，均已在文中标注。

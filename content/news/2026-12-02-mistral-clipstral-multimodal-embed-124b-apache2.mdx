@@ -1,0 +1,100 @@
+---
+title: "Mistral 开源 Clipstral：1.24B 把图片、视频和 36 种语言文本塞进同一个 1024 维空间，检索号称 4B 以下最强——但全表分数都是它自己测的"
+description: "Mistral 于 11 月 30 日发布开源多模态嵌入模型 Mistral Multimodal Embed（代号 Clipstral）：1.24B 参数、Apache 2.0、单张 H100/H200 可跑，厂商 37 项基准里图像检索 R@1 80.2、视频检索 64.0。本文按 Mistral 官方发布页与 Hugging Face 模型卡拆解架构、分数的取法（每项取最优分辨率）、长文本与多语言的真实成色，以及 trust_remote_code、16 帧上限等落地坑。"
+date: "2026-12-02"
+category: "基础模型"
+tags: ["Mistral", "Clipstral", "多模态嵌入", "图像检索", "视频检索", "开源", "Apache 2.0"]
+readingTime: "8 分钟"
+sourceUrl: "https://mistral.ai/news/mistral-multimodal-embed/"
+sourceName: "Mistral 官方发布页「Mistral Multimodal Embed, aka Clipstral」（2026-11-30）· Hugging Face 模型卡 mistralai/Mistral-Multimodal-Embed-1B（12 月 2 日核对）"
+featured: false
+---
+
+先把口径说清：Clipstral 是 **11 月 30 日**发布的（Mistral 官方页标注 2026-11-30），不是今天的新品；它这两天在社区持续发酵，且是少数「权重、推理代码、技术报告一起开源」的嵌入模型，值得单独拆。本文所有分数均来自 Mistral 官方发布页与 Hugging Face 模型卡，属于**厂商自测口径**，截至 12 月 2 日尚无独立第三方复现；Mistral 也未在发布材料中披露训练数据构成。
+
+<Callout type="warn" title="核心结论速览">
+Clipstral 是双编码器对比学习模型（CLIP 路线）：409M 视觉 ViT + 50M 视频时空编码器 + 783M 文本塔，把图片、16 帧短视频和多语言文本映射到同一个 1024 维空间，Apache 2.0 开源，单张 H100/H200 即可自部署。厂商 37 项零样本基准里它在 4B 以下模型中图像/视频检索双第一（80.2 / 64.0），但要注意取分方式：**每个数据集取四档分辨率 × 三种变换里的最优分**，2–3 分的领先幅度要打折看。真优势在三处：文本无固定长度上限（竞品多截断在 32–77 token）、224–1036px 分辨率下分数几乎不掉、非英语检索（59.7）反超英语（57.8）。真坑也有三处：视频只吃约 1 分钟内的 16 帧、文档/OCR/代码明确不在范围内、模型代码以 `trust_remote_code=True` 加载，上生产前必须审代码。
+</Callout>
+
+## 架构：三塔拼一个 1024 维空间
+
+| 组件 | 规格（模型卡） | 干什么 |
+| :--- | :--- | :--- |
+| 视觉塔 | 24 层 ViT，409M 参数，hidden 1024，patch 14，2D RoPE，2×2 patch 合并，全局 max 池化 | 按原生分辨率与宽高比读图，不强制裁方图 |
+| 视频时空编码器 | 4 层 Transformer，50M 参数，3D RoPE | 每帧先过同一 ViT，再让全部帧的 patch token 联合注意力，最后 max 池化成一个向量 |
+| 文本塔 | 14 层因果 Transformer，783M 参数，hidden 1792，131k 多语言词表 | 无固定上下文上限，取 EOS token 处向量 |
+| 输出 | 1024 维，L2 归一化 | 点积即余弦相似度，可直接进向量库 |
+
+训练是两阶段对比学习：先图文对训视觉塔与文本塔，再单独对齐从零训的时空编码器，最后图文混合微调全模型。Mistral 称视频阶段反过来提升了图像表现（厂商口径，无消融数字公开）。四个设计点里最值得抄的是「原生分辨率训练」：低到高分辨率、原生宽高比混训，模型不专精某一档尺寸——这正是它分辨率鲁棒性的来源（见下）。
+
+## 分数怎么读：先看取分协议，再看名次
+
+厂商协议：13 个 4B 以下开源编码器 + Qwen3-VL-Embedding-8B 作大模型参照，37 项基准（6 图像检索、18 图像分类、5 视频检索、8 视频分类），每个模型在 224/336/672/1036px 四档分辨率 × 三种输入变换下取**每个数据集的最优分**。检索为双向平均 R@1（第一名就是对的比例），分类为 top-1。Qwen3-VL-Embedding 与 EmbeddingGemma 2 在对比中使用了任务调优指令。
+
+| 模型 | 参数 | 图像检索 | 图像分类 | 视频检索 | 视频分类 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Clipstral** | 1.24B | **80.2** | 79.2 | **64.0** | 57.0 |
+| Qwen3-VL-Embedding-2B | 2.13B | 77.5 | 69.5 | 61.9 | **57.8** |
+| PE-Core-G | 2.42B | 71.0 | **81.6** | 60.9 | 55.1 |
+| EmbeddingGemma 2 | 0.44B | 75.8 | 69.0 | 61.0 | 49.9 |
+| SigLIP2-So400m | 1.14B | 73.1 | 77.9 | 46.7 | 49.3 |
+| *Qwen3-VL-Embedding-8B（参照）* | *8.14B* | *82.7* | *72.9* | *66.2* | *61.7* |
+
+读法：Clipstral 用 Qwen 2B 约 58% 的参数，在两项检索上领先 2.7 与 2.1 分，视频分类反而落后 0.8 分；图像分类输给 2.42B 的 PE-Core-G（79.2 vs 81.6）。8B 参照在检索与视频分类上仍全面更高——「4B 以下最强检索」的限定语不能省。而「每项取最优分辨率」意味着部署时若固定一档尺寸，实际分数大概率低于表内数字；2–3 分的均值差在这种协议下是信号，不是定论。
+
+三项聚焦评测比总表更有信息量：
+
+- **长描述检索**（DOCCI、ActivityNet Captions、PVD、DiDeMo）：Clipstral 71.2，Qwen 2B 69.8，EmbeddingGemma 2 69.7。产品说明书、事故报告这类长文本正是多数编码器截断丢信息的地方。
+- **多语言**（XM3600，36 种语言）：全语言 59.7，35 种非英语语言 59.7 vs 英语 57.8；Mistral 称多个英语向基线在其他语言上跌破 15。中文查询不吃亏这一点对国内素材库是实打实的卖点，但请注意 XM3600 是图注检索基准，不等于中文长文档语义。
+- **分辨率鲁棒性**：Clipstral 视频检索在 224–1036px 间只波动 62.9–63.8（不到 1 分）；同表 PE-Core-L 在 1036px 掉 17 分（55.2→38.2），TIPSv2-g 在 224px 掉 16 分，EmbeddingGemma 2 掉 8 分。素材尺寸杂乱的真实库里，这一项比榜首名次更值钱。
+
+延迟口径要泼冷水：Mistral 只公布了 H200、bfloat16、torch.compile、448px、视频 16 帧条件下的对数刻度 Pareto 图，称「四项任务里没有模型同时比它快且分高」，但**没有给出可引用的毫秒数表**。建库吞吐请以自测为准，别拿图估容量。
+
+## 部署账：权重 2.5GB，向量每条 4KB
+
+自部署的账可以算得很实（以下为本站按模型卡规格的换算）：
+
+- 权重：1.24B 参数 × bf16 ≈ **2.5GB**，单张 H100/H200 绰绰有余；模型卡同时验证了 CPU float32 可跑（慢，适合小库与验证）。
+- 向量存储：1024 维 float32 = **4KB/条**；100 万条素材原始向量约 4GB，存 float16 减半。换嵌入模型等于全库重编码——选型时把这笔迁移账算进去。
+- 价格对照：Mistral 未公布 Clipstral 的 API 单价，只提供 Forge 微调（需联系销售）。所以「比 API 省多少」无从对比；能确定的是 Apache 2.0 自部署没有按量账单，成本就是一张卡的折旧与电费，素材不出内网。
+
+官方快速上手（模型卡代码节选，完整版含视频读帧）：
+
+```python
+import torch
+from PIL import Image
+from transformers import AutoImageProcessor, AutoModel, AutoTokenizer
+
+repo_id = "mistralai/mistral-multimodal-embed-1B"
+device = "cuda" if torch.cuda.is_available() else "cpu"
+dtype = torch.bfloat16 if device == "cuda" else torch.float32
+
+model = AutoModel.from_pretrained(repo_id, trust_remote_code=True, dtype=dtype).eval().to(device)
+tokenizer = AutoTokenizer.from_pretrained(repo_id, trust_remote_code=True)
+processor = AutoImageProcessor.from_pretrained(repo_id, trust_remote_code=True)
+
+texts = ["iconic windmill", "a gothic cathedral", "a statue in a sunny square"]
+tok = tokenizer(texts, padding=True, return_tensors="pt")
+with torch.inference_mode():
+    text_features = model.get_text_features(tok.input_ids.to(device), tok.attention_mask.to(device))
+
+images = [Image.open(p).convert("RGB") for p in ["image_00.jpg", "image_01.jpg"]]
+pixel_values = [p.to(device=device, dtype=dtype) for p in processor(images)["pixel_values"]]
+with torch.inference_mode():
+    image_features = model.get_image_features(pixel_values)
+
+print(image_features @ text_features.T)  # 余弦相似度矩阵，features 已 L2 归一化
+```
+
+## 落地避坑清单
+
+1. **`trust_remote_code=True` 是硬门槛**：权重包自带 `modeling_mistral_contrastive.py` 等自定义代码，加载即执行。生产环境先审代码、锁版本（模型卡测试于 Python 3.13、transformers 4.57/5.8/5.18/5.23），别在未审情况下直连内网素材。
+2. **视频只有 16 帧**：训练片段约 1 分钟内均匀采 16 帧。长视频必须先切段再聚合（分段向量平均或多向量入库），整段直喂会丢中间内容。
+3. **图文不能联合编码**：每个输入单独嵌入，「图片 + 一句补充说明」要靠后期融合（如向量平均），不是原生多模态查询。
+4. **文档、OCR、代码出界**：模型卡明确不在本版范围内；扫描件、表格截图、代码截图的检索别指望它，继续用文档向嵌入或 OCR 管线。
+5. **预处理细节影响分数**：默认 `keep_ratio` 在 448px、长边对齐 28 的倍数、OpenCV `INTER_AREA` 缩放；换 torchvision 缩放像素会略有不同。文本侧 EOS token 必不可少（向量从它读出），padding 在右侧。
+6. **零样本分类先小样验证**：分类两项它都不是第一（图像输 PE-Core-G、视频输 Qwen 2B），且全部为厂商零样本口径。用自己的类目词表跑一遍小样再决定是否替代现有分类器。
+
+适合谁：手里有图片/短视频素材库、要做以文搜图、以图搜片、近重复去重或数据清洗，且素材不能出内网的团队——1.24B + Apache 2.0 + 长文本与多语言，是目前开源侧少有的组合。不适合谁：文档检索、长视频理解、需要图文联合查询的场景，以及需要厂商 API SLA 的采购。
+
+来源：Mistral 官方发布页（2026-11-30 发布，12 月 2 日核对）https://mistral.ai/news/mistral-multimodal-embed/ ；Hugging Face 模型卡（含完整基准表、预处理与范围说明）https://huggingface.co/mistralai/Mistral-Multimodal-Embed-1B 。基准与延迟均为 Mistral 自测口径，未经独立复现。
