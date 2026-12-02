@@ -1,0 +1,102 @@
+---
+title: "英伟达把推理拆成两半：GB300 只读题、Cerebras CS-3 只写答案，Dynamo 当调度——但两家一个性能数字都没公布"
+description: "12 月 1 日 GTC 华盛顿，英伟达与 Cerebras 宣布多年战略合作：GB300 NVL72 做 prefill、CS-3 晶圆级系统做 decode、开源 Dynamo 统一调度，Cerebras Cloud 年内上线。本文拆清分离式推理的架构账、未公布数字的边界，并给出可复用的评估清单与延迟建模代码。"
+date: "2026-12-02"
+category: "芯片与算力"
+tags: ["NVIDIA", "Cerebras", "分离式推理", "Dynamo", "GB300", "AI Agent"]
+readingTime: "7 分钟"
+sourceUrl: "https://www.cerebras.ai/press-release/cerebras-and-nvidia-collaborate-to-accelerate-agentic-inference"
+sourceName: "Cerebras 官方新闻稿 · NVIDIA Newsroom（12 月 2 日核对）"
+featured: false
+---
+
+12 月 1 日，**英伟达与 Cerebras** 在 GTC 华盛顿宣布一项多年战略合作，做的事一句话能说清：**把一次推理拆成两半，读题（prefill）交给英伟达 GB300 NVL72 机架，写答案（decode）交给 Cerebras CS-3 晶圆级系统，中间由英伟达开源推理框架 Dynamo 统一调度**。这是推理栈第一次被正式拆到两家公司的硬件上拼成一个参考设计——而最值得注意的恰恰是新闻稿里没有的东西：**两家公司没有公布任何吞吐、延迟或能效的绝对数字**。
+
+先说清本文口径：架构、时间表与路线图全部来自 Cerebras 官方新闻稿（GlobeNewswire，12 月 1 日，华盛顿）；涉及 AMD 先行方案与硬件规格的数字来自二手报道，会逐项标注来源；延迟建模代码是本文按公开原理写的估算工具，不是实测数据。
+
+<Callout type="info" title="核心结论速览">
+合作形态是**参考设计**，不是合并或供货合同：GB300 NVL72 做 prefill、CS-3 做 decode、Dynamo 做缓存感知路由与调度、Cerebras 的 KVPortal 在英伟达 GPU 上经 RoCE 网络搬运 KV 缓存。**Cerebras Cloud 年内（2026）上线，客户数据中心部署已启动**（厂商口径，未点名客户）；2027 路线图升级到 Vera Rubin NVL72 与 CS-4 / CS-5。官方只承诺「每兆瓦吞吐更高」，**没有公布 TTFT、逐 Token 延迟或吞吐的任何数字**——采购评估时这三项必须向厂商要实测，别拿新闻稿当规格书。
+</Callout>
+
+## 发生了什么：推理被拆到两家硬件上
+
+新闻稿公布的初始方案只有三件套：
+
+- **Prefill（提示处理）**：NVIDIA GB300 NVL72 系统负责读入完整提示、构建 KV 缓存。
+- **Decode（Token 生成）**：Cerebras CS-3 系统负责逐 Token 生成答案。
+- **调度**：NVIDIA Dynamo（开源推理框架）跨两套系统做缓存感知路由、缓存分层与请求调度；KV 缓存由跑在英伟达 GPU 上的 Cerebras KVPortal 经 RDMA over RoCE 以太网搬运到 CS-3。
+
+Cerebras 的参考设计允许数据中心运营商把英伟达 GPU 与 Cerebras 系统部署在**同一个互联集群**里，并可随需求变化把英伟达 GPU 在「为联合方案做 prefill」与「其他负载」之间灵活调配。官方给出的应用场景包括科研与药物研发 Agent、零售决策、金融研究与软件开发——全是长上下文、多步工具调用的 Agent 负载。
+
+为什么是现在拆？Cerebras CTO Sean Lie 的原话是：推理模型生成的 Token 越来越多，Agent 每一步携带的上下文也越来越长，推理的「形状」变了。英伟达 Ian Buck 的说法则是 Agent 正在推高对「更快、且形态不同」的推理负载的需求。两家都在说同一件事：**decode 占的账单比例变大了，而 decode 恰恰是 GPU 不擅长的那一半**。
+
+## 为什么拆：prefill 与 decode 是两种完全不同的活
+
+理解这笔账只需要分清两个阶段的瓶颈：
+
+| 阶段 | 干什么 | 瓶颈 | 适合的硬件特征 |
+| :--- | :--- | :--- | :--- |
+| **Prefill** | 并行读入全部提示 Token，构建 KV 缓存 | 算力（矩阵乘法吞吐） | GPU 的高并行算力 |
+| **Decode** | 逐 Token 生成，每生成一个都要重读一遍模型权重 | 内存带宽 | 大容量片上 SRAM / 高带宽存储 |
+
+单体部署时，同一批 GPU 既要为 prefill 堆算力、又要为 decode 堆带宽，两个阶段互相抢资源：长提示的 prefill 会卡住正在生成的 decode，反之亦然。分离式推理把两个阶段放到各自最合适的硬件上独立扩容——prefill 池按提示流量扩，decode 池按输出 Token 量扩。这正是 Cerebras 晶圆级引擎（整片晶圆做一颗芯片、权重常驻片上 SRAM）的卖点所在：decode 时不必反复从显存搬权重。
+
+代价同样明确：**KV 缓存必须跨机器搬运**。Prefill 阶段建好的 KV 缓存要经网络送到 decode 系统，搬运带宽与延迟直接吃进首字时延（TTFT）。这套方案的成败，一半在 KVPortal + RoCE 的搬运效率上——而新闻稿没有公布链路速率与搬运延迟，这正是下文坑点清单的第一条。
+
+## 时间线：英伟达是 Cerebras 的最后一个 prefill 伙伴
+
+把 Cerebras 今年的动作排开看，英伟达这次入局的位置很清楚（二手报道 i10X 的梳理，日期与数字为 Cerebras 厂商口径）：
+
+| 日期 | 事件 | 关键数字（口径） |
+| :--- | :--- | :--- |
+| 2026-11-17 | AMD Instinct GPU 做 prefill、CS-3 做 decode 的分离方案在 Cerebras Inference Cloud 上生产 | 厂商口径：gpt-oss-120b 共享端点上每兆瓦吞吐为 CS-3 单独运行的 5 倍，生成速度无损 |
+| **2026-12-01** | **英伟达 GB300 NVL72 加入：多年合作，Dynamo 调度，Cerebras Cloud 年内上线** | **未公布任何性能数字** |
+| 2027 | 路线图：Vera Rubin NVL72 + CS-4 / CS-5；探索 NVLink Fusion 与 MGX 机架标准；探索 attention–FFN 分离 | 规划口径，非出货承诺 |
+
+读这张表要注意口径差：AMD 方案的「5 倍每兆瓦吞吐」是 Cerebras 自己的生产口径（对比基线是 CS-3 单独运行，不是对比 GPU 方案），且来自二手转述；英伟达方案则连口径数字都没给。谁要是拿「5 倍」去给英伟达方案做预算，就是把两套不同基线、不同硬件的数字拼在了一起。
+
+## 账怎么算：先分清 TTFT 与逐 Token 延迟
+
+分离式推理的账单由两部分构成，评估任何厂商方案时都要分开要数字：
+
+- **TTFT（首字时延）** = prefill 计算时间 + KV 搬运时间 + 调度排队。提示越长，prefill 与搬运越贵。
+- **TPOT（逐 Token 生成时间）** = decode 阶段每生成一个 Token 的时间，决定长回答的总时长与用户体感的「流畅度」。
+
+Agent 负载的特征是**多步、长上下文、长输出**：每一步都要把累积的对话与工具结果重新喂给模型（prefill 贵），同时推理模型又生成大量思考 Token（decode 贵）。分离方案的理论收益是两边都能按各自瓶颈独立扩容；理论代价是每一步多付一次 KV 搬运。下面这段代码把这笔账做成可调参数的估算器，方便你拿厂商实测数字进来对表——注意它是建模工具，参数必须用实测替换：
+
+```python
+# 分离式推理延迟估算器（建模工具：参数需用厂商实测替换，非实测数据）
+def estimate_latency(prompt_tokens: int, output_tokens: int,
+                     prefill_tok_per_s: float,   # prefill 池吞吐（厂商实测）
+                     tpot_ms: float,             # decode 逐 Token 时间（厂商实测）
+                     kv_bytes_per_token: float,  # 每 Token 的 KV 缓存字节数（模型相关）
+                     link_gbps: float):          # KV 搬运链路带宽（厂商实测）
+    prefill_s = prompt_tokens / prefill_tok_per_s
+    kv_transfer_s = (prompt_tokens * kv_bytes_per_token * 8) / (link_gbps * 1e9)
+    ttft_s = prefill_s + kv_transfer_s
+    total_s = ttft_s + output_tokens * tpot_ms / 1000
+    return {"TTFT_s": round(ttft_s, 3), "total_s": round(total_s, 3),
+            "kv_transfer_share": round(kv_transfer_s / ttft_s, 3)}
+
+# 例：Agent 单步 32K 上下文 + 2K 输出（参数均为示意，须换实测）
+print(estimate_latency(32_768, 2_048, prefill_tok_per_s=50_000,
+                       tpot_ms=8, kv_bytes_per_token=100_000, link_gbps=400))
+```
+
+用法要点：向厂商索取四个实测参数（prefill 吞吐、TPOT、链路带宽、以及你目标模型的 KV 字节数），代入后看 `kv_transfer_share`——如果 KV 搬运占 TTFT 的比例超过三成，分离方案的首字时延优势就已经被网络吃掉大半，这时单体部署或同机分离（如机架内 NVLink 互联）反而更划算。
+
+## 坑点清单：新闻稿没写的五件事
+
+- **没有性能数字**：新闻稿通篇没有 TTFT、TPOT、吞吐或能效的绝对值，「每兆瓦吞吐更高」是无基线的定性承诺。任何基于本新闻稿的成本测算都只能是占位估算。
+- **KV 搬运是隐藏瓶颈**：KVPortal 经 RoCE 搬运 KV 缓存，但链路速率、交换拓扑与搬运延迟均未公布。长上下文 Agent 的 KV 量随上下文线性增长，搬运带宽不够时 TTFT 会先于算力崩掉。
+- **参考设计 ≠ 现货 SKU**：公布的是参考设计与 Cerebras Cloud 上线计划（「年内」），客户数据中心部署「已启动」但未点名、未公布规模。自建集群的交付周期与价格都要另行询价。
+- **调度权在英伟达手里**：Dynamo 是英伟达的开源框架，路由与缓存策略的默认值由它定义。开源意味着可审计、可替换，但默认生态引力会把更多负载留在英伟达的软件栈里——评估时把「调度层可移植性」写进需求。
+- **2027 路线图是规划不是出货**：Vera Rubin NVL72、CS-4 / CS-5、NVLink Fusion、MGX 与 attention–FFN 分离都处于路线图或探索阶段，新闻稿的证券披露部分明确将其列为前瞻性陈述。按 2026 年的 GB300 + CS-3 形态做预算，别按 2027 的图纸签量。
+
+## 谁该关注、谁先等等
+
+**值得现在就纳入评估的**：自建或托管 Agent 推理集群、且负载以长上下文多步任务为主的团队——分离式推理把 prefill 与 decode 的扩容解耦，对这类负载的成本结构影响是真实的；以及正在 Cerebras Cloud 与 GPU 云之间做选型的团队，年内就能拿到可实测的联合方案端点。
+
+**先等等的**：以短提示、短输出为主的通用聊天负载（KV 搬运的固定成本摊不薄）；需要精确成本预算但拿不到厂商实测数字的采购（先要数，再签约）；以及把 2027 路线图当现货规划的项目。
+
+一句话总结：英伟达与 Cerebras 这次拼的不是一块芯片，而是一条分工线——GPU 读题、晶圆写答案、Dynamo 调度。分工的逻辑成立，但账本还是空的：四个实测参数（prefill 吞吐、TPOT、KV 搬运带宽、每兆瓦吞吐的对比基线）公布之前，这条新闻的正确读法是「架构方向已定，价格与性能待实测」。
