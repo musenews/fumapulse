@@ -1,0 +1,116 @@
+---
+title: "Rust 重写英伟达闭源驱动 nvdriver 爆火：V100 带宽 +27% 的真相是显存超频，同频对比只剩打平——解锁清单与翻车坑一次拆清"
+description: "11 月 27 日公开的 nvdriver 用 Rust 重写英伟达 Linux 内核驱动，登上 Hacker News 前页并在 11 月 30 日单日新增 2,051 星。本文用项目自己 12 月 2 日公布的同频对照表拆清 +27% 带宽的来源、唯一真机验证的 V100 边界、解锁清单的口径，以及 1107MHz 下已有人挂机报 NaN 的实测坑。"
+date: "2026-12-02"
+category: "开源生态"
+tags: ["nvdriver", "NVIDIA", "Rust", "Linux 驱动", "Tesla V100", "开源", "Hacker News 热议"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/QuixiAI/nvdriver"
+sourceName: "QuixiAI/nvdriver 官方仓库 README 与 PARITY_AND_UNLOCKS.md（12 月 2 日核对）"
+featured: false
+---
+
+一个 Rust 写的英伟达显卡驱动，正在把「闭源驱动到底锁了多少硬件能力」这个问题摆到台面上。**nvdriver（`nvidia_rs.ko`）由 QuixiAI（Eric Hartford）于 11 月 27 日公开，v0.1.0 标签打于 11 月 29 日**：它只替换英伟达的 Linux 内核模块，用户态的 `libcuda`、`nvidia-smi`、PyTorch、NCCL、`llama.cpp` 全部不改、照常运行，同时宣称不再复现闭源驱动里的软件锁。社区热度是真实的：据 The Context 对 12 月 1 日 Hacker News 前页的统计，nvdriver 以 **905 分居当日榜首**；GhTrends 按 GitHub 官方 stargazers 接口统计，它在 11 月 30 日单日新增 **2,051 星**。
+
+先说清本文口径：性能与支持范围数字全部来自项目仓库 12 月 2 日的 README 与 `docs/PARITY_AND_UNLOCKS.md`，属于**作者自测口径，尚无独立复现**；争议部分（clean-room 说法、台账状态）逐项标注是哪一方的说法。英伟达方面未对该项目置评（Hardware Busters 11 月 30 日报道）。
+
+<Callout type="warn" title="核心结论速览">
+标题里的「+27% 带宽」是把 V100 的 HBM2 显存时钟从 877.5MHz 拉到 1107MHz（V100S 原厂规格）换来的，**不是驱动代码本身跑出来的**。项目自己公布的同频对照（同为 877.5MHz）显示：STREAM Triad 831.78 对 821.85 GB/s（约 +1.2%），显存拷贝基本打平，`llama.cpp` 逐 Token 生成反而慢约 10.7%。真机验证只有一条线：**8 张 Tesla V100-SXM2-32GB**；Maxwell 到 Rubin 的其余架构在支持矩阵文档里全部标注为离线验证、未上真机。且已有 V100-PCIe 用户在 1107MHz 下报推理挂机与 NaN（Issue #76），默认参数别直接上生产机。
+</Callout>
+
+## 它到底替换了什么：只换内核模块，用户态原封不动
+
+nvdriver 的定位很克制：**只做内核驱动的平替，不碰英伟达闭源用户态**。按仓库自述，`nvidia_rs.ko` 是 `#![no_std]` Rust 核心链进一层极薄的 C shim，对标官方 580.178.04 驱动，并通过精确的 `CONFIG_MODVERSIONS` 桥接让官方原版 `nvidia-uvm.ko`、`nvidia-modeset.ko`、`nvidia-drm.ko` 也能照常加载。这意味着 CUDA 程序不需要改任何一行代码——这也是它和 Nova 等上游 Rust 驱动路线最大的区别：Nova 面向 Mesa 用户态、且只覆盖 Turing 及更新架构，nvdriver 宣称连 Maxwell、Pascal、Volta 这类 GSP 之前的老架构也原生支持。
+
+作者给出的 V100 兼容性成绩单是：**77/77 项 CUDA Parity Suite 检查与官方 580.178.04 零差异**，覆盖 cuBLAS、cuFFT、cuRAND、NVRTC、CUDA Graphs、IPC、Managed Memory 等；8 卡 PyTorch/NCCL AllReduce 测得 59.71 GB/s BusBW 且 `max_err = 0.0`；NVLink 2.0 测得 25.781 Gbps。这些都是作者在自有 8 卡 V100-SXM2-32GB（合计 256 GiB 显存）机器上的自测结果，仓库里附了对应的测试工具脚本，但截至 12 月 2 日没有任何第三方公布过独立复现。
+
+## 账怎么算：把超频的功劳和驱动的功劳分开
+
+这是整件事最容易被标题带偏的地方。README 头条表只给了「官方驱动（877.5MHz）对 nvdriver 默认（1107MHz）」的对比；但 `PARITY_AND_UNLOCKS.md` 里还有一张更诚实的三方表，把 nvdriver 在**同为 877.5MHz** 下的表现也列了出来。两张表拼在一起，账就清楚了：
+
+| 基准（V100-SXM2-32GB，作者自测） | 官方 580.178.04（877.5MHz） | nvdriver 同频（877.5MHz） | nvdriver 默认（1107MHz） |
+| :--- | ---: | ---: | ---: |
+| PyTorch STREAM Triad | 821.85 GB/s | 831.78 GB/s | 1,040.75 GB/s |
+| HBM2 显存拷贝 D2D | 819.01 GB/s | 817.51 GB/s | 1,018.28 GB/s |
+| FP16 Tensor Core GEMM（8192³） | 97.69 TFLOPS | 103.39 TFLOPS | 106.82 TFLOPS |
+| LayerNorm + GELU（显存敏感） | 2.612 ms | 2.636 ms | 2.130 ms |
+| llama.cpp 提示处理 pp512 | 31,067 tok/s | 32,886 tok/s | 35,162 tok/s |
+| llama.cpp 逐 Token 生成 tg128 | 516.84 tok/s | 461.38 tok/s | 498.70 tok/s |
+| FP32 GEMM（8192³） | 14.45 TFLOPS | 13.91 TFLOPS | 14.30 TFLOPS |
+
+读法很简单：**带宽类指标的涨幅（+26.6%、+24.3%）与显存超频幅度（+26.2%）几乎严丝合缝**，同频时只剩约 1% 的噪声级差异；FP16 GEMM 同频快约 5.8%，但同频列仍带了 P0 核心升压，功劳要分给频率而非纯代码；真正暴露驱动成色的是 tg128——逐 Token 生成同频慢约 10.7%、默认超频后仍慢约 3.5%，说明小算子调度路径离官方还有差距。对 v0.1 来说「同频打平、个别项落后」已经是了不起的成绩，但谁要是拿 +27% 去做采购预算，就是把超频的账记到了驱动头上。
+
+### 超频的代价：已有人在默认频率下翻车
+
+超频本身也有代价：仓库 README 明确写道，一台 V100-PCIe-32GB 的实测报告在 1107MHz 与 1053MHz 下出现推理挂机或 NaN 结果（包括模块加载时就设定分频的情况），同一台机器在原厂频率下跑相同负载正常，结果因卡而异（Issue #76）。参数 `v100_hbm_ndiv=0` 可退回原厂 877.5MHz——这是任何试用者的第一条安全线。
+
+## 支持范围的真相：只有 V100 上过真机
+
+README 速览表写着 Turing 到 Blackwell「已在 RTX 3090、RTX 3050 Ti Laptop、RTX 4060 上验证」，但同一仓库的 43 芯片支持矩阵文档（`PARITY_AND_UNLOCKS.md`）对 Turing、Ampere、Hopper、Ada、Blackwell、Rubin 的标注全部是「GSP-RM 加载器与 HAL 已接线、离线验证，**未在物理硅片上测试**」。两份文档口径不一致，以更保守的矩阵文档为准：
+
+| 架构 | 仓库矩阵文档状态（12 月 2 日） |
+| :--- | :--- |
+| Volta（Tesla V100 等） | 真机验证：8× V100-SXM2-32GB，零差异口径 |
+| Maxwell / Pascal | Rust HAL + Unicorn 离线验证，未上真机 |
+| Turing → Rubin | GSP-RM 加载器接线 + 离线验证，未上真机 |
+| Tegra（Jetson） | 不支持（仅 x86_64 独立 PCIe 驱动） |
+
+此外，截至 Hardware Busters 11 月 30 日的核查，**还没有人用它跑过显示输出或游戏**——无头计算卡和桌面游戏卡是两个世界。手里是 V100 的人可以进虚拟机试，其余人现在装就是拿自己的机器给项目做真机验证。
+
+## 解锁清单：项目自述的「软件锁」长什么样
+
+nvdriver 最出圈的部分是它对官方闭源二进制 `nv-kernel.o_binary`（580.178.04）的静态逆向报告，宣称英伟达用一张 50 条目的芯片组白名单表等机制系统性地锁住了 P2P 等能力。以下均为**项目逆向口径，英伟达未回应**，其行为层面的解锁项包括：
+
+| 解锁项（项目自述） | 对应限制 |
+| :--- | :--- |
+| PCIe 与 Dynamic BAR1 P2P 全开（含可选 P2P Atomics） | 消费级与数据中心卡的 P2P 门控 |
+| Resizable BAR 默认开启、GPUDirect RDMA | BAR1 窗口与直连网络限制 |
+| NVENC 会话数不限 | 消费卡并发编码会话上限 |
+| CMP 矿卡全算力解锁（30HX–170HX 等） | 矿卡算力阉割 |
+| 非 root 硬件性能计数（ncu/nsys） | profiling 仅限管理员 |
+| vGPU / SR-IOV 去除 CPUID 与 GRID 许可计时 | 虚拟化授权门控 |
+| V100 HBM2 解锁 1107MHz + P0 动态升压 | V100 显存频率上限（877.5MHz） |
+
+要注意两条边界：其一，解锁 vGPU 授权计时、超频运行都可能触及你购买硬件与软件时接受的条款，超频也可能影响保修（CodingIsLove 12 月 1 日梳理）；其二，`unpriv_profiling=1` 这类默认项在共享主机上是真实的安全面变化。解锁清单的价值更多在于「把锁的位置标出来」，而不是鼓励你在生产机上全开。
+
+## 三方口径对照：clean-room、台账与许可证都变了
+
+围绕这个仓库的争议，12 月 2 日的事实状态和 11 月 30 日的审计文章已经不完全一样，逐项对齐：
+
+| 争议点 | 早期审计说法（11 月 30 日–12 月 1 日） | 12 月 2 日仓库现状 |
+| :--- | :--- | :--- |
+| 许可证 | 无 LICENSE 文件（SoloSoft 审计、issue #12） | 已有 MIT LICENSE（QuixiAI / Eric Hartford），12 月 2 日经仓库文件核对 |
+| clean-room | 代理规则要求先反编译官方函数再写 Rust，被指「不是 clean-room 而是对 blob 的 diff」（dev.to）；NOTICE 称含源自英伟达 580.178.04 包的派生数据（Howably） | README 仍自称 clean-room；反编译再实现与纯净室的法律边界未定，英伟达未置评 |
+| 完成度台账 | `reports/parity-ledger.json` 标注 `completion_proven: false`、多子系统未实现（SoloSoft） | 台账文件仍在且仍标 `completion_proven: false`，其真机范围只列 GV100；与 README 的 77/77 口径并存，读者需自行权衡哪份更新 |
+
+一句话：许可证的坑已经补上，clean-room 的名分之争没有定论，完成度请以「V100 真机零差异口径 + 其余架构离线验证」这条保守线为准。
+
+## 避坑与可复用的试用流程
+
+内核驱动是能把整台机器带走的软件，试用顺序必须先隔离、再同频、最后才谈解锁。下面这套只读预检加同频 A/B 的流程可以直接复用，它不安装任何东西，只帮你判断自己的卡在不在已验证范围内、并留好回滚基线：
+
+```bash
+#!/usr/bin/env bash
+# nvdriver 试用预检（只读，不安装驱动）：先确认卡在已验证范围内
+set -euo pipefail
+echo "== GPU 清单 =="
+nvidia-smi --query-gpu=name,pci.bus_id,driver_version --format=csv,noheader || true
+echo "== 当前内核模块 =="
+lsmod | grep -E '^nvidia' || echo "未加载 nvidia 模块"
+echo "== 判定 =="
+# 截至 2026-12-02 仓库矩阵文档：仅 Volta(GV100) 真机验证；其余架构离线验证
+# 非 V100 请只在一次性虚拟机里试；V100 也先以 v100_hbm_ndiv=0（原厂 877.5MHz）起步
+cat <<'EOF'
+[ ] 已在一次性 VM / 备用机验证，未直接上生产机
+[ ] 已记录官方驱动版本与 nvidia-smi 基线输出（回滚对照）
+[ ] 首轮参数使用原厂频率：options nvidia_rs v100_hbm_ndiv=0
+[ ] 同频 A/B 通过后再逐档尝试 1053 / 1107MHz，每档跑满负载并查 NaN
+[ ] 未在共享主机默认开启 unpriv_profiling 等放宽项
+EOF
+```
+
+同频 A/B 的判定标准直接抄仓库三方表的方法：同一张卡、同一虚拟机、同一频率，只换驱动，比 STREAM Triad、D2D 拷贝与 tg128 三项；同频差距在噪声内才算驱动过关，超频收益单独记账。如果你的负载是逐 Token 生成为主，tg128 那约一成的同频差距比带宽标题重要得多。
+
+## 结论：V100 持有者值得进虚拟机，其余人先收藏
+
+nvdriver 的真正贡献不是 +27% 这个数字，而是三件事：证明了 AI 辅助逆向加 Rust 重写能在数周内把闭源内核驱动复刻到 V100 真机零差异口径；把英伟达 580.178.04 里软件锁的位置逐条标了出来；以及用同频对照表把自己的超频功劳和驱动功劳拆开公布——最后这点，多数厂商发布会都做不到。它的边界同样清楚：真机只有 V100、桌面与游戏未测、clean-room 名分未定、默认超频已有人翻车。下一步值得盯的信号是：非 Volta 架构的真机验证报告、tg128 同频差距是否收敛、以及英伟达是否对逆向报告作出回应。
