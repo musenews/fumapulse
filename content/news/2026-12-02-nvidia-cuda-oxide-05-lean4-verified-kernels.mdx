@@ -1,0 +1,104 @@
+---
+title: "英伟达 CUDA-Oxide 0.5 发布：给 GPU 内核加 Lean 4 数学证明，#[verify] 在编译期证明无越界、无竞态、无分歧屏障——但它不证明你的公式对不对"
+description: "英伟达开源实验编译器 CUDA-Oxide 于 12 月 1 日发布 0.5.0：新增 #[verify(...)] 预览功能，用 Lean 4 在编译期证明 GPU 内核的内存边界、竞态自由与屏障一致性，证明通过的边界检查在生成 PTX 前被擦除、运行时零成本。本文按官方 Release 说明与 cuda-oxide Book 拆解六类可证属性、证明边界、10 个零 unsafe 示例的成色，以及预览版的真实坑。"
+date: "2026-12-02"
+category: "开源生态"
+tags: ["NVIDIA", "CUDA-Oxide", "Rust", "Lean 4", "形式化验证", "GPU 内核", "开源"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/NVIDIA/cuda-rust/releases"
+sourceName: "NVIDIA/cuda-rust 官方 Release 说明（v0.5.0）· cuda-oxide Book「Provably Safe Kernels」章（12 月 2 日核对）"
+featured: false
+---
+
+昨天我们拆了社区用 Rust 重写英伟达闭源驱动的 nvdriver；今天轮到英伟达官方的 Rust 路线交作业。**CUDA-Oxide 是英伟达的实验性 Rust-to-CUDA 编译器**（自定义 rustc 代码生成后端，把纯 Rust 内核直接编译成 PTX，不是 DSL、不是 FFI 绑定）。12 月 1 日发布的 **v0.5.0** 把头条给了「可证明安全的 GPU 内核」：给内核加一个 `#[verify(...)]` 属性，编译器就用数学证明助手 **Lean 4** 在编译期证明你声明的安全属性，证不出来直接停编译、不生成 PTX。
+
+先说清口径：本文数字与能力边界全部来自 NVIDIA/cuda-rust 官方 Release 说明与 cuda-oxide Book 的验证章节（12 月 2 日核对），属于**厂商自述口径**；「零 unsafe 达到光速性能」这类说法是英伟达对自家示例的定性，尚无独立第三方基准复现。验证功能明确标注为 **preview**，属性语法与支持的操作子集在版本间可能变化。
+
+<Callout type="warn" title="核心结论速览">
+`#[verify]` 证明的是**内存与并发安全**，不是数学正确性：六类属性（无越界、无数据竞态、写槽位不重叠、输出全覆盖、屏障一致、Tensor Memory 生命周期）证完后，对应边界检查在 PTX 生成前被擦除，GPU 线程运行时零额外成本。它**不证明**你的公式写对（`a[i]-b[i]` 写成减法照样能过验证）、不证明浮点舍入、不管 bank conflict（那是速度问题）。覆盖范围是受限子集：PostMem2Reg 阶段的整数、共享内存、屏障、2-CTA 集群与 Blackwell `tcgen05`/TMEM 指令；子集之外的内核**编译期直接拒绝（fail closed）**，内联 PTX 汇编与动态选 peer block 的环形缓冲就在被拒名单里。项目整体仍是实验性质，别拿它替生产 CUDA C++ 工具链。
+</Callout>
+
+## 为什么 Rust 的借用检查器管不了 GPU
+
+Book 把问题讲得很透：Safe Rust 在 CPU 上保证零未定义行为，但 Rust 编译器是按「单线程调用」来检查内核函数的。到了 GPU 上，数千个线程跑同一份内核代码，借用检查器看不懂线程坐标与屏障——256 个线程共享一块片上 tile、中间隔着屏障时，它判断不了两个线程会不会撞车、屏障是不是写进了 `if` 分支里。过去这类内核只能靠 `unsafe` 块或关掉下标检查硬扛。`#[verify]` 的做法是把证明拆成三段：
+
+| 谁来查 | 查什么 | 什么时候付成本 |
+| :--- | :--- | :--- |
+| Lean 4（编译期） | 全局/共享/TMEM 下标全在界内；同相位线程写不碰撞；屏障被所有参与线程一致到达；异步 DMA、生产者-消费者环、2-CTA 集群与 TMEM 生命周期顺序正确 | 编译时一次，证明通过的边界检查在 PTX 生成前擦除 |
+| 宿主 CPU（启动期） | block/cluster 维度与内核声明一致；缓冲区长度满足 `#[launch_contract(requires = ...)]` 的关系式；grid 大到能覆盖全部输出 | 每次启动查一次 |
+| GPU 线程（运行时） | 什么都不查 | 零——内层循环生成的机器指令与手写 unchecked 代码一致（厂商口径） |
+
+翻译方式也克制：编译器在变量提升为 SSA 寄存器之后、循环展开之前，把内核逐条翻译进 Lean 4（整数索引数学一比一抄，浮点值因为不可能改变「线程碰哪个内存槽」而被忽略），屏障与异步硬件操作则进一个小型控制流状态机。Lean 侧把每个内存访问与线程对变成整数数学逐项证明，证完才允许删边界检查。
+
+## 六类可证属性，逐项看清「不承诺什么」
+
+Book 的属性表是全文最值得存的一张——右列「不承诺」划出了这套证明的真实边界：
+
+| 你写的属性 | Lean 4 在编译期证明什么 | 明确不承诺什么 |
+| :--- | :--- | :--- |
+| `no_oob_idx` | 每次缓冲读写与原子操作的下标都在范围内 | 存进去的值对不对（NaN 不管） |
+| `no_data_race` | 共享/全局内存无未序列化或作用域错误的竞态 | bank conflict（只影响速度） |
+| `disjoint_writes` | 两个不同线程永不写同一输出槽 | 写的公式对不对（减法误写成加法照样过） |
+| `writes_all_elems` | 每个输出槽都被某个已启动线程写到 | 写进去的值对不对 |
+| `uniform_barriers` | 屏障、warp 投票与 CTA 统一退出一致收敛 | 跨不同 thread block 的等待 |
+| `tmem_lifecycle` | TMEM 边界、warpgroup 切片与异步顺序合法 | Tensor Core 浮点舍入行为 |
+
+一个容易踩的组合约束：共享内存竞态检查按线程的屏障相位分组，所以对 `SharedArray` 写 `no_data_race(TILE)` 时，**必须在同一个 `#[verify(...)]` 里同时写 `uniform_barriers`**，否则证明无从谈起。
+
+最小可用示例是 Book 里的向量加法（官方代码，节选）：
+
+```rust
+#[launch_contract(
+    domain = 1,
+    block = (256, 1, 1),
+    requires = (a.len() >= c.len(), b.len() >= c.len()),
+)]
+#[verify(
+    no_oob_idx(a, b, c),
+    disjoint_writes(c),
+    writes_all_elems(c),
+)]
+#[kernel]
+pub fn vecadd(a: &[f32], b: &[f32], mut c: DisjointSlice<f32>) {
+    let idx = thread::index_1d();
+    let idx_raw = idx.get();
+    if let Some(c_elem) = c.get_mut(idx) {
+        *c_elem = a[idx_raw] + b[idx_raw];
+    }
+}
+```
+
+构建时宿主契约保证 `a`、`b` 不短于 `c`，Lean 4 证明凡是进了 `if let` 分支的线程对 `a`、`b` 也必然在界内，于是这几处边界检查在 PTX 生成前被删掉。想亲手试的最小路径（官方安装文档口径）：
+
+```bash
+# 工具链：Rust 1.99.1（rust-toolchain.toml 已 pin）；验证内核另需 Lean v4.33.1
+cargo +1.99.1 install --git https://github.com/NVIDIA/cuda-rust.git cargo-oxide
+cargo oxide doctor          # 查 Rust / CUDA Toolkit / LLVM / 代码生成后端
+cargo oxide run vecadd      # 编译并跑通官方第一个示例
+cargo oxide lean-export vecadd  # 导出生成的 Lean 文件，对照 MIR 块看证明长什么样
+```
+
+手动装 Lean 走 Elan 并 pin `leanprover/lean4:v4.33.1`；用 `nix develop` 或 Dev Container 则自带。没写 `#[verify]` 的内核不依赖 Lean，照常构建。
+
+## 0.5.0 还交了什么：10 个零 unsafe 示例与 Windows 原生构建
+
+Release 说明里与验证配套的交付物有三件：**10 个 `safe_*` 已验证示例**（从一维向量加法到 `safe_gemm_sol_final`——一个 warp-specialized 的 Blackwell GEMM，`tcgen05` + TMA + TMEM + 2-CTA 集群 CLC + PDL 全用上且零 `unsafe` 块）、**45 对 GPU 同步 bug/修复验证测试集**（拿已知坏内核与修好版本成对喂验证器，查它该拒的有没有拒）、以及 `cargo oxide lean-export` 工具与完整验证章节文档。Release 标题里那句「0 sorryAx」指的是证明里没有留下未证的占位公理——这是 Lean 社区对「证明是真证完还是留了后门」的硬指标，值得记一笔。
+
+验证之外，0.5.0 的另外三条线对实际用户可能更重要：
+
+| 方向 | 0.5.0 交付 | 对谁重要 |
+| :--- | :--- | :--- |
+| Windows | `x86_64-pc-windows-msvc` 宿主/设备原生构建、COFF 产物嵌入、专用 CI 车道与 PowerShell 冒烟测试 | 在 Windows 上写 CUDA 的团队首次能原生用这套 Rust 工具链 |
+| OptiX / RTX | `#[device(export)]` 可调用设备导出、`ptx_asm!` 扩到 256 输入/64 输出操作数、64 位指针模式 | 光追着色器与 C++ FFI 回调场景 |
+| Blackwell / Rubin | cute-rs-preview 升级 CUTLASS 4.8.1，启用 Vera Rubin `sm_107a` 的 BF16 与 MXFP8 GEMM | 已在 Rubin 架构上做预研的内核团队 |
+
+## 坑与边界：上线前先读这四条
+
+1. **证明报错长得像天书，但可读**：下标越界类错误会打印 omega 求解器的反例约束（如 `idx + 1 >= a.len()`），Book 给了三步读法——先看底部 `where` 图例对号参数、再读约束、最后代入小尺寸复现。屏障/TMEM 类错误则报状态机检查名（`checkUniformBarriersWith` / `checkTmemLifecycleWith`），告诉你哪类顺序规则被违反。
+2. **`--device-debug` 与验证互斥**：它会跳过 SSA 提升，`#[verify]` 模块直接拒绝；要源码行信息改用 `--lineinfo`。
+3. **子集之外一律拒绝**：内联 PTX 汇编、动态选 peer block 的环形缓冲这类写法目前证不了，编译期 fail closed——这是好事（不会悄悄放行），但意味着存量内核迁移要先盘点写法。
+4. **可信计算基（TCB）要心里有数**：Lean 逐项重查证明、不接受自加假设，但 MIR 导入、Lean 转写器、证明之后的 PTX 生成与宿主启动检查都在 TCB 内——「已证明」覆盖的是从 MIR 到证明结论这一段，不是整条工具链的端到端保证。Book 把这条写得很坦白，引用时别夸大。
+
+## 和 nvdriver 放在一起看：英伟达的 Rust 两条线
+
+把昨天的 nvdriver 与今天的 CUDA-Oxide 并排，英伟达生态的 Rust 化呈现出清晰分工：nvdriver 是社区在**驱动层**用 Rust 挑战闭源内核模块，CUDA-Oxide 是英伟达官方在**编译器层**用 Rust + 形式化证明重写内核开发体验。前者证明了「Rust 写系统级 GPU 软件」有真实需求，后者给出了官方答案的一部分——尤其是「证明通过就删检查、运行时零成本」这条，把安全与性能的经典对立拆掉了。对写高性能内核的团队，0.5.0 的正确用法是：拿 10 个 `safe_*` 示例与 45 对测试集评估证明覆盖率，在自己的 tile/屏障密集型内核上试点 `#[verify]`，生产工具链继续用 CUDA C++，等它走出 preview 再谈迁移。

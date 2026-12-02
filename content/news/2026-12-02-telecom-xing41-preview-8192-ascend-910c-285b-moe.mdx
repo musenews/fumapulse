@@ -1,0 +1,111 @@
+---
+title: "8192 张昇腾 910C 训出 285B：中国电信 Xing4.1-Preview 把「按芯片反推架构」的图纸全开源了——DSA 为何赢线性注意力、宽浅 45 层与词表省 23% 的账怎么算"
+description: "中国电信星辰 AGI 团队 11 月 23 日开源 Xing4.1-Preview：285B 总参、17B 激活的 MoE，原生 1M 上下文，预训练全程跑在 8192 张昇腾 910C + MindSpore 上，Apache 2.0。本文按其 GitHub README 与 32 页技术报告（arXiv 2611.22115）拆解软硬协同设计的四笔账、评测表的口径陷阱，以及本地部署的真实门槛。"
+date: "2026-12-02"
+category: "芯片与算力"
+tags: ["中国电信", "Xing4.1", "昇腾 910C", "MindSpore", "国产算力", "MoE", "开源权重"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/XingChen-AGI/Xing4.1-Preview"
+sourceName: "中国电信星辰 AGI 团队 GitHub 官方仓库 README（12 月 2 日核对）· 技术报告 arXiv 2611.22115"
+featured: true
+---
+
+国产算力训练大模型，此前大多只有一句话新闻稿。这次不一样：**中国电信星辰 AGI 团队在 11 月 23 日开源了 Xing4.1-Preview——285B 总参数、每 Token 激活约 17B 的稀疏 MoE，原生 1M 上下文，预训练全程在 8192 张昇腾 910C 上用 MindSpore 完成，权重以 Apache 2.0 放出**，同时公开了 32 页技术报告《TeleChat to Xing4》（arXiv 2611.22115，11 月 17 日提交、11 月 23 日修订）。11 月 28–29 日量子位等媒体的集中报道让它登上国产算力话题榜，但真正值得看的不是分数，而是报告里那套「先看芯片的短板，再反推模型长什么样」的施工图纸。
+
+先说清口径：本文参数、架构与部署数字全部来自团队官方 GitHub README（12 月 2 日核对）；评测表中未标注的分数是**团队自测口径**，标注 † 的来自各模型官方技术报告，‡ 来自 Artificial Analysis 榜单，§ 来自第三方评测报告——README 自己把这套标注规则写在了表下，读表时别混着比。
+
+<Callout type="warn" title="核心结论速览">
+Xing4.1-Preview 的竞争力不在 285B 这个数字——同档开源 MoE 已经好几家——而在它是**目前公开细节最完整的国产全栈训练记录**：910C 矩阵（Cube）强、向量与显存带宽弱，团队据此选了 DSA 而非线性注意力、把网络做宽做浅（45 层 / hidden 4096）、用混合分片替掉流水线并行、还为 Agent 与代码场景定制词表（同等词表规模下 Token 数省 16% / 23%）。评测上它在 SWE-Bench Pro V2 (Hard51) 自测 74.5 分，压过 DeepSeek-V4-Flash-0731 的 60.8 与 GLM-5.3-Flash 的 72.7，但离 DeepSeek-V4.1-Flash-1017 的 88.2 与 GLM-5.3 的 84.3 还有明显距离。部署门槛很硬：BF16 权重约需 8×80GB 显存，且 **llama.cpp 与 KTransformers 不支持 4.1**（仅 4.0 系列），vLLM 要走官方 out-of-tree 插件。
+</Callout>
+
+## 先看芯片，再定架构：910C 的短板决定了四处设计
+
+README 把协同设计的出发点写得很直白：昇腾 910C 的特点是**矩阵计算（Cube）占比高、向量计算受限**，加上超节点集群的统一内存寻址与高卡间带宽。Xing4.1 的四处关键选择全部是对着这组约束做的：
+
+| 设计 | 做法 | 对着哪块短板 | 官方给出的收益口径 |
+| :--- | :--- | :--- | :--- |
+| 注意力选型 | MLA + DSA（沿用 DeepSeek V3.2 路线），不用 KDA/GDN 等混合线性注意力 | 线性注意力的门控、状态更新与扫描操作吃向量性能与算子融合，910C 软件栈下理论收益兑现不了；DSA 以矩阵乘为主，正好喂 Cube | 长上下文下注意力复杂度下降且矩阵利用率高（定性口径，README 未给百分比） |
+| 宽浅结构 | 45 层 / Hidden 4096 / Dense FFN 中间维 18432，适度加宽、减少深度 | 层数少 → 归一化、激活、算子调度与数据搬运等逐层顺序开销少，向量瓶颈对吞吐的拖累变小 | 量子位转述技术报告：训练吞吐约 +10%（厂商口径） |
+| 并行策略 | 「超节点内分片、超节点间复制」的混合分片（HSDP）替掉流水线并行，参数张量上直接通信、三级通信与反向计算异步重叠 | 流水线并行的气泡开销与中间缓冲拷贝在八千卡规模被放大 | 量子位转述：吞吐 +16.1%（厂商口径）；另有集中式 Muon 优化器步与 CPU 绑核约 5–10% |
+| 定制词表 | 按 Agent 轨迹、工具调用与代码仓库语料统计高频片段合并，词表规模不变 | 同等信息量用更少 Token，等效于同时省算力与上下文 | Agent 场景 Token 数 −16%、代码场景 −23%（README 口径） |
+
+训练系统侧还有三件值得抄的作业：**Owner 制 Muon 优化器**（每块 2D 矩阵的 Newton–Schulz 正交化只由分片组内一台指定设备算一次再广播，避免八千卡重复算全矩阵）、**细粒度选择性重计算**（按算子耗时与输出显存占用挑保留项，压激活显存）、**宿主机调度隔离**（训练线程按设备池绑核、系统服务与可迁移中断隔离到专用核心池，治大集群同步抖动）。后训练用自研 TeleGym 平台，把任务执行、评测、轨迹构造与策略优化接进同一套接口，异步执行 + 有界过采样 + 部分 rollout。这套组合的意义在于：**它是一份可以照着复现的国产集群施工记录，而不只是权重下载链接**——MindSpore 与 PyTorch 两种格式权重都已放出（HF / ModelScope / 天翼 AI 开放平台）。
+
+## 评测表怎么读：三个口径陷阱
+
+README 的评测表有 17 项，这里挑最能说明定位的几行（Xing4.1 列未标注者为团队自测）：
+
+| 基准 | Xing4.1-Preview | DeepSeek-V4-Flash-0731 | GLM-5.3-Flash | DeepSeek-V4.1-Flash-1017 | GLM-5.3 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| MMLU-Pro | 85.2 | 85.18 | 87.58 | 87.83 | 88 |
+| GPQA Diamond | 89.34 | 90.7 | 88.8 | 93.91 | 91.88 |
+| AIME 2026 | 92 | 98.5 | 88 | 100 | 89.3 |
+| SWE-Bench Pro V2 (Hard51) | 74.5 | 60.8 | 72.7 | 88.2 | 84.3 |
+| Terminal-Bench 2.1 | 80.8 | 82.7 † | 84.3 † | 87.6 § | 88.2 † |
+| Terminal-Bench 4.0 | 28.7 | 12.1 ‡ | 32.8 ‡ | 33.8 ‡ | 41.9 ‡ |
+| HLE-diamond（带工具，纯文本） | 52.3 | 53.5 | 47.3 | 70 | 48.7 |
+| AutomationBench v1.0.6 | 52.3 | 38.8 † | 48.8 † | 60.5 † | 53.33 † |
+| Claw-Eval（纯文本） | 80.58 | 79.49 | 79.24 | — | 80.3 |
+
+三个陷阱逐个拆：
+
+1. **Harness 不一致**：Terminal-Bench 2.1 一行，Xing4.1 用 terminus-2 框架测，对比模型用 Claude Code 框架测——README 注脚明说。跨 harness 的分数差不能全记在模型头上。
+2. **自测与榜单分混排**：Xing4.1 的分数是自测，对比列里 †/‡/§ 是转引。AIME 2026 的 92 对 DeepSeek-V4.1-Flash 的 100，差距是真实的；但 SWE-Bench Pro V2 上 74.5 对 60.8 的领先同样要注意对方数字来源。
+3. **第三方榜单的另一面**：量子位转述 SuperCLUE 2026 年 11 月榜单，Xing4.1 在 Agent 场景 96.2 分排第三（距榜首 0.4 分）、代码场景 73.3 分排第三。第三方口径与自测口径方向一致：**Agent 与代码是它的强项区，纯推理（AIME、GPQA）不是**。
+
+定位因此很清楚：285B/17B 的激活比约 6%，加上原生 1M 上下文与为 Agent 轨迹定制的词表，它瞄准的是长程 Agent 与代码任务，不是刷推理榜的选手。团队称已在内部 TeleAgent 场景大规模试用，并用 Codex、OpenCode、Claude Code 等多个主流 Agent 框架做过评测（README 口径）。
+
+## 部署账：8 张 80GB 起步，框架支持要看细
+
+本地跑的账先算清：**BF16 权重约需 8×80GB 显存**（`--tensor-parallel-size 8`），上下文越长还要再加。单卡玩家直接看 API：天翼 AI 开放平台提供 OpenAI 兼容接口，README 未公布价格（本文核对时平台定价页未在仓库中给出，勿按二手转述预算）。官方推荐参数：Agent/代码场景 temperature 0.8、top_p 0.95、repetition_penalty 1.05；推理场景 temperature 1.0；通用场景 0.6。
+
+框架支持矩阵是部署前最容易踩的坑：
+
+| 框架 | Xing4.1 支持状态 | 备注 |
+| :--- | :--- | :--- |
+| SGLang | 原生（main 分支，2026-11-05） | 直接用上游 main，无需插件 |
+| ms-swift | 原生 v4.6.0+ | 微调走上游 |
+| LLaMA-Factory | 原生（main 分支） | 微调走上游 |
+| vLLM | 官方 out-of-tree 插件 | 需装 XingChen-AGI/xing4-vllm-plugin |
+| vLLM-Ascend | 昇腾 NPU 部署 | 走 vLLM-Ascend 部署指南 |
+| TensorRT-LLM | 上游 PR 评审中 | 还没合入，勿按已支持排期 |
+| llama.cpp / KTransformers | **不支持** | 仅 Xing4.0 系列，README 明示 |
+
+API 调用与本地部署的最小可用代码如下（API 段按 README 官方示例改写，密钥走环境变量）：
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["TELEAI_API_KEY"],
+    base_url="https://api-maas.teleai.com.cn/v1",
+)
+
+response = client.chat.completions.create(
+    model="Xing4.1-Preview",
+    messages=[
+        {"role": "user", "content": "把这份 200 页的招投标文件按资格条件、评分项、否决条款三栏拆成结构化清单，并标注每条的页码。"}
+    ],
+    temperature=0.8,  # Agent / 代码场景官方推荐值
+    top_p=0.95,
+)
+print(response.choices[0].message.content)
+```
+
+```bash
+# 本地部署（SGLang 原生支持，BF16 需 8×80GB 起步）
+# 上下文按显存调：原生上限 1M，长上下文需更多节点
+python -m sglang.launch_server \
+  --model-path XingChen-AGI/Xing4.1-Preview \
+  --tp 8 \
+  --context-length 262144
+```
+
+## 值不值得上：三类人的三种答案
+
+- **在国产算力上搭训练集群的团队**：这是目前成本最低的公开教材——架构选型理由、八千卡并行方案、Muon 优化器的分布式实现、TeleGym 后训练底座全在 32 页报告里，且团队称万亿参数版本正在昇腾上训练，图纸大概率可迁移。
+- **想换 Agent 基座的开发者**：先用天翼平台 API 测自己的长程任务（官方未公布价格，先小流量验证），本地部署等你有 8 卡 80GB 再谈；注意 llama.cpp 路线走不通。
+- **只看分数选模型的团队**：推理类基准它不是第一梯队，DeepSeek-V4.1-Flash 与 GLM-5.3 在多项上领先；它的卖点是「国产全栈可复现 + Agent/代码场景词表与后训练适配」，按这个定位评估才公平。
+
+一句话收尾：Xing4.1-Preview 把「国芯能不能训国模」的问题，推进到了「怎么把八千张卡用好」的阶段——而这份图纸现在是开源的。
