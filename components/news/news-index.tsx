@@ -122,6 +122,13 @@ export function NewsIndexClient({ articles, categories, tags }: NewsIndexClientP
   const isFiltered = selectedCategory !== '全部' || selectedTag !== null || query.trim() !== '';
   const spotlight = !isFiltered ? filtered.find((item) => item.featured) ?? filtered[0] : undefined;
   const gridItems = spotlight ? filtered.filter((item) => item.slug !== spotlight.slug) : filtered;
+
+  const PAGE_SIZE = 12;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [selectedCategory, selectedTag, query]);
+  const visibleItems = gridItems.slice(0, visibleCount);
   const latestDate = articles[0]?.date ?? '2026-12-02';
 
   return (
@@ -322,7 +329,7 @@ export function NewsIndexClient({ articles, categories, tags }: NewsIndexClientP
       {/* Article Cards Grid */}
       {gridItems.length > 0 ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {gridItems.map((article) => (
+          {visibleItems.map((article) => (
             <article
               key={article.slug}
               className="group flex flex-col justify-between rounded-xl border border-fd-border bg-fd-card p-5 transition-colors hover:border-fd-primary/50 hover:bg-fd-accent/40"
@@ -414,6 +421,32 @@ export function NewsIndexClient({ articles, categories, tags }: NewsIndexClientP
               打开 ⌘K 全文检索
             </button>
           </div>
+        </div>
+      )}
+
+      {gridItems.length > PAGE_SIZE && (
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <span className="font-mono text-xs text-fd-muted-foreground">
+            已显示 {visibleItems.length} / {gridItems.length} 篇
+          </span>
+          {visibleCount < gridItems.length && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}
+              className="inline-flex h-10 cursor-pointer items-center rounded-lg bg-fd-primary px-4 text-sm font-medium text-fd-primary-foreground hover:opacity-90"
+            >
+              加载更多（还剩 {gridItems.length - visibleItems.length} 篇）
+            </button>
+          )}
+          {visibleCount > PAGE_SIZE && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount(PAGE_SIZE)}
+              className="inline-flex h-10 cursor-pointer items-center rounded-lg border border-fd-border bg-fd-background px-4 text-sm font-medium text-fd-foreground hover:bg-fd-accent"
+            >
+              收起
+            </button>
+          )}
         </div>
       )}
     </div>

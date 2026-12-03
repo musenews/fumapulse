@@ -64,48 +64,9 @@ export function ResetRadar({ compact = false }: { compact?: boolean }) {
 
       <div className="mt-5 border border-lp-ink bg-lp-ink text-lp-paper dark:border-lp-line-strong dark:bg-lp-paper dark:text-lp-ink">
         <div className="grid grid-cols-1 sm:grid-cols-3">
-          {RESET_TRACKS.map((track, i) => {
-            const f = forecast(track, now);
-            return (
-              <Link
-                key={track.id}
-                href={`/reset#${track.id}`}
-                className={
-                  i > 0
-                    ? 'flex flex-col gap-1.5 border-t border-lp-paper/15 px-5 py-4 transition-none hover:bg-lp-paper/5 sm:border-s sm:border-t-0 dark:border-lp-ink/15 dark:hover:bg-lp-ink/5'
-                    : 'flex flex-col gap-1.5 px-5 py-4 transition-none hover:bg-lp-paper/5 dark:hover:bg-lp-ink/5'
-                }
-              >
-                <span className="text-sm text-lp-paper/70 dark:text-lp-ink/70">{track.name}</span>
-                <BigDays daysLater={f.daysLater} />
-                <span className="text-sm">
-                  {f.daysLater <= 0
-                    ? '已进入高概率窗口'
-                    : `约 ${formatBeijingDate(f.predicted)}`}
-                </span>
-                <span className="text-xs text-lp-paper/55 dark:text-lp-ink/55">
-                  上次 {formatBeijingDate(new Date(track.lastReset))} · 概率{f.probabilityLabel}
-                </span>
-                {!compact && (
-                  <>
-                    <span className="mt-2 block h-1.5 w-full bg-lp-paper/15 dark:bg-lp-ink/15">
-                      <span
-                        className="block h-full bg-lp-sun"
-                        style={{ width: `${Math.round(f.progress * 100)}%` }}
-                      />
-                    </span>
-                    <span className="text-xs text-lp-paper/55 dark:text-lp-ink/55">
-                      窗口 {formatBeijingDate(f.windowStart)} – {formatBeijingDate(f.windowEnd)}
-                    </span>
-                  </>
-                )}
-              </Link>
-            );
-          })}
-
           <Link
             href="/reset#gemini-api"
-            className="flex flex-col gap-1.5 border-t border-lp-paper/15 px-5 py-4 transition-none hover:bg-lp-paper/5 sm:border-s sm:border-t-0 dark:border-lp-ink/15 dark:hover:bg-lp-ink/5"
+            className="flex flex-col gap-1.5 px-5 py-4 transition-none hover:bg-lp-paper/5 dark:hover:bg-lp-ink/5"
           >
             <span className="text-sm text-lp-paper/70 dark:text-lp-ink/70">Gemini API · 免费额度</span>
             <span className="flex items-baseline gap-2">
@@ -140,6 +101,41 @@ export function ResetRadar({ compact = false }: { compact?: boolean }) {
               </>
             )}
           </Link>
+          {RESET_TRACKS.map((track) => {
+            const f = forecast(track, now);
+            return (
+              <Link
+                key={track.id}
+                href={`/reset#${track.id}`}
+                className="flex flex-col gap-1.5 border-t border-lp-paper/15 px-5 py-4 transition-none hover:bg-lp-paper/5 sm:border-s sm:border-t-0 dark:border-lp-ink/15 dark:hover:bg-lp-ink/5"
+              >
+                <span className="text-sm text-lp-paper/70 dark:text-lp-ink/70">{track.name}</span>
+                <BigDays daysLater={f.daysLater} />
+                <span className="text-sm">
+                  {f.daysLater <= 0
+                    ? '已进入高概率窗口'
+                    : `约 ${formatBeijingDate(f.predicted)}`}
+                </span>
+                <span className="text-xs text-lp-paper/55 dark:text-lp-ink/55">
+                  上次 {formatBeijingDate(new Date(track.lastReset))} · 概率{f.probabilityLabel}
+                </span>
+                {!compact && (
+                  <>
+                    <span className="mt-2 block h-1.5 w-full bg-lp-paper/15 dark:bg-lp-ink/15">
+                      <span
+                        className="block h-full bg-lp-sun"
+                        style={{ width: `${Math.round(f.progress * 100)}%` }}
+                      />
+                    </span>
+                    <span className="text-xs text-lp-paper/55 dark:text-lp-ink/55">
+                      窗口 {formatBeijingDate(f.windowStart)} – {formatBeijingDate(f.windowEnd)}
+                    </span>
+                  </>
+                )}
+              </Link>
+            );
+          })}
+
         </div>
       </div>
 

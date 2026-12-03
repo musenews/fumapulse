@@ -27,16 +27,16 @@ const STACK_LAYERS: readonly StackLayer[] = [
   {
     id: 'content',
     role: '采集层',
-    title: 'Google Jules API',
-    spec: 'cron: 0 * * * * · AUTO_CREATE_PR',
-    detail: '每小时追踪知乎、小红书、虎扑与 GitHub Trending 高热 AI 与科技议题，去重校验后自动生成合规 MDX 并提交 PR。',
+    title: 'Hourly Patrol',
+    spec: 'cron: 0 * * * * · scrape → dedupe → write',
+    detail: '每小时追踪知乎、小红书、虎扑、GitHub Trending 与 Hacker News 高热 AI 与科技议题，回溯一手来源核实后生成合规 MDX。',
   },
   {
     id: 'framework',
     role: '编排层',
-    title: 'GitHub Actions CI',
-    spec: 'validate-news → build → auto-merge',
-    detail: '独立验证 Frontmatter、代码高亮与 Next.js 静态构建，零报错后自动 Squash 合并并发送多渠道简报。',
+    title: 'Validate → Build → Push',
+    spec: 'validate-news → next build → main',
+    detail: '推送前校验 Frontmatter 并实际运行本地构建，零报错后直推 main 分支，Cloudflare Pages 自动上线。',
   },
   {
     id: 'core',
@@ -66,6 +66,15 @@ export function ChannelHub({ articles, categories }: ChannelHubProps) {
       ? articles
       : articles.filter((item) => item.category === selectedCategory);
 
+  const PAGE_SIZE = 10;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const visible = filtered.slice(0, visibleCount);
+
+  const selectCategory = (name: string) => {
+    setSelectedCategory(name);
+    setVisibleCount(PAGE_SIZE);
+  };
+
   const currentLayer = STACK_LAYERS.find((l) => l.id === activeLayer) ?? STACK_LAYERS[0];
 
   return (
@@ -77,7 +86,7 @@ export function ChannelHub({ articles, categories }: ChannelHubProps) {
     >
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <FigureHeader
-          lead={<StatusPlate>HOURLY JULES AUTO-SYNC</StatusPlate>}
+          lead={<StatusPlate>HOURLY AUTO-SYNC</StatusPlate>}
           title={[
             '六大前沿赛道与',
             { term: '全自动采编架构' },
@@ -104,7 +113,7 @@ export function ChannelHub({ articles, categories }: ChannelHubProps) {
           role="radio"
           aria-checked={selectedCategory === '全部'}
           onClick={() => {
-            setSelectedCategory('全部');
+            selectCategory('全部');
             setStatus(`filter: 全部频道 (${articles.length} articles)`);
           }}
           className={cn(
@@ -126,7 +135,7 @@ export function ChannelHub({ articles, categories }: ChannelHubProps) {
               role="radio"
               aria-checked={checked}
               onClick={() => {
-                setSelectedCategory(cat.name);
+                selectCategory(cat.name);
                 setStatus(`filter: ${cat.name} (${cat.count} articles)`);
               }}
               className={cn(
@@ -146,7 +155,7 @@ export function ChannelHub({ articles, categories }: ChannelHubProps) {
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
         {/* Left: Crisp Hairline Bento Feed */}
         <div className="grid min-w-0 grid-cols-1 gap-px border border-lp-line-strong bg-lp-line-strong sm:grid-cols-2">
-          {filtered.map((item) => (
+          {visible.map((item) => (
             <article
               key={item.slug}
               onMouseEnter={() => setStatus(`read: ${item.title}`)}
@@ -197,6 +206,37 @@ export function ChannelHub({ articles, categories }: ChannelHubProps) {
               </div>
             </article>
           ))}
+        </div>
+
+        {/* Pagination controls for the article grid */}
+        <div className="flex flex-wrap items-center gap-3 lg:col-start-1">
+          <span className="font-mono text-xs text-lp-ink-2">
+            已显示 {visible.length} / {filtered.length} 篇
+          </span>
+          {visibleCount < filtered.length && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}
+              className="inline-flex h-10 cursor-pointer items-center border border-lp-line-strong bg-lp-yellow px-4 text-sm font-medium text-lp-on-yellow transition-none hover:bg-lp-ink hover:text-lp-paper"
+            >
+              加载更多（还剩 {filtered.length - visible.length} 篇）
+            </button>
+          )}
+          {visibleCount > PAGE_SIZE && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount(PAGE_SIZE)}
+              className="inline-flex h-10 cursor-pointer items-center border border-lp-line-strong bg-lp-paper px-4 text-sm font-medium text-lp-ink transition-none hover:bg-lp-paper-2"
+            >
+              收起
+            </button>
+          )}
+          <Link
+            href="/news"
+            className="font-mono text-xs text-lp-ink underline decoration-lp-line-strong underline-offset-4 hover:text-lp-orange"
+          >
+            去资讯库搜索全部 →
+          </Link>
         </div>
 
         {/* Right: Fumadocs "Your stack" Striped Window with 4 Interactive Layers */}
