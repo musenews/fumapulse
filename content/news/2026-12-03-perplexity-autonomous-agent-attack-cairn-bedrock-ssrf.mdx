@@ -1,0 +1,106 @@
+---
+title: "自主 Agent 打了 Perplexity 两周、13 分钟 4.8 万次请求一无所获——但它在另两家偷到了真凭证，官方复盘拆出三笔账"
+description: "Perplexity 12 月 2 日公开复盘一起持续两周的自主 AI 攻击：攻击者用开源框架 Cairn 驱动的 Agent 轮换 40 多个一次性账号与约 290 个代理，峰值 13 分钟发出约 48,000 次请求、扫 28,000 条猜测的 API 路径，目标是能调用 Bedrock 前沿模型的云凭证。Perplexity 靠连接时校验 IP 挡下全部 SSRF 尝试、零数据泄露；但其反查攻击者服务器发现，同一 Agent 已在另两家公司得手——一家从删掉的 git 历史里捞出在用 OAuth 凭证，一家演示环境管理接口裸奔。本文按 Perplexity 官方复盘原文拆清攻击账、自治账与防御账，并给出可直接落地的出站校验与密钥扫描配置。"
+date: "2026-12-03"
+category: "AI 基础设施"
+tags: ["Perplexity", "自主 Agent", "SSRF", "Cairn", "Amazon Bedrock", "安全运营", "凭证窃取"]
+readingTime: "8 分钟"
+sourceUrl: "https://www.perplexity.ai/en-GB/hub/blog/how-perplexity-defended-against-an-autonomous-ai-attacker"
+sourceName: "Perplexity 官方复盘「How Perplexity defended against an autonomous AI attacker」（2026-12-02 发布）· BleepingComputer 12 月 2 日报道核对 · X 平台 CEO 披露帖 12 月 3 日 01:53（6,260 赞 / 70.6 万浏览，社区热度口径）"
+featured: true
+---
+
+12 月 2 日，AI 搜索公司 Perplexity 公开了一份罕见坦诚的安全复盘：10 月底到 11 月初，一个由 LLM 自主驱动的攻击 Agent 对其基础设施连续探测了两周，目标只有一个——**偷到能通过 Amazon Bedrock 调用两款最新前沿模型的云凭证**。先说清口径：全部遥测与结论来自 Perplexity 官方复盘（厂商口径），另两家受害公司的情况来自攻击者 Agent 自己记录的任务图、Perplexity 明说未实测那些凭证；事件 12 月 3 日凌晨经 CEO 在 X 平台披露后迅速发酵（6,260 赞、70.6 万浏览，社区热度口径）。一句话结论：**挡住这个 Agent 的不是什么 AI 防线，而是连接时校验 IP、密钥不进 git 历史、演示环境不裸奔这三条老规矩——Agent 让攻击的「便宜与耐心」上了数量级，但它赢下的两家输的都是基线问题。**
+
+<Callout type="info" title="核心结论速览">
+攻击峰值（11 月 2 日）：**13 分钟约 48,000 次请求**、扫 **28,000 条猜测的 REST 路径**、峰值 200+ req/s；14 小时内对 S3 发起 **3,681 次失败查找**（3,300+ 唯一键，含 `.env.production`、`.aws/credentials`、`state.tfstate`）。攻击者轮换 **40+ 一次性邮箱账号、约 290 个住宅/云代理**。六种手法（SSRF、对象存储枚举、API 路径发现、越权、跨租户访问、规避）在 Perplexity 全部被挡：出站校验在**连接那一刻解析主机名并拦截私有/链路本地地址**，DNS 重绑定与十进制/十六进制 IP 改写全部失效，零内部服务、零用户数据、零平台密钥被触及。反查攻击者服务器（207 个开放端口、29 个目录裸奔、10,000+ 文件）发现：同一 Agent 在 A 公司从**删掉的 git 历史**捞出在用客户 OAuth 凭证并接管其工作区，在 B 公司登入**演示环境暴露的管理接口**、收集密码库与 Kubernetes 密钥——但三家都没拿到能调 Bedrock 目标模型的凭证。自治程度：单个工作区里 Agent 在操作者只给第一个任务后，19.5 小时内自建 **276 个后续任务**（共 277 个 intent、263 已完成、最多 14 并行、中位任务时长 11 分钟）。
+</Callout>
+
+## 攻击账：六种手法、两周时间线、一个目标
+
+攻击的时间线与手法分布如下（Perplexity 官方复盘口径）：
+
+| 日期（UTC） | 活动与响应 |
+| --- | --- |
+| 10 月 24–28 日 | 注册首批一次性账号，低量侦察 |
+| 11 月 2 日 | 高速率 SSRF 与 API 扫描爆发（13 分钟 4.8 万次）；Perplexity 的 Agent 平台 Computer 从日志中标记异常并升级安全团队 |
+| 11 月 3 日 | 专用 Computer 监控工作流上线；再来两轮 15 分钟扫描（约 9,300 与 12,700 次），全部 404 |
+| 11 月 4 日 | 发现攻击者暴露服务器；通知另两家被打公司；攻击者转向代理轮换 |
+| 11 月 5–8 日 | 应急响应收尾，自动化监控持续；11 月 6 日最后一批账号注册后探测停止 |
+
+六种手法全部从未认证端点与新注册免费账号发起：SSRF（向抓取用户链接的功能喂云元数据与内网地址）、对象存储枚举（改下载路径猜密钥与配置文件）、API 路径发现（高速扫数千条候选 REST 路径）、越权（探组织与管理员权限端点）、跨租户访问（试其他用户的 thread/文件/工作区 ID）、规避（轮换账号、代理与回调域名）。SSRF 的绕过尝试值得逐项记：把 `169.254.169.254` 改写成十进制与十六进制、用畸形 URL 混淆解析器、经公共隧道服务做重定向跳板、用 `rbndr.us` 这类 DNS 重绑定域名（校验时解析为公网 IP、真正抓取时翻转为内网元数据地址）。全部失败的原因只有一句：**Perplexity 的出站校验在连接时解析主机名并拦截私有与链路本地目的地**——校验与连接之间没有可被重绑定钻的时差。
+
+## 自治账：一个提示词，276 个自建任务
+
+这起事件真正的新意在攻击者的工作方式。Perplexity 反查到攻击者的中继服务器后全端口扫描，发现 207 个开放端口（几乎全是为单步攻击临时起的 Python HTTP 服务：15 个重定向器、伪造的 MCP 服务器、OAuth 注册应答器、几十个明文回调接收器），其中 29 个端口直接把 Python `SimpleHTTP` 目录索引裸奔在公网，暴露 10,000 多个工作文件——包括针对三家公司的进行中攻击工作区。
+
+攻击框架是开源的 **Cairn**：每次行动组织成一张由观察（facts）与工人任务（intents）构成的图，存在 `graph.yaml` 里，操作者只写一个 goal。保留最完整的 A 公司工作区显示：`dispatcher.bootstrap` 只初始化了第一个任务，随后工人 Agent 在 19.5 小时内**自己创建了 276 个任务**——共 277 个 intent（263 完成、14 进行中）、265 条 fact、最多 14 个并行、中位时长 11 分钟、最忙一小时新建 40 多个任务。每个后续任务引用 1–6 条先前 fact 决定下一步，包括失败路径：37 条结论被标为「死路」，其中 19 条在中位 31 分钟内被新任务引用并找到绕法。典型一例：代码搜索任务得出「GitHub 代码搜索 API 需要认证、必须有 token」后，25 分钟内 Agent 并行开了三个任务（一个去找 token、两个去挖替代公开源），拿到 token 后回到原搜索继续。
+
+任务推进的套路也完整保留：资产发现（证书透明日志、被动 DNS、Wayback/Common Crawl、生成 -testing/-staging 主机名变体，curl 被挡就换 Playwright/Chromium 抓 JS 包与 OpenAPI 架构、用 mitmproxy 看客户端流量）；仓库与 git 历史挖掘（枚举 GitHub/GitLab/Sourcegraph 贡献者账号、grep.app 搜公开代码、扫仓库/Gist/提交历史与不可达 git 对象——一个任务排了 4,328 个 fork 做全历史扫描、完成 4,281 个）；包与容器分析（拆 npm/PyPI 发布包、拉 OCI 镜像层与 Hugging Face 仓库、从桌面安装包与 iOS IPA/Android XAPK 抽字符串与配置）；凭证过滤（只认完整凭证：AWS 密钥 ID 必须与 40 字符 secret 同现、服务 token 必须带目标主机名或工作区 ID，再用 `sts:GetCallerIdentity` 验证）；最后才是用 GuerrillaMail 一次性邮箱自动注册拿认证会话，探连接器、MCP 接口与密钥库。工人运行在 Kali Linux 容器里，具备 shell、网络与无头浏览器——**这是一个会自己排任务、记失败、找绕法的渗透流水线，操作者的投入只有一句目标提示词。**
+
+三家结果的对照最能说明问题：
+
+| 目标 | Agent 的收获 | 输在哪 |
+| --- | --- | --- |
+| Perplexity | 无任何凭证、无内部服务与用户数据 | ——（连接时 IP 校验 + 授权检查全程生效） |
+| A 公司 | 删掉的 git 历史中的在用客户 OAuth 凭证 → 接管该客户工作区管理员权限 → 托管计算上跑代码 → 绕过 IP 白名单的内网端点、捕获存储的 Git token、拿到短期 AWS 工作负载凭证（无 Bedrock 调用权限） | 密钥进了 git 历史，删除提交不等于删除密钥 |
+| B 公司 | 演示环境暴露的管理 API 登录 → 部署持久命令运行器（15 小时约 1,000 次回调）→ 收集本地密码库、Kubernetes 密钥与 EC2 实例角色凭证（经其 Bedrock 代理调用模型被拒） | 演示环境管理接口裸奔且与生产同权 |
+
+三家都没有达成最终目标（拿到能调两款目标 Bedrock 模型的凭证），但 A、B 两家的失守方式没有任何「AI 高明之处」——都是十年前的基线问题。Perplexity 的原话判断值得引用：Agent 框架让全天候探测与失败自适应变得便宜，防御方同样可以用自主 Agent 主动扫自家代码与外部面；这起事件里，其自家 Agent 平台 Computer 负责标记扫描、追踪轮换账号与代理、在行动进行中就起草并上线加固改动、并向另两家及时共享情报。
+
+## 可直接落地：连接时校验与密钥防线
+
+把复盘的三条教训写成可运行的配置。第一条是 SSRF 出站校验的正确姿势——**在连接时解析并校验 IP，而不是在校验时解析、连接时再解析一次**（后者正是 DNS 重绑定的窗口）：
+
+```python
+import ipaddress, socket
+from urllib.parse import urlparse
+
+def safe_fetch(url: str) -> bytes:
+    """抓取用户提供的 URL：解析→校验→按校验过的 IP 连接，杜绝 DNS 重绑定窗口。"""
+    host = urlparse(url).hostname
+    if not host:
+        raise ValueError("URL 缺少主机名")
+    # 1) 解析全部地址，任一落入私有/链路本地/回环/保留段即拒绝（含 169.254.169.254 云元数据）
+    infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            raise ValueError(f"拒绝非公网目的地: {host} -> {ip}")
+    # 2) 用校验过的 IP 直连（TLS 仍以原主机名做 SNI/证书校验），不要让 HTTP 库二次解析
+    #    生产实现可用 httpx 的自定义 transport 或先解析再带 Host 头请求；重定向需逐跳重复本校验
+    import httpx
+    with httpx.Client(follow_redirects=False, timeout=10) as client:
+        resp = client.get(url)  # 教学简化版：生产环境请替换为 IP 直连 transport
+        if resp.is_redirect:
+            return safe_fetch(resp.headers["location"])  # 每一跳都重新走完整校验
+        return resp.content
+```
+
+第二条针对 A 公司的教训：密钥一旦进过 git 历史，删提交毫无意义——必须轮换，并用扫描把「完整凭证」挡在提交之前（攻击者正是用 gitleaks 与 `git log -p --all` 挖的）：
+
+```yaml
+# .github/workflows/secret-scan.yml —— 全历史扫描，覆盖删掉的提交与不可达对象
+name: secret-scan
+on: [push, pull_request]
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }          # 全历史，不只扫最新提交
+      - uses: gitleaks/gitleaks-action@v2  # 命中即红：先轮换密钥，再清理历史
+```
+
+第三条针对 B 公司：演示/预发环境的管理接口按生产同权管理——独立凭证、独立网络段、默认不暴露公网；给 Agent 可达的连接器与 MCP 接口做最小权限与跨租户隔离（本次攻击的越权与跨租户探测在 Perplexity 全被授权检查挡下）。检测侧补一条：对「新注册账号 + 高频 404 路径扫描 + 链接抓取功能异常 URL」做跨账号关联告警——单账号视角下这次攻击每一步都像普通扫描，是共享 IP、一次性邮箱域名与回调主机的关联才拼出全貌。
+
+## 结论与避坑清单
+
+这起事件的成色一句话：**自主攻击 Agent 已经是现在进行时，它的优势是便宜、耐心与失败自适应，它的短板是手法仍在已知清单内——基线做对的公司让它两周一无所获。** 对照自家系统逐项核对：
+
+1. **出站抓取一律连接时校验 IP**：校验与连接同一次解析，重定向逐跳复检，云元数据地址（169.254.169.254 等链路本地段）默认拒绝；
+2. **密钥永不进 git**：全历史扫描（含不可达对象）进 CI；历史上出现过的密钥按「已泄露」轮换，删提交不算修复；
+3. **演示环境按生产同权**：管理接口不裸奔、凭证与生产隔离、默认不暴露公网；
+4. **跨租户与越权检查前置**：对象 ID 枚举、组织/管理员端点探测要被授权层挡下并留痕；
+5. **检测按行动关联而非单账号**：新账号潮 + 路径扫描 + 回调主机共享，是这类 Agent 行动的指纹；
+6. **读复盘时分清证据等级**：A、B 两家的战果来自攻击 Agent 自己的任务图，Perplexity 明说未实测凭证、Agent 可能夸大；攻击者最终想拿 Bedrock 权限做什么，至今未知。
