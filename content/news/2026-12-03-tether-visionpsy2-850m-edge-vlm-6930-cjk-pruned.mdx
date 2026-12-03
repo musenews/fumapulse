@@ -1,0 +1,104 @@
+---
+title: "Tether 开源 VisionPsy2：850M 在自家 26 项基准跑出 69.30、险胜 2B 的 Qwen3.5——但 490M 版把中文词表剪掉了，端侧选型先算这三笔账"
+description: "Tether AI Research 12 月 3 日发布端侧视觉语言模型 VisionPsy2-850M 与 490M（Apache 2.0、safetensors+GGUF 双格式）：850M 在厂商自家 VLMEvalKit 管线 26 项基准均分 69.30，以 0.05 分险胜 2.4 倍大的 Qwen3.5-2B（69.25），iPhone 17 上首 token 0.22 秒、解码 98.4 tok/s、峰值内存 812 MiB。本文按 Tether 官方发布文与模型卡拆清三笔账：这组分数的成色（同族教师蒸馏+同族裁判）、高分辨率下首 token 涨到 33 秒的悬崖、以及 490M 版词表手术剪掉 CJK 对中文用户的直接后果，并给出可直接运行的调用代码与延迟预算测算。"
+date: "2026-12-03"
+category: "基础模型"
+tags: ["Tether", "VisionPsy2", "端侧 VLM", "Qwen3.5", "开源权重", "GGUF", "模型剪枝"]
+readingTime: "8 分钟"
+sourceUrl: "https://huggingface.co/blog/qvac/visionpsy2-blog"
+sourceName: "Tether AI Research 官方发布文「VisionPsy2: Pushing the Sub-1B Frontier for On-Device VLMs」（2026-12-03 05:01 UTC）· Hugging Face 模型卡 qvac/VisionPsy2-850M 与 qvac/VisionPsy2-490M（12 月 3 日核对）"
+featured: false
+---
+
+12 月 3 日，稳定币发行商 Tether 旗下的 AI 研究部门发布 **VisionPsy2**——两款专为手机与边缘设备设计的开源视觉语言模型（VLM）：旗舰档 **VisionPsy2-850M** 与压缩档 **VisionPsy2-490M**，均以 Apache 2.0 放出权重，提供 safetensors 与 GGUF（Q4/Q8）两种格式，可在 Transformers、vLLM、llama.cpp 与 Tether 自家的 QVAC SDK 上运行。先说清口径：全部跑分与真机数据来自 Tether 自家管线（厂商口径），开放式题目由 Qwen3.6-27B 做裁判；社区侧当日已有第三方跟进报道。一句话结论：**850M 是目前公开权重里「1.2GB 内存能跑的最强文档理解 VLM」候选，但它与 Qwen3.5-2B 的总分差只有 0.05 分、推理项还输着；490M 版则做了一次「词表手术」把中文等非拉丁 token 剪掉——中文场景直接选 850M，490M 的账要按英文端侧任务重新算。**
+
+<Callout type="info" title="核心结论速览">
+VisionPsy2 两款均基于 Qwen3.5-0.8B（24 层、3:1 Gated DeltaNet 线性注意力 + 全注意力混合、131,072 上下文）。850M 保留完整架构，26 项多模态基准归一化均分 **69.30**，厂商口径为 4B 以下最高：险胜 Qwen3.5-2B（69.25）、LFM3-VL-2B（68.36）、Gemma4-E4B（64.17），同级 26 项全胜 Qwen3.5-0.8B（59.70，+9.60）。490M 经深度剪枝（24→16 层）+ MLP 宽度剪枝 + 词表手术压到 ~490M，均分 **60.98**，仍高于未剪的源模型 59.70。真机（Q4_0 GGUF、512×512）：iPhone 17 首 token **0.22 秒**、解码 **98.4 tok/s**、峰值内存 **812 MiB**；但 2048×1024 输入时 Galaxy S26+ 首 token 涨到 **33.10 秒**、Pixel 11 Pro 涨到 37.62 秒。许可证 Apache 2.0，Transformers 加载无需 trust_remote_code。
+</Callout>
+
+## 分数账：69.30 对 69.25，赢的是文档、输的是推理
+
+Tether 把 26 项基准归成四个能力域，与同族 2B 模型的逐项对比如下（厂商自家 VLMEvalKit 管线、非思考模式、开放题由 Qwen3.6-27B 裁判）：
+
+| 能力域 | VisionPsy2-850M（0.85B） | Qwen3.5-2B（2.02B） | Qwen3.5-0.8B（源模型） |
+| --- | --- | --- | --- |
+| 文档理解与 OCR | **77.8** | 77.3 | 70.1 |
+| 视觉感知 | **67.5** | 66.3 | 57.8 |
+| 推理与知识 | 63.6 | **64.3** | 51.0 |
+| 指令遵循与可靠性 | **73.2** | 70.4 | 62.7 |
+| **26 项均分** | **69.30** | 69.25 | 59.70 |
+
+拆开看有三点必须知道：
+
+1. **总分差 0.05 分在统计噪声量级。** 850M 真正赢下的是文档域（DocVQA 95.55、ChartQA 81.20、OmniDocBench 70.80 对 2B 的 66.20）和指令遵循（MM-IFEval 58.35 对 52.10）；推理域它输给 2B（63.6 对 64.3），DocVQA 单项也输（95.55 对 95.83）。「4B 以下第一」的正确读法是「与 2B 同档、文档更强」，不是全面碾压。
+2. **裁判与教师都是同族模型。** 850M 的后训练用 Qwen3.5-2B 做 top-8 logit 蒸馏（BiLD），评测裁判是 Qwen3.6-27B。蒸馏自 2B 再反超 2B 0.05 分，部分增益来自约 40 次 GRPO 专家微调 + 任务向量合并（内部开发集从 58.88 → 64.60 → 68.85），这条路线本身可信；但「同族裁判评同族学生」的分数天然带乐观偏差，第三方复测前别把 69.30 当独立结论。
+3. **同级横扫的成色更硬。** 对同尺寸的 Qwen3.5-0.8B（+9.60）和 InternVL3.5-1B（58.90，+10.40），850M 在 26 项里全胜，MME Cognition 一项领先次席 +24.33、MM-IFEval +20.24——差距大到不像噪声。对齐侧，Tether 自建 AlignEval（3,262 项英中双语）上 850M 得 67.7，高于 Qwen3.5-4B 的 59.7（厂商口径，裁判仍是 Qwen3.6-27B）。
+
+## 真机账：512×512 是甜点，2048×1024 是悬崖
+
+端侧模型最终要落在真机延迟与内存上。Tether 公布了三台旗舰机在 Q4_0 GGUF 下的实测（厂商口径）：
+
+| 设备 | 首 token（512×512） | 首 token（2048×1024） | 解码速度 | 峰值内存（512） |
+| --- | --- | --- | --- | --- |
+| iPhone 17 | **0.22 s** | 2.76 s | **98.4 tok/s** | **812 MiB** |
+| Galaxy S26+ | 2.08 s | 33.10 s | 74.9 tok/s | 1,209 MiB |
+| Pixel 11 Pro | 2.51 s | 37.62 s | 55.1 tok/s | 1,280 MiB |
+
+这张表里最重要的一行是中间那列：输入从 512×512 涨到 2048×1024（视觉 token 从数百涨到数千量级），Android 两台机器的首 token 从 2 秒级涨到 **33–38 秒**，iPhone 17 只涨到 2.76 秒。也就是说，「4 秒内答完」只在小图成立；拍一页 A4 文档用原生分辨率喂进去，安卓端光预填充就要等半分钟——做票据、整页文档理解时必须先降采样或切块，把视觉 token 预算压回甜点区。490M 版在 Galaxy S26+ 上 2.9 秒答完、内存 0.8GB、解码 120.5 tok/s，保留 850M 约 88% 的分数（60.98/69.30），内存敏感场景（如与后台应用共存）更稳妥——前提是你的任务不碰中文，见下一节。
+
+## 490M 的词表手术：中文用户必须知道的一刀
+
+490M 不是从零训的小模型，而是把 Qwen3.5-0.8B 压了 44%：深度上用 Tether 自研的「2-Sign Test」几何判据逐层评估（24L→20L→18L→16L 阶梯剪枝，单次前向、2,000 样本校准、零梯度），宽度上只剪 MLP 中间层（占解码器参数约 53%），最后做**词表手术**：按 Unicode 字符集分类全部 BPE token，只保留特殊 token、字节碎片、数字、标点、emoji、ASCII 与拉丁扩展 token，**剪掉纯非拉丁 token——包括 CJK（中文）、阿拉伯文、西里尔文、天城文、韩文**。这一刀把模型从 594M 压到 490M，Tether 称英文视觉推理基准无可测退化。
+
+对中文读者这条信息价值最高：**490M 的中文生成能力在结构上已被剪除**，它不是「中文弱一点」，而是词表里没有中文 token。中文文档 OCR、中文问答、中文指令场景只能选保留完整词表的 850M。反过来，纯英文端侧任务（英文票据、英文 UI 导航、英文图表）用 490M 换 36% 内存与 23% 速度是划算的。选型时先问任务语言，再问参数量。
+
+## 可直接运行：调用代码与延迟预算测算
+
+850M 是标准 Qwen3_5ForConditionalGeneration 检查点，Transformers 直接加载、无需 trust_remote_code（要求 transformers>=5.9、Python ≥3.10）；图片必须放在文本之前、保持 enable_thinking=False：
+
+```python
+import torch
+from transformers import AutoModelForImageTextToText, AutoProcessor
+
+model_id = "qvac/VisionPsy2-850M"  # 中文场景用 850M；纯英文端侧可换 qvac/VisionPsy2-490M
+processor = AutoProcessor.from_pretrained(model_id)
+model = AutoModelForImageTextToText.from_pretrained(
+    model_id, dtype=torch.bfloat16, device_map="auto")
+
+messages = [{"role": "user", "content": [
+    {"type": "image", "url": "invoice.png"},          # 图片在前（模型卡示例用 url 键，本地路径或 http(s) URL 均可）
+    {"type": "text", "text": "提取所有数值字段并输出 JSON"},
+]}]
+inputs = processor.apply_chat_template(
+    messages, add_generation_prompt=True, tokenize=True,
+    return_dict=True, return_tensors="pt", enable_thinking=False,  # 非思考模式
+).to(model.device)
+out = model.generate(**inputs, max_new_tokens=256, do_sample=False)
+print(processor.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True))
+```
+
+```python
+# 延迟预算测算：用 Tether 公布的真机数（Q4_0 GGUF、512x512）估算一次 128 token 回答的总耗时
+devices = {  # (TTFT 秒, 解码 tok/s, 峰值内存 MiB) —— 厂商口径，部署前用自家设备复测
+    "iPhone 17":    (0.22, 98.4, 812),
+    "Galaxy S26+":  (2.08, 74.9, 1209),
+    "Pixel 11 Pro": (2.51, 55.1, 1280),
+}
+for name, (ttft, tps, mem) in devices.items():
+    total = ttft + 128 / tps
+    print(f"{name}: 128 token 回答约 {total:.2f}s，峰值内存 {mem} MiB")
+# 高分辨率警告：2048x1024 时 Galaxy S26+ TTFT=33.10s —— 整页文档务必先降采样/切块再喂入
+```
+
+部署路线：服务端用 Transformers 或 vLLM；手机/边缘用 GGUF + llama.cpp 或 QVAC SDK（iOS/Android/macOS/Windows/Linux）。权重以 BF16 发布、GGUF 提供 BF16 到 4-bit 各档，128K 上下文、单图 64–16,384 个视觉 token——视觉 token 上限正是高分辨率预填充爆炸的来源，工程上把单图预算封在 512×512 等效量级是首要纪律。
+
+## 结论与避坑清单
+
+VisionPsy2 的成色一句话：**后训练工程（蒸馏+GRPO 专家合并）把 0.8B 底座推到了 2B 档的文档理解水平，剪枝工程把 490M 做成了英文端侧的内存优选——但两条增益都有明确边界。** 选型前逐项核对：
+
+1. **中文任务只选 850M**：490M 词表手术已剪除 CJK token，结构上不支持中文生成；
+2. **69.30 是厂商自家管线分数**：教师、裁判均出自 Qwen 家族，与 2B 的 0.05 分差按「同档」理解，推理域 2B 仍领先；
+3. **高分辨率先降采样**：2048×1024 输入在安卓旗舰上首 token 33–38 秒，整页文档切块或缩放后再喂；
+4. **内存按峰值算**：850M 在 512×512 下 0.8–1.3GB、2048×1024 下涨到约 1.4–1.5GB，与后台应用共存要留余量；
+5. **许可证与用途表述分开看**：权重 Apache 2.0 可商用，但官方 Intended Use 写「研究与教育探索」，安全关键的医疗/法律自动化仍需人工复核；
+6. **同族对比先行**：若你的负载以推理问答为主，先拿 Qwen3.5-2B 同题复测再决定，文档/OCR 负载则 850M 的端侧账明显占优。
