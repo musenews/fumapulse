@@ -1,0 +1,104 @@
+---
+title: "Salesforce 给 Agent 发身份证和共享记忆：Agent Identity 12 月 8 日全版本免费、Agent Memory 已上线——但高级治理要等 1 月 21 日，企业级 Agent 明年 2 月才到"
+description: "Salesforce 于 12 月 3 日推出 Agent Identity 与 Agent Memory 两项 Agent 基础设施：前者给每个 Agent 独立身份与 Scoped Access 权限边界，后者基于 Data 360 给所有 Agent 一份共享的业务记忆。本文按 Salesforce 官方公告拆清三笔账：12 月 8 日、1 月 21 日、2 月三档上线时间分别能用什么、内部基准「任务成功率 +32%、成本 -22%」的成色、以及现有个人 Agent 在 2027 年 3 月 8 日前必须完成注册的迁移窗口，并给出可直接复用的启用配置与成本测算代码。"
+date: "2026-12-04"
+category: "AI 基础设施"
+tags: ["Salesforce", "Agent Identity", "Agent Memory", "Agentforce", "Data 360", "MCP", "企业 Agent", "权限治理"]
+readingTime: "7 分钟"
+sourceUrl: "https://www.salesforce.com/news/stories/agent-identity-business-context/"
+sourceName: "Salesforce 官方公告「Salesforce Gives AI Agents Their Own Identity and a Shared Business Context」（2026-12-03）· Salesforce AIforce 生态公告同日核对（上线时间与免费口径）"
+featured: false
+---
+
+Salesforce 在 12 月 3 日推出两项 Agent 基础设施能力：Agent Identity 给每个 AI Agent 一个独立身份，Agent Memory 给所有 Agent 一份共享的业务记忆。加上同日扩围的 AIforce 生态（Legora、Lovable、Gamma、Replit、Vercel 等伙伴经 Headless Toolkit 接入 Salesforce），Salesforce 的打法已经很清楚：模型随便选，但身份、权限、上下文与记忆这层企业基础设施由它来卖。
+
+与 12 月 2 日 ChatGPTforce 的「按动作计价」不同，这次发布算的是治理账：谁能以什么身份、看什么数据、记住什么。本文按官方公告拆三笔账。
+
+## 第一笔账：上线时间分三档，12 月 8 日能用的只有基础版
+
+官方公告与 AIforce 生态公告给出的时间表（Salesforce 口径，价格与包装可变、可用性因地区而异）：
+
+| 能力 | 状态 | 时间 |
+| --- | --- | --- |
+| Agent Memory、Intelligent Context、Salesforce Catalog、Context Assembly | 已正式可用（GA） | 现在 |
+| Agent Identity + Scoped Access（注册、身份、权限范围、基础可观测） | 全版本免费 | 2026 年 12 月 8 日 |
+| Headless Toolkit（第三方 Agent 代表单个员工行事） | GA | 2026 年 12 月 8 日 |
+| Salesforce MCP Server | GA | 2026 年 12 月内 |
+| 高级治理与可观测 | 付费档（价格未公布） | 2027 年 1 月 21 日 |
+| Headless Toolkit（代表整个组织行事） | 预计 | 2027 年初 |
+| 企业级与伙伴 Agent | GA 目标 | 2027 年 2 月 |
+
+三个容易误读的点：
+
+- **「免费」只覆盖基础治理**：12 月 8 日免费的是注册、身份、Scoped Access 与基础可观测；高级治理与可观测要等 1 月 21 日，且公告没有给出价格。做预算时，治理成本目前是未知数，不要按「全免费」立项。
+- **Memory 先行、Identity 后到**：记忆层现在就能用，但「谁在记、谁能看」的身份层要等 12 月 8 日。这五天窗口里上线的 Memory 集成，权限模型仍是旧的——Agent 借用员工登录行事、无法区分人与 Agent 的动作，这正是 Identity 要解决的问题。
+- **迁移有硬截止**：现有个人 Agent 需在 2027 年 3 月 8 日前完成注册。企业里已经散落的自建 Agent（Salesforce 称半数 Agent 在孤岛中运行）要在三个月内完成盘点与注册，工作量在盘点不在注册本身。
+
+Salesforce 给出的背景数字是：企业预计未来两年 Agent 数量增长 67%，但半数 Agent 孤立运行（Salesforce 口径的调研结论）。这组数字解释了为什么它把「身份 + 记忆」打包卖：每个新 Agent 重做一遍集成、权限与知识接入，是它口中的重复成本。
+
+## 第二笔账：Identity 的权限模型——Agent 永远不超过它代表的人
+
+Agent Identity 的核心规则只有一句：代表员工行事的 Agent，权限永不超过该员工本人。Scoped Access 在此天花板之下再收窄到「这个 Agent 具体能看什么、能做什么」，管理员给每个 Agent 独立身份后，审计日志能区分人做的事与 Agent 做的事。经 Headless Toolkit 交付的 Agent 还会被「接地」到该公司的 Salesforce 配置——对象、字段、流程、校验与业务规则——也就是说 Agent 的行为边界由 CRM 的既有配置决定，而不是由提示词决定。
+
+这套模型对选型的实际含义：
+
+- **审计粒度从「账号」变成「Agent」**：此前多个 Agent 共用员工登录时，出事只能追到人；独立身份后可以按 Agent 吊销、限流与复盘。这是企业级 Agent 上线的前置条件，而不是锦上添花。
+- **权限天花板是人，不是角色模板**：Agent 继承的是具体员工的权限上限。员工离职或转岗时，其名下 Agent 的天花板随之变化——治理流程要把「人员变动 → Agent 权限复核」写成联动动作，否则会出现权限悬空。
+- **组织级 Agent 还没到**：代表整个组织（而非单个员工）行事的 Headless Toolkit 要到 2027 年初，企业级与伙伴 Agent 的 GA 目标是 2 月。现在能落地的只有「个人 Agent」形态，跨部门的自主流程 Agent 还要等两个月。
+
+<Callout type="warn">
+避坑：12 月 8 日免费档只有基础可观测。需要细粒度审计、异常告警与合规报表的团队，真正的治理能力在 1 月 21 日的付费档里，价格未公布。按免费档做合规承诺之前，先确认你的审计要求落在基础档还是高级档。
+</Callout>
+
+## 第三笔账：Memory 的「+32% / -22%」是内部基准，Customer Zero 数据偏薄
+
+Agent Memory 基于 Data 360，在数据连接与统一之上加了两层：一是知识图谱（数据之间的关系），二是受治理的共享记忆（Agent 工作中沉淀的新事实、偏好与经验）。数据经零拷贝连接 Snowflake、Databricks、AWS 与 Microsoft 中原地存放的数据；记忆对 Agentforce、自建 Agent 以及 Claude、ChatGPT、Copilot、Gemini 等第三方助手统一开放，经 API、SDK 与 MCP 接入。Context Assembly 是其中的组装层：按 Agent 的身份与权限，只把当前任务需要的上下文喂给模型。
+
+官方给出的效果数字只有一组，且明确标注为内部基准：任务成功率 +32%、成本节约 +22%（Salesforce 内部基准口径，无公开任务集与对照细节）。把它当作方向性信号可以，当作采购测算依据不行——22% 的成本节约来自「少喂无关上下文」的 token 削减，你的实际收益取决于当前提示词里有多少冗余上下文。
+
+Customer Zero 的成色也要打折看：Agent Memory 自 9 月起支撑 Agentforce Coworker 的对话历史，累计约 80,000 次对话、36,000 名月活用户——人均约 2.2 次对话。三个月、八万次对话说明它跑通了生产链路，但离「记忆越用越聪明」的规模证据还很远。另有 100 多家早期客户在试用（Salesforce 口径），尚无公开的客户侧效果数据。
+
+记忆层的治理问题是公告没有展开、但上线前必须想清楚的：共享记忆意味着一个 Agent 学到的客户偏好会被其他 Agent 按权限读取。写错的事实（客户随口一说被记成长期偏好）会跨 Agent 传播；记忆的更正与删除机制、保留期限、以及「谁有权让 Agent 忘记」都需要企业自己定规则。Salesforce 提供的是存储与组装层，记忆的质量治理仍在企业一侧。
+
+<Callout type="info">
+选型结论：已经在 Salesforce 上跑 Agent 的团队，12 月 8 日免费档值得立刻启用——先把存量个人 Agent 注册进独立身份体系赶在 3 月 8 日截止前，审计粒度这一步没有替代方案。Memory 可以现在试点，但收益测算用你自己的任务集复测，不要引用 +32%/-22% 的内部基准。需要组织级自主 Agent 或高级治理报表的，排期按 2027 年 1–2 月算，不要按 12 月立项。
+</Callout>
+
+## 可直接复用的启用配置与成本测算
+
+Agentforce 侧启用记忆的官方配置（Agent Script 上下文块，值大小写敏感）：
+
+```yaml
+# Agentforce Builder → Script 视图 → context 块
+# 前置条件：Agent 须使用 Agent Script（旧版 Agent 不支持 Agent Memory）
+# 版本要求：Enterprise / Performance / Unlimited / Developer 版，附加许可因 Agent 类型而异
+memory:
+  enabled: True   # 关闭改 False，保存并提交新版本生效
+```
+
+启用后每个员工在 Lightning Experience 中自行选择是否加入（组织级开关默认开）。身份侧的落地顺序建议写成清单执行：盘点存量个人 Agent → 12 月 8 日起逐个注册独立身份并配 Scoped Access → 把人员变动与 Agent 权限复核联动 → 1 月 21 日高级治理档定价公布后评估审计缺口 → 3 月 8 日前清零未注册 Agent。
+
+用官方内部基准做一版可替换参数的成本测算（把 22% 换成你实测的上下文削减率）：
+
+```python
+def memory_roi(monthly_token_cost: float, context_cut: float = 0.22,
+               success_lift: float = 0.32, memory_overhead: float = 0.0) -> dict:
+    """context_cut / success_lift 默认取 Salesforce 内部基准口径（+32% 成功率、-22% 成本），
+    上线决策前务必换成自有任务集实测值。memory_overhead 为 Data 360 记忆层的月度增量成本。"""
+    saved = monthly_token_cost * context_cut
+    net = saved - memory_overhead
+    return {
+        "月度 token 节约": round(saved, 2),
+        "扣除记忆层成本后净节约": round(net, 2),
+        "盈亏平衡所需的最小上下文削减率": (
+            round(memory_overhead / monthly_token_cost, 4) if monthly_token_cost else None
+        ),
+        "任务成功率相对提升（口径值）": success_lift,
+    }
+
+# 例：月 token 成本 10 万元、记忆层增量 8,000 元时，
+# 上下文削减率只要超过 8% 即回本；官方口径的 22% 对应净节约 14,000 元/月。
+print(memory_roi(100_000, memory_overhead=8_000))
+```
+
+测算之外记住一条：公告明确写了定价与包装可变、可用性因地区与客户协议而异，购买决策应基于当前已可用的功能。1 月 21 日高级治理档定价公布前，把治理预算留作区间而不是定数。
