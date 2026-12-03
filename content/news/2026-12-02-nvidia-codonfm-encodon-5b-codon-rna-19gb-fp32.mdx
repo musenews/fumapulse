@@ -1,0 +1,101 @@
+---
+title: "英伟达开源 CodonFM 5B：按密码子读 mRNA 的 4.85B 模型，ClinVar 沉默突变 AUROC 约 0.67——但 19.4GB FP32 权重把门槛钉在 40GB 卡"
+description: "英伟达 12 月 1 日在 GTC 华盛顿发布 CodonFM-Encodon-5B：4.85B 参数、按密码子（而非氨基酸）切词的 RNA 基础模型，权重开放、代码 Apache-2.0。本文按官方 Hugging Face 模型卡拆解双 5B 检查点的分工、129,384 个 ClinVar 同义变异的 AUROC 账、2046 密码子上下文的硬边界，以及 40GB 显存门槛的落地坑。"
+date: "2026-12-02"
+category: "前沿科研"
+tags: ["NVIDIA", "CodonFM", "BioNeMo", "RNA 基础模型", "mRNA 设计", "变异预测", "开源权重"]
+readingTime: "7 分钟"
+sourceUrl: "https://huggingface.co/nvidia/CodonFM-Encodon-5B-v1"
+sourceName: "NVIDIA 官方模型卡 nvidia/CodonFM-Encodon-5B-v1（12 月 2 日核对）· GTC Washington D.C. 12 月 1 日发布"
+featured: false
+---
+
+12 月 1 日，英伟达在 GTC 华盛顿站把 CodonFM 家族放大到 5B 并直接放出开放权重。先说清口径：本文全部数字来自英伟达官方 Hugging Face 模型卡（`nvidia/CodonFM-Encodon-5B-v1`，12 月 2 日核对）与发布预印本《Learning the language of codon translation with CodonFM》，属于**厂商自测口径，尚无独立第三方复现**；图注中的 AUROC、Spearman 数值是模型卡图件的约读值，已逐项标注。
+
+CodonFM 解决的问题一句话能说清：绝大多数蛋白质模型把同义密码子（编码同一氨基酸的不同三字母词，如 GAA 与 GAG 都编码谷氨酸）压成同一个 token，等于在输入端就把「沉默突变」的信号扔掉了。CodonFM 按密码子切词，保留这层信号，学的是密码子用法的上下文语法——它受 GC 含量、tRNA 可用性、RNA 结构与宿主/组织上下文共同塑造，并直接影响翻译效率、RNA 稳定性、蛋白折叠与致病性同义变异。
+
+<Callout type="info" title="核心结论速览">
+CodonFM-Encodon-5B 为 **4.85×10⁹ 参数**，与 5B-CDWT 双检查点同日放出：前者均匀随机掩码，主打密码子优化、mRNA 设计与体细胞变异；后者按密码子使用频率加权掩码，在 129,384 个 ClinVar 同义变异上 AUROC 约 **0.67** 居首（1B 约 0.62、80M 约 0.51）。代价写在明处：权重是 **FP32，单权重 19.4GB**，官方建议 40GB 及以上显卡；上下文上限 **2,046 个密码子**（约 6,138 碱基），超长转录本直接截断；只建模蛋白编码区（CDS），UTR、内含子与非编码 RNA 全部不在射程内。代码 Apache-2.0，权重走 NVIDIA Open Model License Agreement，官方标注可商用。
+</Callout>
+
+## 双 5B 分工：掩码策略决定你该下哪个
+
+| 检查点 | 参数 | 预训练掩码 | 官方定位 |
+| :--- | :---: | :--- | :--- |
+| CodonFM-5B ★ | 4.85B | 均匀随机掩码（所有密码子等权） | 零样本预测：密码子优化、mRNA 设计、表达预测、体细胞变异分析 |
+| CodonFM-5B-CDWT | 4.85B | 按密码子使用偏倚加权（越罕见掩得越勤） | 物种特异性差异、**种系（germline）**变异 |
+| Encodon-1B / 1B-CDWT | 911M | 同上两路 | 需要微调/后训练时的小模型 |
+| Encodon-600M / 80M | 609M / 77M | 均匀随机 | 微调/后训练的小尺寸选项 |
+
+CDWT 的逻辑值得抄：罕见密码子在自然语料里出现少，均匀掩码下模型很少被迫预测它们；按分类群内的使用偏倚加权掩码，等于给罕见密码子加练，换来对物种特异性功能选择与种系致病性的更好刻画。训练数据为 NCBI RefSeq/Genomes 中 **1.3 亿余条编码序列、覆盖 22,000 余物种**（预印本口径）；出于生物安全，训练数据排除了影响人类的病原体序列。
+
+## 成绩单：规模买到了什么
+
+验证损失随规模单调下降，5B 双模型约 **1.95**，1B 约 2.25，80M 约 2.9（模型卡图 1 约读值）；同义密码子混淆率随规模在几乎所有氨基酸上稳步下降（图 2）。落到下游任务：
+
+| 任务（官方基准） | 5B 结果 | 对照 |
+| :--- | :--- | :--- |
+| ClinVar 同义变异致病/良性区分（129,384 个） | 5B-CDWT AUROC 约 0.67 居首，5B 次之 | 1B 约 0.62；SOTA-Best-1 约 0.61；80M 约 0.51 |
+| COSMIC 体细胞同义变异（1,471 个，与 gnomAD 配对） | 5B 双模型 Mann-Whitney −log₁₀p 约 10 | 1B 约 6；PhyloP 保守性分数约 2；SOTA-Best-2 约 1.5 |
+| 新生变异优先排序（三个三人组队列，含 42,607 例自闭症、2,871 例先天性心脏病先证者） | 仅凭编码序列给出最佳疾病/对照分离 | 官方称优于对照方法（未给具体数值） |
+| 翻译效率（3,819 个核糖体图谱数据集，140 余人鼠细胞类型） | 冻结 5B 嵌入 + 随机森林 Spearman ρ 约 0.72 | SOTA-Best-1 约 0.69；SOTA-Best-3 约 0.52 |
+| mRFP 蛋白表达（1,459 个同义 CDS 变异，大肠杆菌读数） | ρ 约 0.73 | SOTA-Best-3 约 0.68；SOTA-Best-1 约 0.55 |
+
+两个读数要打折看。其一，ClinVar 上 0.67 的 AUROC 是「比 0.5 的瞎猜好、离临床可用还远」的量级——模型卡自己也写明变异分数是研究信号而非临床判定，且似然比只说该密码子在上下文中多不合理，**不预测表达升降**。其二，翻译效率与表达两项用的是冻结嵌入 + 随机森林、无微调，这恰恰是它最实用的形态：你有自己的测定数据时，嵌入就是现成特征。
+
+## 上手：三行坑先排掉
+
+官方快速上手走 Docker（`run_dev.sh` 构建开发镜像，需要 Docker + NVIDIA 容器工具包），基础镜像 `nvcr.io/nvidia/pytorch:26.09-py3`（按 digest 钉死）、Python 3.12，仅 Linux，在 A100 上测试、兼容 Ampere 与 Hopper。三个最容易翻车的点模型卡都写了：
+
+1. **显存**：FP32 权重 19.4GB 还没算激活，官方建议 40GB 及以上卡——24GB 消费卡直接出局，先量化或用 1B。
+2. **路径**：`model_path` 必须指向 `.safetensors` 文件本身，指向目录会被加载器拒绝；`config.json` 从同目录读取。
+3. **输入**：序列长度必须能被 3 整除（按密码子切词），上下文窗口 2048 token（含起始/分隔符），有效上限 2,046 个密码子，超长自动截断——长基因的变异打分要先想清楚截断丢了什么。
+
+```bash
+git clone https://github.com/NVIDIA-BioNeMo/CodonFM
+cd CodonFM
+bash run_dev.sh   # 构建开发镜像并进入带 GPU 的 shell
+hf download nvidia/CodonFM-Encodon-5B-v1 --local-dir ./encodon_5b
+```
+
+```python
+import torch
+from src.inference.encodon import EncodonInference
+from src.data.preprocess.mutation_pred import mlm_process_item
+
+model = EncodonInference(
+    model_path="./encodon_5b/CodonFM-Encodon-5B-v1.safetensors",  # 指向文件，不要指向目录
+    task_type="mutation_prediction",
+)
+model.configure_model()
+model = model.to("cuda").eval()
+
+variant = mlm_process_item(
+    ref_seq="ATGGAATTTTAA",
+    codon_position=1,          # 零基密码子索引
+    ref_codon="GAA",
+    alt_codon="GAG",           # 同义替换：都编码谷氨酸
+    context_length=2048,
+    tokenizer=model.tokenizer,
+    mask_mutation=True,
+)
+batch = {k: torch.as_tensor(v, device="cuda").unsqueeze(0) for k, v in variant.items()}
+with torch.inference_mode():
+    score = model.predict_mutation(batch).likelihood_ratios.item()
+print(f"Synonymous variant score: {score:.6f}")
+```
+
+嵌入路线同理：`task_type="embedding_prediction"` 取最后一层 `[CLS]` 表示，每条序列一个 4096 维向量，再接自己的回归器——仓库里 `4-EnCodon-Downstream-Task-riboNN`、`5-…-mRFP-expression`、`6-…-mRNA-stability` 三个 notebook 就是官方基准的复现路径。
+
+## 边界与许可：开放，但有星号
+
+| 项目 | 口径 |
+| :--- | :--- |
+| 覆盖范围 | 仅蛋白编码序列；UTR、内含子、非编码 RNA 的调控效应不在模型内 |
+| 上下文 | 上限 2,046 个密码子，超长截断 |
+| 临床定位 | 计算假设，需实验验证；非临床工具 |
+| 生物安全 | 训练排除人类病原体序列；模型只给用户提供的序列打分/优化，不提出生物载荷，不给可合成性与免疫原性指导；官方建议合成前用 SecureDNA 筛查 |
+| 许可 | 代码 Apache-2.0；权重 NVIDIA Open Model License Agreement，官方标注商用/非商用均可（商用前请读许可全文） |
+| 硬件 | FP32 权重 19.4GB，建议 ≥40GB 显卡；A100 实测，Ampere/Hopper |
+
+一句话定位：CodonFM 5B 把「同义密码子不是沉默的」这件事做成了可下载的开放权重——对 mRNA 设计与变异筛选的实验室，价值不在 0.67 这个分数本身，而在冻结嵌入 + 自有测定数据的组合打法；对想在消费卡上跑的人，19.4GB 的 FP32 权重就是第一道门槛，先从 1B 或量化路线试起。
