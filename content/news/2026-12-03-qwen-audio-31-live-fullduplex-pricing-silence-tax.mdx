@@ -1,0 +1,126 @@
+---
+title: "Qwen-Audio-3.1-Live 全双工语音上线：新加坡 $0.0426/分钟、北京便宜 34%，工具选对率 92.1 但任务一次过只有 58.0——沉默也计费、并发只有 5 条、延迟数字还没交"
+description: "阿里 11 月 23 日在 Model Studio 上线 Qwen-Audio-3.1-Live（12 月 2 日集中报道）：前台语音模型边聊边把任务委托给后台模型或自有 Agent，按连接秒计费——新加坡 $0.000710/秒、北京 $0.000471/秒。本文按阿里云官方模型文档、QwenCloud 开发者指南与定价页拆清三笔账：沉默税怎么算、与 GPT-Live-1 的活跃占比交叉点在哪、为什么它比自家 Realtime-Plus 贵 3.7 倍，并给出可直接运行的成本测算代码。"
+date: "2026-12-03"
+category: "基础模型"
+tags: ["阿里巴巴", "Qwen-Audio-3.1-Live", "全双工语音", "语音 Agent", "API 价格", "实时语音"]
+readingTime: "7 分钟"
+sourceUrl: "https://www.alibabacloud.com/help/en/model-studio/qwen-audio-3-1-live"
+sourceName: "阿里云 Model Studio 官方模型文档「qwen-audio-3.1-live」· QwenCloud 开发者指南与定价页（2026-12-03 核对）"
+featured: true
+---
+
+阿里 **Qwen-Audio-3.1-Live** 于 11 月 23 日在 Model Studio 上线、文档 11 月 28 日更新，12 月 2 日被集中报道——正好与 Google Gemini 4 Live 同周正面相撞。先说清口径：价格、限额与能力清单来自阿里云官方模型文档与 QwenCloud 定价页（12 月 3 日核对）；跑分全部是**阿里自报**，无独立复现；延迟数字阿里至今未公布，这一点本身就是本文的结论之一。一句话结论：**Live 卖的不是便宜，而是「边聊边干活」——按连接秒计费意味着沉默也收钱，活跃占比低于 75% 的通话反而比 OpenAI GPT-Live-1 更贵。**
+
+<Callout type="info" title="核心结论速览">
+Qwen-Audio-3.1-Live 是托管全双工语音服务：前台语音模型负责对话与轮次，后台可委托 QwenCloud 配置的模型（Responses 模式，示例用 qwen4-max）或你自己的 Agent/业务系统（Client 模式），两模式都支持前台函数调用。计费按**连接秒**：新加坡 **$0.000710/秒（$0.0426/分钟、$2.556/小时）**，北京 **$0.000471/秒（$0.0283/分钟）**，便宜 33.7%；每连接最少计 3 秒，沉默、空闲与文字消息都计入时长，后台模型 token 另算。自报跑分：FDB-V3 工具 F1 **92.1**、任务 pass@1 **58.0**，轮次接管率 0.9916。硬限制：**同时最多 5 条 WebSocket 连接**、前台指令加函数配置上限 65,536 token、Max Input 64K、100,000 TPM / 60 RPM；内置搜索、结构化输出、上下文缓存、批处理、微调均不支持。免费额度 36,000 秒（10 小时，仅新加坡，90 天有效）。
+</Callout>
+
+## 架构：前台管嘴，后台管活
+
+Live 的结构是「语音前台 + 任务后台」的双层拆分。前台模型听、问、答，管轮次与打断；请求需要查订单、算总价、改行程时，前台把任务委托出去，自己继续陪聊、播报进度、念结果。底层是交错双流设计：用户音频是 A 流，模型自身状态（说话/继续/沉默）是 S 流，两条流在同一条时间线上以 A1、S1、A2、S2 交错推进，模型因此同时学「说什么」和「何时说」，打断与假停顿（false stop）可以在新音频到达时纠正。
+
+两种委托模式的区别，官方指南给了一张决策表，选型时直接照抄：
+
+| 决策点 | Responses 模式 | Client 模式 |
+| --- | --- | --- |
+| 谁干活 | QwenCloud 调用你配置的后台 Responses 模型 | 你的应用调用自有 API、工作流或 Agent |
+| 谁组装输入 | QwenCloud 从当前对话组装并发送 | 你的应用合并委托事件的摘要、上下文与业务数据 |
+| 谁决定说什么 | 后台结果直接交给前台播报 | 你的应用可校验、合并、过滤后再回传 |
+| 适合 | 快速上线、后台模型加工具即可闭环 | 已有业务系统、结果必须过审再播报 |
+
+前台函数调用在两模式下都可用：简单的即时动作（如「放音乐」）走前台 `session.tools`，多步条件任务走后台。实时任务框架（Real-Time Collaboration Harness）负责异步任务管理、上下文桥接与音频链路优化，用户可以在任务中途补充条件、改需求或取消。音频规格：上行 16 kHz 16-bit 单声道 PCM，下行 24 kHz 单声道 PCM；传输可用纯 WebSocket，或 WebSocket 控制通道加 WebRTC/AOQ 媒体通道。
+
+## 跑分：工具选得准，任务过得糙
+
+阿里自报的 FDB-V3（Full Duplex Bench v3）成绩要拆开读：
+
+- **工具 F1 92.1**：后台几乎总能选对工具、填对参数；
+- **任务 pass@1 58.0**：整个任务第一次尝试就完整成功的比例只有 58%，约四成任务首试失败；
+- 双工行为：平滑轮次接管率 0.9916、用户附和（backchannel）后继续率 0.9694、十项双工子能力平均 83.65、FDB v1.5 用户打断响应率 94.5%。
+
+92.1 与 58.0 的落差正是全双工任务型语音的现状：单步工具调用已经可靠，多步任务的端到端完成率还没有。做客服/订票 Agent 时要按 58% 的首试成功率设计重试与兜底，而不是按 92.1 宣传。
+
+更要紧的是缺项：**阿里没有公布任何延迟数字**。对照组 Google 12 月 2 日发布的 Gemini 4 Live 把首字音频延迟报到 0.39 秒、Tau Voice v2 自报 79.6%（第三方榜第 4）；Qwen 这一代只有双工行为率，没有首字延迟、没有持续延迟、没有独立评测。上一代 Qwen-Audio-3.1-Realtime 论文报过平滑轮次延迟 1.921 秒（3.0 为 1.539 秒），Live 是否改善、改善多少，官方未交代。延迟敏感的场景，上线前必须用自己的链路实测首字与打断响应，不能拿行为率代替。
+
+## 价格账：按秒计费的三笔账
+
+官方价目（12 月 3 日核对）：
+
+| 区域 | 单价（美元/秒） | 折合每分钟 | 折合每小时 |
+| --- | --- | --- | --- |
+| 新加坡 ap-southeast-1 | 0.000710 | $0.0426 | $2.556 |
+| 中国（北京）cn-beijing | 0.000471 | $0.0283 | $1.696 |
+
+**第一笔账：沉默税。** 连接建立即开始计时，最少 3 秒；沉默、等待、打字都算时长。一通 10 分钟电话里若有 3 分钟沉默/空闲，新加坡账单是整 600 秒 $0.426，其中 $0.128（30%）花在没人说话的时间上。对策写在计费规则里：会话无最长时长限制，但 `session.usage.updated` 每 5 秒回报累计计费秒数——客户端应在空闲超时主动断开重连，而不是挂着连接等用户想。
+
+**第二笔账：与 GPT-Live-1 的交叉点。** OpenAI GPT-Live-1 按活跃分钟 $0.05、待机分钟 $0.02 计费（OpenAI 开发者文档口径，经 12 月 2 日对比表核对）。Qwen 新加坡 $0.0426/分钟比 GPT 活跃价低 14.8%，但沉默按全价收。设活跃占比为 a，GPT 分钟成本 = 0.05a + 0.02(1-a)，与 0.0426 相等时 a = 75.3%。也就是说：**通话活跃占比低于 75.3% 时 GPT-Live-1 反而更便宜**，高于时 Qwen 更便宜。北京价 $0.0283 则全面占优（交叉点降到活跃占比 27.6%）。xAI 语音转语音 API 为 $0.08/分钟，无待机价，两家都比它便宜。
+
+**第三笔账：比自家 Realtime-Plus 贵 3.7 倍，贵在委托。** Realtime-Plus 按 token 计费（音频入 $6.4/百万、音频出 $24/百万，音频 token 按 12.5 个/秒折算）。一通 5 分钟电话、双方各说一半：Plus 约 $0.057，Live 新加坡 $0.213，贵 3.7 倍。但 Plus 是单模型全双工、没有后台委托（上下文 256K、有内置搜索），Live 买的是「后台干活时前台不冷场」。纯闲聊/问答选 Plus，带查单改签的任务型语音才轮到 Live。后端成本反而是小头：Responses 模式示例的 qwen4-max 为 $1.5/$4.5 每百万 token，一次 2K 输入加 500 输出的任务约 $0.0053；每天 100 通 5 分钟电话，后台约 $0.53/天，语音本身 $21.30/天，后台只占约 2.4%。
+
+与 Gemini 4 Live 横向对齐（Google 数字为其官方博客与定价页口径，分钟成本为媒体转述的活跃音频合计）：
+
+| 项目 | Qwen-Audio-3.1-Live | Gemini 4 Live | GPT-Live-1 |
+| --- | --- | --- | --- |
+| 计费方式 | 连接秒（沉默全价） | 音频 token | 活跃/待机分钟 |
+| 分钟成本 | $0.0426（新加坡）/ $0.0283（北京） | 约 $0.023 | $0.05 活跃 / $0.02 待机 |
+| 首字延迟 | 未公布 | 0.39 秒（厂商自测） | 未公布 |
+| 任务跑分 | FDB-V3 pass@1 58.0（自报） | Tau Voice v2 79.6%（自报，第三方榜第 4） | FDB +30 分（厂商口径） |
+| 后台委托 | Client / Responses 双模式 | 可调思考档 | 后台 Responses |
+| 并发 | 5 条 WebSocket | 未公布 | 50–500 会话（按档位） |
+
+## 接入避坑：两个 ID、五条连接、六项不支持
+
+第一，**两个模型 ID 别填错**。连接 URL 里的 `model=qwen-audio-3.1-live` 选的是服务；会话里的 `session.model` 选的是前台说话的模型，官方 quickstart 用的是 `qwen-audio-4.0-realtime-preview` 并设 `turn_detection.type` 为 `duplex`。只改 URL 不改 session.model，或者反过来，都会得到「连上了但行为不对」的会话。
+
+第二，**65,536 是配置上限不是上下文**。它限制的是前台系统指令加函数配置文本的总长；模型页另有 Max Input 64K、100,000 TPM、60 RPM。长指令加多工具定义很容易撞线，工具描述要写得省。
+
+第三，**能力清单有六个「不支持」**：结构化输出、内置网络搜索、前缀补全、上下文缓存、批处理、微调。需要联网查实时信息的场景，要么在 Client 模式自己调搜索，要么给前台注册搜索函数——官方指南明说这条路。旧路径 `/api-ws/v1/realtime` 还能用但已不维护，新项目直接用 `/api-ws/v1/live`。
+
+第四，**并发 5 条是硬顶**。客服中心级并发（GPT-Live-1 档位 50–500 会话）现阶段接不了，Live 当前定位就是预览期小规模验证；免费额度 36,000 秒只在新加坡、90 天有效，价值约 $25.56，够做一轮完整评测，别拿它做生产容量规划。双通道（WebRTC/AOQ）时同一转写事件可能两边都到，按 `event_id` 去重后再拼字幕，这是官方故障表里写明的坑。
+
+最小会话配置长这样（官方 quickstart 字段）：
+
+```json
+{
+  "model": "qwen-audio-4.0-realtime-preview",
+  "modalities": ["text", "audio"],
+  "turn_detection": {"type": "duplex"},
+  "instructions": "Delegate inventory checks to the application and speak the result when it arrives.",
+  "delegation": {"type": "client"}
+}
+```
+
+## 测算代码：按你的通话结构算月账
+
+```python
+# 单价取自阿里云官方定价页（2026-12-03 核对）
+RATES = {"singapore": 0.000710, "beijing": 0.000471}  # USD/秒，沉默全价
+GPT_ACTIVE, GPT_STANDBY = 0.05, 0.02  # USD/分钟
+
+def live_cost_per_min(region):
+    return RATES[region] * 60
+
+def gpt_cost_per_min(active_share):
+    return GPT_ACTIVE * active_share + GPT_STANDBY * (1 - active_share)
+
+for region in RATES:
+    crossover = (live_cost_per_min(region) - GPT_STANDBY) / (GPT_ACTIVE - GPT_STANDBY)
+    print(region, f"Live ${live_cost_per_min(region):.4f}/分钟",
+          f"活跃占比高于 {crossover:.1%} 时比 GPT-Live-1 便宜")
+# singapore Live $0.0426/分钟 活跃占比高于 75.3% 时比 GPT-Live-1 便宜
+# beijing Live $0.0283/分钟 活跃占比高于 27.6% 时比 GPT-Live-1 便宜
+
+def monthly(region, calls_per_day, minutes_per_call, backend_tasks=1):
+    voice = live_cost_per_min(region) * minutes_per_call * calls_per_day * 30
+    backend = backend_tasks * (2000 / 1e6 * 1.5 + 500 / 1e6 * 4.5) * calls_per_day * 30
+    return voice, backend
+
+v, b = monthly("singapore", calls_per_day=100, minutes_per_call=5)
+print(f"新加坡 100 通/天 x 5 分钟: 语音 ${v:,.0f}/月, 后台 qwen4-max ${b:,.0f}/月")
+# 新加坡 100 通/天 x 5 分钟: 语音 $639/月, 后台 qwen4-max $16/月
+```
+
+## 结论
+
+Qwen-Audio-3.1-Live 把「边聊边办事」的架构做成了现成服务，北京价 $0.0283/分钟在任务型语音里很有竞争力，工具调用的可靠性（92.1）也对得起宣传；但任务一次过 58.0、并发只有 5 条、延迟数字缺席，决定了它现在是「值得进评测池」而不是「可以直接上生产」。选型顺序建议：先用新加坡 10 小时免费额度实测首字延迟与打断响应，再按自家通话的活跃占比算交叉点，最后才谈把哪类任务委托给后台。
