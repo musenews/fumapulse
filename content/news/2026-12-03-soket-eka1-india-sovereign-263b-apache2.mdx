@@ -1,0 +1,98 @@
+---
+title: "印度主权模型 EKA-1 开放权重：26.3B 只激活 3.6B、Apache 2.0 全放行、1536 张 H100 政府买单——但官方页一个跑分都没给，25GB 跑 M3 的账要这样算"
+description: "印度 Soket AI 12 月 1 日在 Hugging Face 放出首个基础模型 EKA-1 的开放权重：26.3B Hybrid MoE、每 token 激活 3.6B、64K 上下文、Apache 2.0，由 IndiaAI Mission 提供 1536 张 H100 主权算力。本文按 Soket 官方项目页、印度政府 PIB 公告与 TechCrunch 融资报道拆清三笔账：2700 万美元里政府到底出了什么、22 种印度语言与 40+ 全球南方语言的口径差在哪、以及官方零跑分时该如何自己验，并给出可直接运行的加载与分词效率测算代码。"
+date: "2026-12-03"
+category: "基础模型"
+tags: ["Soket AI", "EKA-1", "主权 AI", "开源权重", "Apache 2.0", "多语言模型", "IndiaAI"]
+readingTime: "7 分钟"
+sourceUrl: "https://soket.ai/project-eka"
+sourceName: "Soket AI 官方项目页「Project EKA」（2026-12-01 发布，12 月 3 日核对）· 印度政府 PIB 公告与 TechCrunch 融资报道"
+featured: false
+---
+
+12 月 1 日，班加罗尔初创公司 Soket AI 在 Hugging Face 放出 **EKA-1** 的开放权重——这是印度 IndiaAI Mission 框架下第一个落地的国产基础模型（11 月 3 日已由新德里揭幕，同场还有 ZenteiQ 的 Dhir 2B/5B）。先说清口径：参数、架构、语言覆盖与算力规模来自 Soket 官方项目页，属于**厂商口径**；融资结构与训练细节来自 TechCrunch 的报道与印度政府 PIB 公告；本文所有推算（激活率、显存占用）均标注为本站计算。一句话结论：**EKA-1 的卖点不是跑分——官方页一个跑分都没公布——而是「政府买算力 + Apache 2.0 全放行 + 印度语言优先」的组合，这正是主权模型与商业模型打法最不一样的地方。**
+
+<Callout type="info" title="核心结论速览">
+EKA-1 是 **26.3B 总参数、每 token 激活 3.6B** 的 Hybrid MoE（RASLNet 架构，官方口径），激活率约 **13.7%**（本站计算），上下文 **64K**，定位数学、代码、推理与 Agent 任务，权重以 **Apache 2.0** 在 Hugging Face 开放（仓库 `soketlabs/EKA-1`）。训练算力来自 IndiaAI Mission 分配的 **1,536 张 H100**（经 Yotta 数据中心，为期一年）。语言口径有两层：官方页称覆盖 **22 种印度语言 + 40+ 全球南方语言 + 40+ 编程语言（合计 100+）**，而 TechCrunch 报道称训练优先 22 种印度语言与约 20 种全球南方语言——「覆盖」与「优先训练」不是一回事，选型时按后者打折。融资 2,700 万美元中约 2,100 万是政府支持（算力约 1,760 万 + 存储 180 万 + 现金 160 万），私人资金只有 600 万。**最大短板：官方没有公布任何数学/代码跑分**，能力成色只能自己测。
+</Callout>
+
+## 政府买单的账：2700 万美元里，现金只有 160 万
+
+EKA-1 的融资结构是理解这个模型的关键。据 TechCrunch 报道，Soket 这轮 2,700 万美元种子轮由印度政府领投：约 2,100 万美元来自 IndiaAI Mission，其中算力资源约 1,760 万美元、存储约 180 万美元、现金约 160 万美元；私人投资 600 万美元来自 Bajaj Finserv、Pennant Technologies 与 Finvolve。算力以实物形式发放——1,536 张 H100 为期一年，现金按 GPU 小时消耗比例拨付；报道时 Soket 已收到约 15.2 万美元现金、消耗了 40%–50% 的算力配额。
+
+这意味着两件事。第一，**EKA-1 的训练成本没有经过市场定价**：它花的是政府补贴的算力，不能用它反推「26B 模型训练只要多少钱」。第二，这家 20 人公司在拿到政府支持前花了两年说服私人投资者未果——主权算力补贴解决的正是「小语种基础模型没有商业闭环」的问题。IndiaAI Mission 于 2024 年启动，预算逾 10 亿美元，模式就是补贴国内开发者的算力接入费。Soket 下一步计划 2027 年一季度推出 120B 参数模型，并已在洽谈逾 2 亿美元的新一轮融资（TechCrunch 报道，公司口径）。
+
+## 语言账：22 + 40 与 22 + 20，差的是口径
+
+语言覆盖是 EKA-1 区别于 Qwen、Llama 等通用模型的核心主张，但数字要分层看：
+
+- **官方页口径**：22 种印度语言（印地语、孟加拉语、泰米尔语、泰卢固语、马拉地语、古吉拉特语、卡纳达语、马拉雅拉姆语、奥里亚语、旁遮普语、阿萨姆语、乌尔都语、梵语等）、40+ 全球南方语言（阿拉伯语、印尼语、泰语、越南语、缅甸语、哈萨克语、葡萄牙语、西班牙语等）、40+ 编程语言，合计「100+ 语言」。
+- **训练优先口径**（TechCrunch 引 Soket 高管）：训练优先 22 种印度语言与约 20 种全球南方语言（如僧伽罗语、普什图语、缅甸语）；PIB 公告称模型在全部 22 种印度官方语言与英语上以约 7.5T token 训练。
+- **语料口径**：官方页另列「25T tokens curated」的高质量预训练语料池，与 PIB 的 7.5T 训练量不是同一数字——前者是精选语料规模，后者是实际训练消耗，两者不要混用。
+
+对选型者的含义：如果你做印度市场或低资源语言应用，EKA-1 的分词与语料倾斜是真实差异（Soket 专门做了 EKA Tokenizer 优化印度文字的 bytes-per-token）；但「40+ 全球南方语言」在官方页是覆盖声明，训练优先级只到约 20 种，真正上线前必须用自己的语种样本实测，不要按 100+ 的标题数字做承诺。
+
+## 能力账：零跑分时，参数与显存能算出什么
+
+官方页只给了规格、没给跑分：26.3B 总参数、3.6B 激活、64K 上下文、RASLNet Hybrid MoE。能算的账有三笔（均为本站计算）：
+
+| 项目 | EKA-1 | 对照：Amazon Ergo（12 月 1 日） |
+| --- | --- | --- |
+| 总参数 / 激活 | 26.3B / 3.6B（激活率 13.7%） | 1.1T / 55B（激活率 5%） |
+| 上下文 | 64K | 1M |
+| 许可证 | Apache 2.0（含专利授权） | Amazon 自有许可证（MaaS 营收红线） |
+| 托管价格 | 未公布托管 API | Bedrock $1/$3 每百万 token |
+| 权重体积 | 约 25GB（公司称可跑 M3 MacBook） | MXFP4 626GB |
+| 公开跑分 | 无 | 7 项编程基准（厂商口径） |
+
+1. **25GB 的成色**：26.3B 参数按 BF16 是约 52.6GB，25GB 大致对应 8-bit 量化量级（约 26GB）。公司称「约 25GB、可在 M3 MacBook 本地运行」（TechCrunch 引 CEO Upperwal）——这意味着本地跑的是量化版，且 MoE 每 token 激活 3.6B、但全部专家权重都要驻留内存，统一内存的带宽决定实际速度，官方未公布 tok/s。
+2. **64K 上下文的定位**：在同周的 Ergo（1M）、GLM-5.4 等模型面前，64K 只够单文件级代码与中短文档推理，不适合仓库级 Agent 长上下文。EKA-1 的战场是多语言推理与本地部署，不是长上下文。
+3. **Apache 2.0 的分量**：与 Ergo 的附条件许可证不同，Apache 2.0 允许无条件商用、再分发与做模型服务生意，并附专利授权。对想把印度语言能力塞进自家产品、又不想被许可证红线卡住的团队，这是 EKA-1 最硬的差异点。需注意：有二手报道称 HF 仓库为 gated（需申请）访问，下载前先确认仓库访问状态。
+
+## 可直接运行：加载权重并实测分词效率
+
+官方零跑分时，最有价值的自测是两件事：权重能否顺利加载、以及印度文字的分词效率（直接决定多语言场景的 token 成本）。下面代码用 Transformers 加载（需先在 HF 接受仓库条款并登录），并测算同一语义文本在不同语言下的 token 数：
+
+```python
+# pip install transformers torch huggingface_hub
+# 先 huggingface-cli login，并确认已获 soketlabs/EKA-1 访问权限
+from transformers import AutoModelForCausalLM, AutoTokenizer
+import torch
+
+MODEL = "soketlabs/EKA-1"
+tok = AutoTokenizer.from_pretrained(MODEL)
+model = AutoModelForCausalLM.from_pretrained(
+    MODEL, torch_dtype=torch.bfloat16, device_map="auto"
+)
+
+# 1) 基本推理冒烟测试
+prompt = "Explain step by step: if a train travels 240 km in 3 hours, what is its average speed?"
+inputs = tok(prompt, return_tensors="pt").to(model.device)
+out = model.generate(**inputs, max_new_tokens=256, do_sample=False)
+print(tok.decode(out[0], skip_special_tokens=True))
+
+# 2) 分词效率实测：同一句话的英/印地/泰米尔版本，比较 token 数与 bytes-per-token
+samples = {
+    "en": "The quarterly revenue grew by twelve percent year over year.",
+    "hi": "तिमाही राजस्व में साल दर साल बारह प्रतिशत की वृद्धि हुई।",
+    "ta": "காலாண்டு வருவாய் ஆண்டுக்கு ஆண்டு பன்னிரண்டு சதவீதம் வளர்ந்தது।",
+}
+for lang, text in samples.items():
+    ids = tok(text)["input_ids"]
+    print(f"{lang}: tokens={len(ids)} bytes/token={len(text.encode())/len(ids):.2f}")
+```
+
+跑完把三语 token 数与你现用的 Qwen/Llama 分词器同口径对比：若 EKA-1 在印地语/泰米尔语上 token 数显著更少，它在印度语言场景的推理成本优势就是真的；若相差无几，则「语言优先」更多是语料叙事而非工程优势。数学/代码能力则建议用 GSM8K、HumanEval 的公开子集自测，官方未给数字之前不要采信任何二手跑分。
+
+## 结论与避坑清单
+
+EKA-1 是主权 AI 路线的一个干净样本：政府出算力、初创出模型、Apache 2.0 全放行，目标直指美国与中国模型覆盖薄弱的印度与全球南方语言。它的成色一句话概括：**许可证与语言倾斜是真的，能力跑分是空的，算力账是补贴价**。
+
+上手前逐项核对：
+
+1. 能力结论以自测为准——官方页无任何数学/代码跑分，PIB 的 7.5T 训练量与官方 25T 语料池是两个口径；
+2. 语言按「优先训练 22 + 约 20」打折评估，官方「100+ 覆盖」是声明口径，上线语种必须实测；
+3. 本地部署按量化版算账：25GB 约对应 8-bit 量级，BF16 全量约 52.6GB，官方未公布本地 tok/s；
+4. 64K 上下文不适合仓库级 Agent 长任务，定位是多语言推理与本地/内网部署；
+5. HF 仓库访问状态先确认（二手报道称 gated），Apache 2.0 商用无红线是它相对 Ergo 类附条件许可证的核心优势；
+6. 120B 后续模型与 2 亿美元融资均为公司计划口径，未落地前不要写进选型承诺。

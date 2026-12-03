@@ -1,0 +1,129 @@
+---
+title: "百度 Unlimited-SVG 开源：3.34B 只激活 0.5B 把图片重写成可编辑 SVG、MIT 全放行——但官方零跑分，12GB 显存是第三方估算、远程代码里还有 eval()"
+description: "百度 ERNIE 多模态团队 12 月 1 日开源 Unlimited-SVG：基于 DeepSeek-OCR 的 3.34B MoE、每 token 只激活约 0.5B，把 2048×2048 图片压成 1024 个视觉 token 后生成上万 token 的结构化可编辑 SVG，MIT 许可证。本文按 Hugging Face 模型卡与 config.json 原文拆清三笔账：它与传统描摹工具的本质区别、官方零跑分时哪些宣称不可核查、本地 12GB 显存估算的成色与远程代码的 eval() 风险，并给出官方推理流程与可直接运行的自测代码。"
+date: "2026-12-03"
+category: "开源生态"
+tags: ["百度", "Unlimited-SVG", "开源模型", "MIT", "图像矢量化", "DeepSeek-OCR", "本地部署"]
+readingTime: "7 分钟"
+sourceUrl: "https://huggingface.co/baidu/Unlimited-SVG"
+sourceName: "Hugging Face 模型卡 baidu/Unlimited-SVG（2026-12-01 发布，12 月 3 日核对）· 模型 config.json 与项目页原文"
+featured: false
+---
+
+12 月 1 日，百度 ERNIE 多模态团队开源 **Unlimited-SVG**：一个把位图「重写」成结构化、可编辑 SVG 代码的多模态模型，权重与代码以 MIT 许可证放在 Hugging Face（`baidu/Unlimited-SVG`）与 GitHub。先说清口径：架构与推理参数来自模型卡与 config.json 原文；效果宣称（「实时生成」「媲美前沿模型」）是**厂商口径且无量化数据支撑**；显存数字是第三方作者的估算、非实测，本文逐项标注。一句话结论：**Unlimited-SVG 的工程思路（压缩视觉前缀 + 稀疏解码）是扎实的，MIT 与本地部署也友好，但官方没有公布任何一个基准数字——它值不值得替换你现在付费的矢量化工具，只能拿自己的素材测。**
+
+<Callout type="info" title="核心结论速览">
+Unlimited-SVG 总参数 **3,336,106,240（约 3.34B，BF16）**，MoE 解码器 64 个路由专家每 token 选 6 个 + 2 个共享专家，激活约 **0.5B/token**（config.json 原文）。输入侧用 DeepSeek-OCR 的 DeepEncoder 把 **2048×2048 图片压成 1024 个视觉 token**，输出侧可生成 **上万 token** 的完整 SVG（图层、路径、真实 `<text>` 元素），上下文 32,768，权重单文件约 **6.7GB**。**官方零跑分**：无 SSIM/LPIPS、无路径数对比、无具名硬件 tok/s，技术报告「即将发布」。本地显存官方未给数；第三方按 config 估算 12GB 可行、16GB 舒适、8GB 基本无望（估算非实测）。避坑三件：必须 `trust_remote_code=True` 且远程代码含 `eval()`（官方示例路径不触发，但生产要钉版本）；vLLM 路径需改 site-packages 源码；官方无 Mac/CPU 路径。
+</Callout>
+
+## 它与传统描摹工具的本质区别：写代码 vs 描边缘
+
+Potrace、VTracer 这类经典矢量化工具做的是「描摹」：沿像素边缘拟合路径，产物是一叠填充路径，没有文字、没有图层语义。Unlimited-SVG 做的是「重写」：它像语言模型写代码一样逐个生成 SVG 元素——形状、路径、颜色、坐标、绘制顺序，以及可编辑的真实 `<text>` 节点。提示词只有一个：`<image> SVG:`，没有对话界面，不能对它说「描边改成 2px」。
+
+架构上它把成本拆到两端（模型卡原文）：
+
+- **输入端**：DeepEncoder 将 2048×2048 画布压缩为 1024 个视觉 token，官方称保留小字、细线条与精确空间坐标——视觉前缀短，后续解码的每一步都便宜；
+- **输出端**：完整 SVG 常超过 10,000 token，MoE 只激活约 0.5B 参数/token，长序列生成的单步成本被压低。
+
+代价同样明确：语言模型式的生成会犯描摹工具不会犯的错——`<text>` 里的字可能认错、被遮挡的形状可能被幻觉补全。输出是「草稿级可编辑」，不是「像素级忠实」；官方参考脚本自己都要做 XML 解析校验与截断检测（生成未到 `</svg>` 直接报错），这说明截断是已知常态。
+
+## 宣称账：哪些能核查，哪些不能
+
+项目页的宣称全部是定性的，逐条拆：
+
+| 宣称 | 出处 | 可核查性 |
+| --- | --- | --- |
+| 2048² → 1024 视觉 token | 模型卡 / config | 可核查（架构参数） |
+| 激活约 0.5B/token | config.json（64 选 6 + 2 共享） | 可核查 |
+| 输出常超 10,000 token | 模型卡 | 可自测（见下文代码） |
+| 「实时生成」 | 项目页 | 不可核查（未具名硬件与 tok/s） |
+| 「此前只有 GPT-6.2 Astra、Fable 5.2 等前沿模型能做到」 | 项目页 | 厂商口径，无对比表 |
+| 与 Potrace/VTracer/付费工具的优劣 | 未提供 | 无数据（无 SSIM/LPIPS/路径数） |
+
+也就是说，能落地的只有架构账；效果账是空的。这不等于模型不好——官方提供了可喂自有图片的在线 Demo，亲手测比任何表格都直接——但任何「它替代了某某付费工具」的结论，目前都只能来自你自己的素材测试。
+
+## 部署账：12GB 是估算，版本钉子是真的
+
+官方要求：x86-64 Linux、uv、兼容的 NVIDIA 驱动、支持 BF16 的 GPU，未给显存数。第三方作者（dev.to 部署指南）按 config 估算：权重 3.34B×2 字节≈6.7GB；KV cache 约 60KB/token，30,000 token 生成约 1.8GB；加激活与 CUDA 开销后，12GB 单图可行、16GB 舒适、8GB 需量化才有戏。**这是估算、非实测**，官方 vLLM 命令的 `--gpu-memory-utilization 0.8`（24GB 卡预留约 19GB）是预分配策略，不是最低要求。
+
+三个真实的坑，全部来自模型卡原文与社区核查：
+
+1. **远程代码与 eval()**：加载需 `trust_remote_code=True`；社区已在 HF 讨论区指出 `modeling_unlimitedsvg.py` 中有 `eval()` 调用。第三方读源码后确认：`eval()` 位于 `infer()` 的 `save_results` 分支（疑似继承自 DeepSeek-OCR 的几何输出代码），官方示例传 `eval_mode=True` 且不开启 `save_results`，该路径不触发。但生产环境仍应钉死仓库 revision 再跑远程代码，不要跟随 main 漂移。
+2. **vLLM 路径改源码**：官方 vLLM 流程要求用正则改写 site-packages 里 `deepseek_ocr.py` 的 BASE_SIZE/IMAGE_SIZE/CROP_MODE。这会静默影响同一 venv 里的其他 DeepSeek-OCR 负载，`pip install -U` 还会把它冲掉——vLLM 环境必须专用。参考配置 `--max-num-seqs 1`，一次只处理一张图，批量吞吐要自己测。
+3. **版本钉子老且分叉**：Transformers 路径钉 `transformers==4.46.3`、`torch==2.6.0`；vLLM 路径钉 `vllm==0.33.0`、`torch==2.14.0`。两条路径两个 venv，别混。温度按图类型分档：CAD/图表/示意图用 0–0.3 保几何与文字精确，照片用 0.5–0.8 避免重复循环（模型卡原文）。
+
+## 可直接运行：官方推理 + 零跑分自测
+
+先按官方 Transformers 路径跑通（依赖安装见模型卡，此处从推理脚本开始；脚本要点：透明像素先合成到白底、长边缩放到 2048 并居中垫到灰色画布、贪心生成上限 30,000 token、提取 `<svg>...</svg>` 并做 XML 校验）。跑通后用第二段代码对输出做量化自测——这正是官方没给的那张表：
+
+```python
+# infer_hf.py 核心流程（依模型卡官方示例精简）
+import re
+from pathlib import Path
+from xml.etree import ElementTree
+import torch
+from PIL import Image, ImageOps
+from huggingface_hub import snapshot_download
+from transformers import AutoModel, AutoTokenizer
+
+model_path = snapshot_download("baidu/Unlimited-SVG")
+tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
+model = AutoModel.from_pretrained(
+    model_path, trust_remote_code=True, use_safetensors=True,
+    torch_dtype=torch.bfloat16, attn_implementation="eager",
+).eval().cuda()
+
+image = Image.open("/path/to/image.png").convert("RGB")
+prepared = Path("input.png")
+ImageOps.pad(ImageOps.exif_transpose(image), (2048, 2048),
+             method=Image.Resampling.BICUBIC, color=(127, 127, 127)).save(prepared)
+
+with torch.inference_mode():
+    raw = model.infer(tokenizer, prompt="<image> SVG:", image_file=str(prepared),
+                      output_path=".", base_size=2048, image_size=2048,
+                      crop_mode=False, eval_mode=True)
+match = re.search(r"<svg\b.*?</svg>", raw, re.DOTALL)
+if match is None:
+    raise RuntimeError("Incomplete SVG: generation truncated before </svg>")
+svg = match.group()
+ElementTree.fromstring(svg)  # 校验 XML 合法性
+Path("output.svg").write_text(svg, encoding="utf-8")
+```
+
+```python
+# 自测：量化官方没给的指标——路径数、文字节点、体积与截断率
+from pathlib import Path
+from xml.etree import ElementTree
+
+def audit_svg(path: str) -> dict:
+    text = Path(path).read_text(encoding="utf-8")
+    root = ElementTree.fromstring(text)
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    paths = root.findall(".//svg:path", ns) or root.findall(".//path")
+    texts = root.findall(".//svg:text", ns) or root.findall(".//text")
+    groups = root.findall(".//svg:g", ns) or root.findall(".//g")
+    return {
+        "file_kb": round(len(text.encode()) / 1024, 1),
+        "paths": len(paths),
+        "text_nodes": len(texts),      # 描摹工具为 0，这是语义矢量化的标志
+        "groups": len(groups),
+        "text_content": [t.text for t in texts][:10],  # 人工核对有无错字
+    }
+
+print(audit_svg("output.svg"))
+# 同一批素材再用 VTracer 跑一遍，对比 paths / file_kb / 16px 缩小后的可读性，
+# 才是「值不值得替换付费工具」的答案。
+```
+
+## 结论与避坑清单
+
+Unlimited-SVG 是目前少数把「语义矢量化」做成本地可跑开源模型的尝试：MIT 全放行、6.7GB 权重、单卡部署，对素材不能出内网的文档/设计流水线有真实吸引力。它的成色一句话概括：**架构账扎实、效果账空白、部署有钉子**。
+
+上手前逐项核对：
+
+1. 效果结论只认自测——官方零跑分，「实时」「媲美前沿模型」均为厂商口径且未具名硬件；
+2. 显存按估算备货：12GB 单图可行是第三方 config 估算非实测，批量与 vLLM 场景先压测再定规格；
+3. 远程代码钉 revision：`trust_remote_code=True` 必需，`eval()` 在官方示例路径不触发，但不要裸跟 main；
+4. vLLM 环境专用：改 site-packages 的补丁会影响同 venv 其他 DeepSeek-OCR 负载，且参考配置一次一张图；
+5. 输出按草稿处理：文字节点可能认错、遮挡形状可能幻觉，生产图标仍需人工过一遍，截断（缺 `</svg>`）要纳入重试逻辑；
+6. 温度分档：CAD/图表 0–0.3、照片 0.5–0.8，用错档位是重复循环与几何漂移的常见来源。
