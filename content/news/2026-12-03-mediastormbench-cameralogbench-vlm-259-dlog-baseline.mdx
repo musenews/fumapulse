@@ -1,0 +1,215 @@
+---
+title: "影视飓风拿调色题考倒 13 款大模型：榜首 Gemini 4 Carbon 也只有 25.9%，闭眼全选 D-Log 就有 16.4%——看懂画面和测准像素是两回事"
+description: "影视飓风联合多所高校 11 月 24 日在 arXiv 发布 MediaStormBench 首个子集 CameraLogBench（arXiv:2611.32172）：330 段真实 Log 素材、20 台机身、12 种曲线，让模型只看三帧画面从 17 个选项里识别编码。GitHub 官方排行榜 13 款模型中榜首 Gemini 4 Carbon 真实素材准确率 25.9%，而全选最常见的 DJI D-Log 就有 16.4%，7 款模型还不如这个闭眼基线。本文按论文、GitHub README 与排行榜原文拆清三笔账：索尼偏爱与弃答失败的先验账、同图换编码时小分类器 45% 对大模型 2–8% 的测量账、开卷给厂商公式后色卡 82% 对自然画面 17% 的规范—测量鸿沟，并给出可直接运行的基线测算与像素特征代码。"
+date: "2026-12-03"
+category: "前沿科研"
+tags: ["MediaStormBench", "CameraLogBench", "影视飓风", "多模态评测", "VLM", "Log 曲线", "视觉测量"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/MediaStorm-Tech/MediaStormBench"
+sourceName: "MediaStormBench 官方 GitHub 仓库 README 与排行榜（12 月 3 日核对）· arXiv:2611.32172 论文与 InfoQ 12 月 2 日报道核对（社区热度口径）"
+featured: true
+---
+
+调色师每天都要答一道题：这段素材是用哪条 Log 曲线拍的？答错，后面的色彩还原全错。影视飓风把这道真实工作题做成了评测——**CameraLogBench**，MediaStormBench 的第一个子集。结果很不给面子：13 款主流多模态模型只看画面答题，榜首也只有 **25.9%**，而「闭眼全选大疆 D-Log」就有 **16.4%**。
+
+先把口径钉死：这不是通用视觉理解榜。题目是专业影视后期里的定量测量任务——元数据丢失时，仅凭像素反推厂商的对数编码曲线。分数低，一半是题难（曲线数值接近、曝光未知），一半是模型的问题（靠场景联想猜，不做像素测量）。下面三笔账分开算，数字全部来自官方仓库排行榜与论文口径。
+
+<Callout type="info" title="核心结论速览">
+真实素材榜（每题两轮选项顺序取均值口径）：**Gemini 4 Carbon 25.9% 第一**，Gemini 3.8 Flash 20.0%、Kimi K3.1 Pro 19.6% 随后；随机猜测 5.9%，全选 DJI D-Log 16.4%。**7 款模型低于闭眼基线**，Qwen3.8-Max 5.8% 与随机无异。更关键的是对照实验：同一画面换编码重测，11 款大模型只有 **2–8%**，合成数据训练的小分类器有 **45%**；给厂商公式后，标准色卡能到 **82%**，自然画面只有 **17%**。结论不是「模型笨」，而是「读规范 ≠ 做测量」——没有工具与像素计算，VLM 现在还不能独立接管未知 Log 识别。
+</Callout>
+
+## 这套题到底考什么
+
+Log 是厂商各自的对数编码：把大范围的场景光压缩进像素码值，保留高光与暗部细节。还原时必须知道原曲线，错用一条（如把 RED Log3G10 素材按索尼 S-Log3 还原），画面立刻偏色偏亮度。元数据在转码与跨团队交接中经常丢失，调色师只能靠波形监视器加逐条试错。
+
+CameraLogBench 把这个流程标准化（官方仓库口径）：
+
+| 组成部分 | 规模 | 说明 |
+| :--- | :--- | :--- |
+| 真实素材 `real` | 330 段 Log 素材 + 77 段已调色负例，共 1,067 题 | 170 段来自影视飓风 12 个真实项目，160 段专项拍摄；20 台机身、12 种官方曲线、13 种曲线/色域组合 |
+| 真实色卡 `real_chart` | 30 题 | 10 台机身拍的标准色卡，有已知亮度参照 |
+| 合成自然场景 `synth_scene` | 710 题 | 100 个公开 HDR 场景按厂商公式编码，11 条曲线各 50 张 + 50 张非 Log |
+| 合成色卡 `synth_chart` | 53 题 | ColorChecker 按各曲线多档曝光编码 |
+| 同图换编码 `reencode` | 84 题 | 6 张真实帧反演到场景光后用每条曲线重编码：内容相同、答案不同 |
+
+每题给同一素材在 25%、50%、75% 处的三帧（1920px 宽、8-bit 无损 WebP），不给元数据，从 **17 个选项**里选编码（13 种真实组合 + 2 种未出现编码 +「非 Log」+「无法确定」），还要给出依据与两个候选。仓库同时提供 3840×2160 10-bit ProRes 原片，但评测走的是多模态 API 普遍支持的 8-bit 帧——这是论文自认的限制之一。
+
+## 第一笔账：榜单成色——榜首只比闭眼基线高 9.5 个百分点
+
+| 模型（真实素材，帧-only） | 真实素材 | 真实色卡 | 合成色卡 |
+| :--- | ---: | ---: | ---: |
+| Gemini 4 Carbon | **0.259** | 0.271 | 0.190 |
+| Gemini 3.8 Flash | 0.200 | 0.221 | 0.190 |
+| Kimi K3.1 Pro | 0.196 | 0.174 | 0.220 |
+| Qwen4-Max | 0.192 | 0.128 | 0.050 |
+| Gemini 3.1 Pro | 0.188 | 0.212 | 0.140 |
+| Kimi K3 | 0.182 | 0.083 | 0.150 |
+| Claude Sonnet 5.5 | 0.153 | 0.042 | 0.300 |
+| DeepSeek-V4.1-Flash | 0.145 | 0.053 | 0.080 |
+| GPT-6.1 Sol | 0.142 | 0.221 | 0.460 |
+| Qwen3.8-Flash | 0.139 | 0.032 | 0.090 |
+| GPT-6 Astra | 0.138 | 0.296 | 0.390 |
+| Claude Opus 5.5 | 0.130 | 0.042 | 0.420 |
+| Qwen3.8-Max | 0.058 | 0.024 | 0.050 |
+| 随机猜测 | 0.059 | 0.059 | 0.059 |
+| **全选 DJI D-Log（闭眼基线）** | **0.164** | – | – |
+
+读这张表要注意三件事：
+
+- **基线不低是因为分布不均。** 330 段里 54 段是 D-Log，占 16.4%。排行榜原文明确提醒了这点。所以「25.9% 第一」要翻译成「比最笨的常数策略高 9.5 个百分点」，而不是「四分之一答对」那么简单。
+- **论文 11 款与排行榜 13 款口径不同。** 论文正文的 11 款里最高是 Gemini 3.8 Flash 20.0%；排行榜新增 Gemini 4 Carbon（25.9%）与 Qwen4-Max（19.2%）。引用时别混。
+- **色卡列与真实列几乎脱钩。** Opus 5.5 合成色卡 42.0% 却真实素材只有 13.0%；Sol 合成色卡 46.0% 居首，真实素材 14.2%。有参照物时能算，不等于无参照时能测——这正是第三笔账。
+
+即便放宽到「两个候选里命中一个」，表现最好的 Opus 5.5 也只有 30%（论文口径）。这不是提示词没写好能救的量级。
+
+## 第二笔账：先验账——偏爱索尼、不会弃答
+
+研究团队做了两个探针，直接戳穿「蒙对」的成分：
+
+### 索尼偏爱：27–60% 的回答选了只占 9% 的答案
+
+11 款模型中 10 款最常选索尼 S-Log3，占各自回答的 27%–60%，但 S-Log3 素材只占测试集 9%。模型在用「摄影知识先验」答题：索尼是它最熟悉的品牌，于是默认往索尼猜。反过来，看到航拍就联想大疆，能猜对品牌却分不清 D-Log 与 D-Log M——品牌识别与曲线识别被论文分开测，差距正说明联想代替了测量。
+
+### 拿掉正确答案：80–100% 转去选错，而不是弃答
+
+探针 `curve_absent` 把正确选项移除、保留「无法确定」。在原本答对的题目中，各模型 80%–100% 转向其他错误选项，几乎不弃答。对生产流程而言，这比答错更危险：调色师需要的是「不确定就说不确定」，模型给的却是自信的错误曲线。
+
+少数例外值得记：零样本下 GPT-6 Astra 有 46%、GPT-6.1 Sol 有 32% 的回答主动选「无法确定」。在真实交接场景里，这种克制比多对几道题更值钱——选型时应把弃答率与准确率一起看。
+
+### 同图换编码：内容不变、答案变了，模型还是选同一个
+
+`reencode` 把同一帧用不同曲线重编码，景物一模一样、只有编码不同。真会测量的系统应给出不同答案；11 款大模型正确率只有 **2%–8%**，倾向于重复同一个答案。而一个用合成数据训练、只学像素数值分布的小型分类器，拿到 **45%**。这组对照是全篇最硬的证据：差距不在知识量，在有没有真的去算像素。
+
+## 第三笔账：规范—测量鸿沟——开卷也救不了自然画面
+
+「把厂商手册给它不就行了？」团队试了：把各厂商技术规范与测量指南放进上下文。
+
+| 设置 | 结果（论文口径） | 读法 |
+| :--- | :--- | :--- |
+| 真实素材 + 规范 | Astra 14% → 27%，Sol → 25%，其余 9 款变化有限 | 只有两款明显受益 |
+| 合成色卡 + 规范 | Astra 39% → **82%** | 有已知亮度参照时，公式真能用上 |
+| 合成自然场景 + 规范 | Astra 只有 **17%** | 无参照时，规范几乎帮不上忙 |
+| 传统公式法（读像素计算） | 真实素材 9%，合成色卡 **100%** | 题本身缺参照时，公式也无能为力 |
+| 小分类器（合成训练） | 真实素材 14%，同图换编码 45% | 学像素分布比读规范更接近任务本质 |
+
+这组数字要分两层读。第一层是**题目可辨识性**：不同曲线数值接近，曝光又未知——画面偏亮到底是曲线不同还是曝光高了一档，仅凭像素有时原则上分不开，所以公式法在真实素材上也只有 9%。第二层才是**模型执行力**：在色卡这种「参照齐全、只差计算」的设置里，公式法 100%，最好的大模型 82%——读懂了规范，执行测量时仍漏。论文把这叫 Specification–Measurement Gap（规范—测量鸿沟），这个命名值得记住：它会出现在一切「给模型文档让它做定量判断」的场景里，不只调色。
+
+<Callout type="warn" title="避坑提醒：别把 VLM 当调色测量仪">
+1. **不要用通用 VLM 直接判定未知 Log 曲线并自动套用还原。** 当前榜首 25.9% 的错误率意味着约四分之三素材会被套错曲线，且模型很少弃答，错误是静默的。
+2. **品牌猜对 ≠ 曲线猜对。** 流程里若用模型做初筛，必须强制输出候选集 + 不确定标记，再用波形/像素工具复核，不能只取 top-1。
+3. **给规范文档不是银弹。** 无亮度参照的自然画面上，规范带来的提升接近于零；先补参照（色卡、灰卡、拍摄记录）再谈模型。
+4. **注意 8-bit 评测与 10-bit 原片的差。** 排行榜用的是 API 友好的 8-bit 帧；你的流水线若能喂 10-bit 原始码值，结论需重测，别直接外推。
+</Callout>
+
+## 拿来即用：复现评测 + 自己先算基线
+
+官方仓库是 Apache-2.0，数据在 Hugging Face（`mediatech-tech/MediaStormBench`）。复现真实素材榜的命令（仓库 Quick start 原文，密钥用环境变量注入、勿写进代码）：
+
+```bash title="cameralogbench-quickstart.sh"
+git clone https://github.com/MediaStorm-Tech/MediaStormBench
+cd MediaStormBench/CameraLogBench
+pip install -r requirements.txt
+
+# 约 3 GB（不含原始视频）
+hf download mediatech-tech/MediaStormBench --repo-type dataset \
+    --include "CameraLogBench/*" --exclude "CameraLogBench/videos/*" --local-dir data
+
+export OPENAI_BASE_URL=https://api.openai.com/v1
+export OPENAI_API_KEY="<your-key>"   # 用你自己的密钥，勿提交到仓库
+
+python -m cameralogbench.eval.runner \
+    --annotations data/CameraLogBench/annotations/real.jsonl --data-root data/CameraLogBench \
+    --models gpt-6.1-sol --tiers zero_shot --frames k3 \
+    --rotations 2 --effort high --max-tokens 32000 --out runs/real__gpt-6.1-sol.jsonl
+
+python -m cameralogbench.eval.score \
+    --annotations data/CameraLogBench/annotations/real.jsonl \
+    --results 'runs/real__*.jsonl' --report runs/real_report
+```
+
+在跑任何模型之前，先用下面这段代码把三条基线算清楚——这是判断「模型到底有没有用」的最低门槛，任何低于常数基线的系统都不该上线：
+
+```python title="log-baselines.py"
+"""CameraLogBench 基线测算：先算常数策略，再谈模型。
+
+输入是官方排行榜的真实素材准确率；输出每款模型相对
+「全选 DJI D-Log」基线的增益与二项置信区间（Wilson）。
+"""
+import math
+
+# 官方排行榜真实素材准确率（GitHub README，2026-12-03 核对）
+LEADERBOARD = {
+    "Gemini 4 Carbon": 0.259, "Gemini 3.8 Flash": 0.200,
+    "Kimi K3.1 Pro": 0.196, "Qwen4-Max": 0.192,
+    "Gemini 3.1 Pro": 0.188, "Kimi K3": 0.182,
+    "Claude Sonnet 5.5": 0.153, "DeepSeek-V4.1-Flash": 0.145,
+    "GPT-6.1 Sol": 0.142, "Qwen3.8-Flash": 0.139,
+    "GPT-6 Astra": 0.138, "Claude Opus 5.5": 0.130,
+    "Qwen3.8-Max": 0.058,
+}
+ALWAYS_DLOG = 54 / 330      # 0.164：最频繁曲线占比
+RANDOM = 1 / 17             # 约 0.059：17 选 1
+N_CLIPS = 330               # 真实 Log 素材数（近似独立样本量）
+
+
+def wilson(p: float, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Wilson 95% 置信区间；n 用素材数近似，轮次相关会让真区间更宽。"""
+    denom = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return centre - half, centre + half
+
+
+if __name__ == "__main__":
+    print(f"随机基线 {RANDOM:.3f} | 全选 D-Log 基线 {ALWAYS_DLOG:.3f}")
+    for name, acc in LEADERBOARD.items():
+        lo, hi = wilson(acc, N_CLIPS)
+        gain = acc - ALWAYS_DLOG
+        verdict = "高于闭眼基线" if lo > ALWAYS_DLOG else "与闭眼基线不可区分/更低"
+        print(f"{name:22s} {acc:.3f}  95%CI [{lo:.3f},{hi:.3f}]  增益 {gain:+.3f}  {verdict}")
+    # 读法示例：榜首 0.259 的 CI 下界仍高于 0.164，可确认优于常数策略；
+    # 中段多款模型的 CI 与 0.164 重叠——「排第几」在统计上并不可靠，
+    # 选型应看弃答行为与工具复核设计，而不是零点几个百分点的名次。
+```
+
+想验证「小分类器为什么赢」，可以先跑像素特征脚手架：对每帧算分通道分位数与高光滚降特征，再用合成重编码数据训一个逻辑回归——这正是论文小分类器的思路（学像素分布，而非背品牌知识）：
+
+```python title="pixel-features.py"
+"""像素分布特征脚手架：Log 曲线改变的是码值分布形状，先把形状量出来。
+
+依赖 numpy + Pillow。输出特征可直接喂给 sklearn 的 LogisticRegression，
+用 synth_scene / reencode 合成数据训练，再在 real 上验收。
+"""
+import numpy as np
+from PIL import Image
+
+QUANTILES = [0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99]
+
+
+def frame_features(path: str) -> np.ndarray:
+    img = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64) / 255.0
+    feats = []
+    for ch in range(3):
+        vals = img[:, :, ch].ravel()
+        feats += list(np.quantile(vals, QUANTILES))
+        feats += [vals.mean(), vals.std(),
+                  float((vals > 0.98).mean()),   # 高光溢出占比
+                  float((vals < 0.02).mean())]   # 暗部压死占比
+    lum = img.mean(axis=2).ravel()
+    feats += list(np.quantile(lum, QUANTILES))
+    return np.array(feats)
+
+
+if __name__ == "__main__":
+    # 用法：对同一素材三帧取均值特征，与标注曲线配对后训练分类器；
+    # 验收时务必按「项目/机身」分组切分，避免同素材帧泄漏虚高成绩。
+    print(frame_features("frame_025.webp").round(4))
+```
+
+## 接下来盯什么
+
+- **工具版评测。** 论文明确下一步把工具调用与 Agent Harness 引进来：让模型自己读像素、画波形/矢量示波、写脚本筛曲线、调调色软件试还原再自检。工具版分数若大幅跳升，说明瓶颈在执行通道；若仍卡住，瓶颈在定量推理本身。两种结果都值得等。
+- **10-bit 原生输入与已调色素材反推。** 当前 8-bit 帧丢了原始码值精度；支持 10-bit 后，小分类器与公式法的天花板都会变，排行榜需要重跑。
+- **MediaStormBench 后续子集。** CameraLogBench 只是第一套题，团队计划把影视制作其他环节的真实难题逐个变子集。生产方自己出题、自己公开数据与代码的评测，比厂商自报榜单可信得多，值得长期跟踪。
+
+一句话收束：这套题的价值不在「谁第一」，而在它用可复现的对照实验把「看懂」与「测准」拆开了。任何打算把 VLM 放进定量流水线（调色、质检、测量、审计）的团队，都应该先在自己的任务上复刻这三组探针：常数基线、拿掉正确答案、同内容换参数。过不了这三关的模型，只能当助手，不能当仪器。
