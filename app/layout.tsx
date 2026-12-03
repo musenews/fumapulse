@@ -5,6 +5,7 @@ import { Geist, Geist_Pixel, JetBrains_Mono, Noto_Sans_SC } from 'next/font/goog
 import { RootProvider } from 'fumadocs-ui/provider/next';
 import { CATEGORY_ORDER } from '@/lib/source';
 import { SITE_DESCRIPTION, SITE_NAME } from '@/lib/layout.shared';
+import { LunarAIDrawer } from '@/components/ai/lunar-ai-drawer';
 
 const geist = Geist({
   variable: '--font-geist-sans',
@@ -107,6 +108,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           }}
         >
           {children}
+          <LunarAIDrawer />
         </RootProvider>
       </body>
     </html>

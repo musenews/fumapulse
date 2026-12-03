@@ -21,6 +21,7 @@ import {
   paintMate,
 } from './mascot/paint';
 import { createTalk, type TalkController } from './mascot/talk';
+import { openLunarAI } from '@/components/ai/lunar-ai-bus';
 
 interface SatelliteConfig {
   layer: Layer;
@@ -687,7 +688,8 @@ export function HeroStage() {
   const handleMascotWave = () => {
     waveUntilRef.current = performance.now() + 2600;
     talkRef.current?.advance();
-    setStatus('mascot://hello :D · cycling greeting bubble');
+    setStatus('mascot://lunar-ai · easter egg unlocked :D');
+    openLunarAI({ source: 'mascot' });
   };
 
   return (
@@ -708,7 +710,9 @@ export function HeroStage() {
         height={MATE_H}
         role="button"
         tabIndex={0}
-        aria-label="FumaPulse 像素看板娘（点击切换问候语）"
+        aria-label="FumaPulse 月球像素小人（点击解锁隐藏 AI 彩蛋）"
+        title="点我解锁月球 AI 彩蛋 :D"
+        onMouseEnter={() => setStatus('mascot://lunar-ai · 点我解锁月球 AI 彩蛋 :D')}
         onClick={handleMascotWave}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -724,7 +728,11 @@ export function HeroStage() {
         ref={bubbleRef}
         data-bubble=""
         data-state="off"
-        className="pointer-events-auto absolute top-0 left-0 z-30 isolate w-max max-w-[calc(100%-12px)] pr-0.75 pb-3.25 font-mono text-[11px] leading-4.5 font-normal select-text sm:text-xs sm:leading-5 data-[state=off]:invisible"
+        role="button"
+        tabIndex={-1}
+        onClick={handleMascotWave}
+        title="点击召唤月球 AI 助手"
+        className="pointer-events-auto absolute top-0 left-0 z-30 isolate w-max max-w-[calc(100%-12px)] cursor-pointer pr-0.75 pb-3.25 font-mono text-[11px] leading-4.5 font-normal select-none sm:text-xs sm:leading-5 data-[state=off]:invisible"
       >
         <span
           aria-hidden

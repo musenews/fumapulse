@@ -10,9 +10,9 @@ import { CROWN_CELL, MATE_PAD } from './sprite';
  */
 
 export const GREETINGS: readonly (readonly [string, string])[] = [
-  ['嗨！欢迎来到 FumaPulse :D', '知乎/小红书/虎扑 AI 爆款每小时同步'],
-  ['按 ⌘K 毫秒检索全部深度实测', '按 D 体验抖动光影切换！'],
-  ['每小时全自动采编', '只留硬核真干货，拒绝水文 :D'],
+  ['嗨！欢迎来到 FumaPulse :D', '点我一下，解锁月球隐藏 AI 彩蛋！'],
+  ['按 ⌘K 毫秒检索全部深度实测', '按 D 切换光影 · 按 ⌘I 召唤我 :D'],
+  ['每小时全自动硬核采编', '点我可以自由聊天，还能传图看图 :D'],
 ];
 
 const TYPE_MS = 38;
