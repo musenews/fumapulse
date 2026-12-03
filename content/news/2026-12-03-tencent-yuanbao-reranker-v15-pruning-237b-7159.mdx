@@ -1,0 +1,118 @@
+---
+title: "腾讯 Yuanbao-Reranker v1.5 剪掉 41% 参数只掉 2.04 分：2.37B 五面板 71.59、0.41B 跑出 69.50——但代码面板掉 2.70、1.49 倍加速测的不是这个权重"
+description: "腾讯元宝搜索 12 月 1 日在 arXiv 发布技术报告、12 月 2 日在 Hugging Face 放出 Yuanbao-Reranker v1.5 两个检查点：把 4.022B 的 v1 沿 FFN 宽度、GQA 头组、深度三轴结构化剪枝到 2.370B，五面板平均 nDCG@10 从 73.63 降到 71.59；0.410B 版 69.50。本文按官方模型卡与技术报告拆清三笔账：每项分数损失花在哪块面板上、FLOPs 降 45.8% 为什么只换来 1.49 倍实测加速且该数字测的是同形状 Qwen3 目标、以及 v1 提示模板与左填充两个静默改分的接入坑，并给出可直接运行的批量打分与成本测算代码。"
+date: "2026-12-03"
+category: "开源生态"
+tags: ["腾讯", "Yuanbao-Reranker", "重排序", "结构化剪枝", "RAG", "Qwen3", "开源权重"]
+readingTime: "8 分钟"
+sourceUrl: "https://huggingface.co/tencent/Tencent-Yuanbao-Reranker-v1.5-2B"
+sourceName: "腾讯元宝搜索 Hugging Face 模型卡「Tencent-Yuanbao-Reranker-v1.5-2B」（12 月 3 日核对）· arXiv:2612.01429 技术报告与 0.4B 模型卡核对"
+featured: false
+---
+
+12 月 1 日，腾讯元宝搜索在 arXiv 提交技术报告（arXiv:2612.01429），12 月 2 日在 Hugging Face 放出 **Yuanbao-Reranker v1.5** 的两个检查点：**2.370B** 与 **0.410B**。它做的事很具体：把已训练好的 Yuanbao-Reranker v1（4.022B）沿三条轴做结构化剪枝——FFN 中间宽度、GQA 头组、层数——再用排序感知目标做恢复训练，导出后仍是普通稠密 Qwen3 架构，无掩码、无稀疏内核、无自定义代码，标准 `transformers` 路径直接加载。先说清口径：本文全部数字来自腾讯官方模型卡与技术报告（厂商自测，协议为五面板：对 Qwen3-Embedding-0.6B 召回的 Top-100 候选重排，MTEB v1.38.9、FP16 推理、nDCG@10×100）；加速数字有一处口径不一致，下文单独标注。一句话结论：**v1.5 证明了「剪枝 + 恢复训练」能把重排器成本压到约五成半、平均分只掉 2.04——但这 2.04 分不是均匀掉的：代码面板掉 2.70、长文档面板掉 2.43，中文面板只掉 1.26；选 2B 还是 0.4B，取决于你的流量里代码与长文档占多少，而不是平均分。**
+
+<Callout type="info" title="核心结论速览">
+2.370B 版：参数保留 58.93%（4.022B→2.370B），T=2048 解码 FLOPs 保留 54.20%（降 45.8%），权重文件 4.41 GiB；五面板平均 **71.59**，比 v1 的 73.63 低 **2.04**。分面板损失：CMTEB-R −1.26、MMTEB-R −1.81、BEIR −2.01、MLDR −2.43、MTEB-Code **−2.70**。0.410B 版：平均 **69.50**，比其源模型 v1 0.6B（70.96）低 1.46，权重仅 0.76 GiB。同参数对照：2.370B 版比同形状剪出的 Qwen3 目标高 0.92；头剪枝单独值 6.2% 参数换 0.55 分。加速：报告称 100 候选 FiQA2018 查询中位端到端 **1.49×**（batch=1、eager PyTorch），但模型卡限制节明确写该延迟测的是**同形状 Qwen3 目标、不是本检查点**——引用时必须带这个限定。接入两坑：提示必须用 v1 布局（结尾五换行）而非 Qwen3 的 think 模板；批处理必须左填充，否则静默读到 pad 的 logits。
+</Callout>
+
+## 分数账：2.04 分掉在哪五块面板上
+
+官方五面板表（nDCG@10×100，越高越好；Δ 以本模型为参照）：
+
+| 模型 | 参数 (B) | CMTEB-R | MMTEB-R | BEIR | MLDR | MTEB-Code | 平均 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **v1.5 2B（本模型）** | **2.370** | 77.05 | 72.27 | 62.73 | 67.61 | 78.28 | **71.59** |
+| v1 4B（已发布） | 4.022 | 78.31 | 74.08 | 64.74 | 70.04 | 80.98 | 73.63 |
+| v1.5 仅 FFN+层（I+L） | 2.527 | 77.23 | 72.54 | 62.91 | 68.86 | 79.15 | 72.14 |
+| Qwen3-Reranker-4B（已发布） | 4.022 | 76.05 | 71.29 | 63.66 | 69.35 | 80.33 | 72.13 |
+| Qwen3 同形状 I+H+L | 2.370 | 75.70 | 70.84 | 61.82 | 68.02 | 76.95 | 70.67 |
+
+逐项读：
+
+1. **损失分布不均，代码与长文档最贵。** 相对 v1，2B 版中文 CMTEB-R 只掉 1.26，多语言 MMTEB-R 掉 1.81，BEIR 掉 2.01，长文档 MLDR 掉 2.43，代码掉 2.70。模型卡自己也点名 MTEB-Code 是最大面板损失。推论：中文问答类 RAG 用 2B 版几乎无痛；代码检索、长文档重排的流量要按面板分开算账，平均分会低估你的实际损失。
+2. **头剪枝是边际最差的一刀。** 只剪 FFN+层的 2.527B 中间版平均 72.14（比 v1 只掉 1.49）；再剪 GQA 头组（Q32/KV8→Q24/KV6）到 2.370B，省 6.2% 参数、再掉 0.55 分。0.4B 侧同理：额外头剪枝的 0.382B 变体比 0.410B 版再掉 1.04 分。结论很硬：**深度与 FFN 宽度先剪，头组最后剪**——报告十个联合目标（六个源检查点，覆盖 Qwen3/Qwen2/Gemma）的总账也是参数降 31.16–41.07%、FLOPs@2048 降 39.35–49.25%、平均分降不超过 2.06，头剪枝在每个规模上都是性价比最低的那一步。
+3. **同参数赢 Qwen3，但差距在噪声边缘。** 2.370B 同形状对照，Yuanbao 派生版 71.59 对 Qwen3 派生版 70.67，高 0.92；0.410B 同形状高 0.40。模型卡限制节明确写：每个目标只跑了一次恢复训练、无种子方差估计，零点几分的差在跑次波动之内。0.92 大概率是真优势（源模型 v1 本就比 Qwen3-Reranker-4B 高 1.50），0.40 则只能说「不输」。选型时把这条当作「腾讯源模型的蒸馏质量更好」的弱证据，不要当作 0.4 分的确定性收益。
+4. **0.4B 的性价比被低估了。** 0.410B 版平均 69.50，比已发布的 Qwen3-Reranker-0.6B（67.32）高 2.18，尽管参数少 31%；与 2B 版的差距是 2.09 分，换来的是权重 0.76 GiB 对 4.41 GiB（5.8 倍体积差）。对候选量大、延迟敏感的在线重排，0.4B 是这批发布里更值得先试的那个；对离线精排、代码检索，2B 的面板损失更小。
+
+## 成本账：FLOPs 降 45.8%，为什么只快 1.49 倍
+
+先算理论账。2B 版相对 v1：参数保留 58.93%，线性 FLOPs 保留 54.55%，T=2048 解码 FLOPs 保留 54.20%。若推理完全由 FLOPs 决定，加速上限约 1/0.542 = **1.85×**。报告实测：100 候选 FiQA2018 查询、候选 batch=1、单加速器 eager PyTorch，中位端到端加速 **1.49×**——达到 FLOPs 理想值的约 81%。差出来的 19% 不难理解：pointwise 重排每候选一次前向，batch=1 时内核启动、tokenizer、分词与 Python 开销占比高，权重读取（4.41 GiB vs 源模型约 7.5 GiB 量级）而非计算常常是瓶颈；剪掉的层数（36→24）同时减少了每层固定开销，这部分是赚的，词表与嵌入层（151,669 词表、绑定嵌入）没剪，这部分是摊不掉的固定税。
+
+但这里有一处必须标注的口径冲突：arXiv 摘要写「对已发布 Yuanbao 检查点的单加速器测量显示……2.370B 目标达到 1.49×」；而 HF 模型卡限制节写「延迟测的是同形状 Qwen3 目标（1.49×……），不是本检查点」。两处说法不一致。本文按更保守的模型卡口径引用：**1.49× 是同形状代理目标的测量，本检查点的真实加速未经官方直接测量**。形状相同（层数、宽度、头数一致）意味着该数字大概率可迁移，但权重数值不同不影响稠密推理速度，所以迁移风险主要在测量环境（eager、batch=1）而非权重本身——上生产前用你自己的 batch 与序列长度复测，这正是下面代码要做的事。
+
+把成本算到业务量级（假设单次查询重排 100 候选、每候选约 512 token，数字为测算示例而非官方实测）：
+
+| 指标 | v1 4B（源） | v1.5 2B | v1.5 0.4B |
+| --- | --- | --- | --- |
+| 参数 | 4.022B | 2.370B | 0.410B |
+| 权重文件 | 约 7.5 GiB（bf16 估算） | 4.41 GiB | 0.76 GiB |
+| 解码 FLOPs@2048（相对） | 100% | 54.20% | 59.21%（相对其 0.6B 源） |
+| 五面板平均 | 73.63 | 71.59 | 69.50 |
+| 适合 | 离线精排、代码/长文档 | 在线重排主力 | 高 QPS、边缘/单卡多实例 |
+
+注意 0.4B 的 FLOPs 保留率（59.21%）是相对它自己的 0.596B 源模型，与 2B 的 54.20% 不可直接横比；横比看绝对参数：0.41B 约为 2.37B 的 17%，同等 batch 下吞吐差距远大于面板分差，这正是高 QPS 场景先试 0.4B 的理由。
+
+## 接入账：两个静默改分的坑与批量打分代码
+
+### 坑一：提示模板用 v1 布局，不是 Qwen3 布局
+
+检查点用 Yuanbao v1 的提示布局：assistant 前缀以四换行 cue 结尾（连同 header 自带换行共五换行），相关性 logits 从该位置读出。用 Qwen3 的 `<think>\n\n</think>\n\n` 模板打分不会报错，只会静默改变 token 序列、进而改变分数——这是模型卡原文警告的坑。字段为冒号前缀，instruction 缺省为 "Given a web search query, retrieve relevant passages that answer the query"。
+
+### 坑二：批处理必须左填充
+
+参考路径是逐候选一次前向。批处理时必须 `tokenizer.padding_side = "left"`，保证索引 `-1` 仍是决策位置；右填充会静默读到 pad token 的 logits，分数全错但不报错。打分用 `sigmoid(z_yes − z_no)`（yes/no 的 token id 为 9693/2152），与两 token softmax 概率单调等价。
+
+### 可直接运行的批量打分与成本测算
+
+```python
+import time, torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+MODEL = "tencent/Tencent-Yuanbao-Reranker-v1.5-2B"  # 或 -0.4B
+tok = AutoTokenizer.from_pretrained(MODEL)
+tok.padding_side = "left"  # 坑二：左填充，保证 -1 是决策位
+model = AutoModelForCausalLM.from_pretrained(
+    MODEL, torch_dtype=torch.bfloat16, device_map="cuda").eval()
+
+SYSTEM = ('Judge whether the Document meets the requirements based on the Query '
+          'and the Instruct provided. Note that the answer can only be "yes" or "no".')
+INSTR = "Given a web search query, retrieve relevant passages that answer the query"
+YES, NO = 9693, 2152
+
+def prompt(q, d):
+    # 坑一：v1 布局，结尾四换行 cue（共五换行），不要用 Qwen3 think 模板
+    return (f"<|im_start|>system\n{SYSTEM}<|im_end|>\n"
+            f"<|im_start|>user\n: {INSTR}\n: {q}\n: {d}<|im_end|>\n"
+            f"<|im_start|>assistant\n" + "\n" * 4)
+
+@torch.no_grad()
+def rerank(query, docs, batch=32):
+    scores = []
+    for i in range(0, len(docs), batch):
+        chunk = docs[i:i + batch]
+        enc = tok([prompt(query, d) for d in chunk], add_special_tokens=False,
+                  padding=True, return_tensors="pt").to(model.device)
+        logits = model(**enc, use_cache=False).logits[:, -1].float()
+        scores += torch.sigmoid(logits[:, YES] - logits[:, NO]).tolist()
+    return sorted(range(len(docs)), key=lambda i: -scores[i]), scores
+
+# 成本测算：先用你自己的候选长度与 batch 复测，再决定 2B / 0.4B
+docs = ["示例文档 " * 50] * 100
+t0 = time.time(); order, _ = rerank("示例查询", docs); dt = time.time() - t0
+print(f"100 候选耗时 {dt:.2f}s -> {100/dt:.1f} 候选/s，单查询延迟 {dt*1000:.0f}ms")
+for qps in (1, 10, 50):
+    print(f"目标 {qps} 查询/s（每查询 100 候选）需约 {qps*dt:.1f} 张等效卡（未计批处理增益）")
+```
+
+### 上线前核对清单
+
+- **许可**：权重按「Tencent Yuanbao-Reranker license」发布（非 Apache 2.0；架构与分词器源自 Qwen3、为 Apache 2.0）。商用前读 LICENSE 原文，不要按 Qwen3 的许可想当然。
+- **不是聊天模型**：以 yes/no 双 token 读出训练，未附 `generation_config.json`，`generate()` 不是预期路径；接进生成式流水线前先做接口隔离。
+- **无数据与教师权重**：报告放出的是剪枝流水线代码（GitHub: Tencent/Tencent-Yuanbao-Reranker-v1.5）与两个检查点，训练数据与教师检查点未发布，复现「恢复训练」需自备排序数据。
+- **协议边界**：五面板分数是「Qwen3-Embedding-0.6B 召回 Top-100 后重排」的条件分数，换召回器、换候选深度（Top-20/Top-500）后分数不可直接迁移；用你的召回集重测 nDCG 再定阈值。
+- **显存**：2B 权重 4.41 GiB，bf16 推理加激活与 KV（pointwise 短序列、use_cache=False）后 8GB 卡可跑；0.4B 权重 0.76 GiB，单卡可多实例并行，适合按 QPS 横向铺。
+
+## 一句话选型
+
+中文为主的在线 RAG 重排：先上 **0.4B**（69.50 分、0.76 GiB），用你的召回集测 nDCG 与延迟，不够再升 2B；代码检索或长文档精排：直接 **2B**，且预算里预留 Code 面板 −2.70 的损失，必要时对代码流量保留 v1 或 Qwen3-Reranker-4B 做二级精排。想把这套剪枝用到自己的重排器上：报告的十目标总账给出了可迁移的配方顺序——先剪深度与 FFN、恢复训练、最后才考虑头组，且每步都要预留约 0.5–1.5 分的面板损失预算。腾讯这批发布真正的价值不在 71.59 这个分数，而在于它把「剪多少、掉多少分、掉在哪块面板」全部摊开写了——这种可审计的剪枝账，比再刷一个平均分对工程选型有用得多。

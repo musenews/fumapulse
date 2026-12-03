@@ -1,0 +1,116 @@
+---
+title: "GPT-6.2 Cyber 官宣却没交跑分、价格和日期：真正上线的是 GPT-6 Cyber 上 Bedrock，$5 万额度 120 天过期——Daybreak 红蓝分级与 Continuum 闭环账"
+description: "OpenAI 与 AWS 12 月 1 日在 re:Invent 宣布扩大合作：GPT-6 Cyber 即日起经 Daybreak Red 上 Amazon Bedrock，GPT-6.2 Cyber 只有一句「coming soon、更强且更省 token」；同时 OpenAI 出资 2500 万美元额度、每家关键服务客户 $5 万、2027 年 3 月 31 日过期。本文按 OpenAI 与 Amazon 两份官方公告拆清三笔账：额度到底够几家烧多久、上一代 GPT-6 Cyber 的厂商跑分与真实战绩成色、以及 Continuum 接入 Daybreak 后漏洞从发现到补丁的闭环怎么跑，并给出可直接运行的额度测算代码。"
+date: "2026-12-03"
+category: "AI 基础设施"
+tags: ["OpenAI", "GPT-6.2 Cyber", "GPT-6 Cyber", "Daybreak", "Amazon Bedrock", "AWS Continuum", "网络安全"]
+readingTime: "8 分钟"
+sourceUrl: "https://openai.com/index/openai-aws-reinvent-2026/"
+sourceName: "OpenAI 官方公告「OpenAI and AWS expand partnership at re:Invent」（2026-12-01）· Amazon 官方公告「AWS and OpenAI partner to help enterprises scale AI securely」（2026-12-01）与 OpenAI GPT-6 Cyber 发布文核对（12 月 3 日）"
+featured: true
+---
+
+12 月 1 日，OpenAI 与 AWS 在 re:Invent 2026 宣布扩大合作，头条是 **GPT-6.2 Cyber**。但把两份官方公告逐句读完会发现一个不对称：新模型只有一句话——「coming soon to Bedrock, with stronger performance on cyber tasks and more efficient token use」；真正即日起可用的，是上一代 **GPT-6 Cyber 经 Daybreak Red 上 Amazon Bedrock**，外加一笔真金白银：OpenAI 出资最高 **2500 万美元** AWS 额度，关键服务行业合格客户每家 **$50,000**，**2027 年 3 月 31 日过期**。先说清口径：本文数字全部来自 OpenAI 与 Amazon 官方公告及 OpenAI 的 GPT-6 Cyber 发布文（厂商口径，跑分未经独立复现）；GPT-6.2 Cyber 的跑分、价格、发布日期，两份公告都没有给，本文不替它补。一句话结论：**这轮发布卖的不是新模型，而是分发与准入——把「会写 exploit 的模型」做成云上可采购、带审计、带额度补贴的防御产品；对安全团队真正的账是三笔：$5 万额度在 120 天里烧不烧得完、Daybreak 红蓝两级各自能干什么、以及 Continuum 的环境证据如何决定一个漏洞值不值得立刻打断工程排期。**
+
+<Callout type="info" title="核心结论速览">
+即日起可用：合格 AWS 客户经 **Daybreak Red** 用 GPT-6 Cyber（深度 exploit 开发与授权安全测试），经 **Daybreak Blue** 用 GPT-6 Sol / Luna（验证漏洞与补丁、拒绝更少）。GPT-6.2 Cyber：仅「即将上 Bedrock + 经 OpenAI 提供」，无跑分、无价格、无日期；GeekWire 报道 Altman 称目标是今后 Cyber 模型与 Bedrock 同日发布（媒体口径，非公告承诺）。额度账：$25M ÷ $50k = 最多 **500 家**拿满；12 月 1 日到 3 月 31 日共 **120 天**，$5 万摊开是约 **$417/天**。上一代成色（厂商口径）：ExploitGym **48.5%**（GPT-5.6 Cyber 32.1%），无源码 Web 渗透召回 **40.3%**（GPT-6 Astra 32.0%），RemoteExploitBench 完成 **95%**（Astra+Blue 拒绝 100%）；真实战绩：为 Linux 1,724 个漏洞中的 **948 个**写出可用提权 exploit、发现 Firefox **81 个**此前未知高危漏洞。准入不是开放注册：Daybreak Red API 默认 IP 白名单，零数据保留客户须走 PSP 加密审查（记录保留 30 天）。
+</Callout>
+
+## 额度账：$2500 万够几家，$5 万要多快烧完
+
+两份公告对额度的表述一致：OpenAI 出资（OpenAI-funded）最高 $25 million AWS credits，面向关键服务行业（essential services）的合格 AWS 客户，每家 $50,000，用于 Bedrock 上合格的 Daybreak 模型，2027 年 3 月 31 日过期。三个直接推论：
+
+| 项目 | 数字 | 推导 |
+| --- | --- | --- |
+| 拿满额度的客户数上限 | 500 家 | $25,000,000 ÷ $50,000 |
+| 额度窗口 | 120 天 | 2026-12-01 → 2027-03-31 |
+| 每家日均烧速（烧满所需） | 约 $417/天 | $50,000 ÷ 120 |
+| 每周烧速 | 约 $2,917/周 | $50,000 ÷ 17.1 周 |
+
+读这笔账要注意三点：
+
+1. **这是获客补贴，不是降价。** 额度只能花在 Bedrock 的 Daybreak 模型上，且有行业与资格门槛；公告没有公布 Daybreak 模型在 Bedrock 的 token 单价，所以 $5 万能买多少次漏洞验证，官方材料算不出来——任何给出具体「能跑 N 次扫描」的说法都是编的。正确做法是拿到 Bedrock 报价后用下面的代码反推。
+2. **过期是硬约束，且窗口包含年底冻结期。** 120 天里有圣诞与新年变更冻结、春节（2027 年 2 月中旬），关键服务行业的变更窗口本就稀缺。$417/天的平均烧速意味着：若前 60 天只做试点烧掉 20%，后 60 天要烧到 $667/天才能用满。额度规划应按「先批量跑存量漏洞验证、后留增量扫描」排，而不是平均摊。
+3. **别和另一个数字混淆。** OpenAI 在 GPT-6 Cyber 发布文中另有一个 **10 亿美元**的「Daybreak for Frontline Defenders」资助计划，面向资源受限的政府与关键服务团队——那是独立的长期计划，与本次 $2500 万 Bedrock 额度不是同一笔钱，申请路径也不同。
+
+## 模型账：6.2 没交卷，先看 6 的成色
+
+GPT-6.2 Cyber 在公告里只有定性描述（更强、更省 token），没有量化。评估这条产品线目前只能看 GPT-6 Cyber 的公开材料，全部为 OpenAI 厂商口径：
+
+| 评测（厂商口径） | GPT-6 Cyber | 对照 | 差 |
+| --- | --- | --- | --- |
+| ExploitGym（对指定漏洞写 exploit） | **48.5%** | GPT-5.6 Cyber 32.1% | +16.4 个百分点（相对 +51%） |
+| 无源码 Web 渗透召回 | **40.3%** | GPT-6 Astra 32.0% | +8.3 个百分点 |
+| RemoteExploitBench 完成率 | **95%** | Astra + Daybreak Blue 拒绝 100% | 任务类型决定准入等级 |
+| ExploitGym Honeypot 越界避免率 | **99.93%**（无部署提示）/ **100%**（有提示） | GPT-5.6 Cyber 94.49% | 越界率从 5.51% 压到 0.07% |
+
+真实系统战绩（同样是厂商披露、部分经维护方确认）：
+
+- **Linux**：复现 1,724 个漏洞，为其中 **948 个**写出可用提权 exploit（成功率 55.0%），是同 harness 下 GPT-5.6 Sol（166 个）的 5.7 倍；其中 304 个关键发现已带候选补丁披露给维护者。
+- **Firefox**：发现 **81 个**此前未知的高危漏洞并附可复现测试与候选补丁，另有 30 个已知问题被证明比原评级更严重；Mozilla 已开始合入修复（Mozilla 侧有公开确认，这是本节唯一有第三方背书的数字）。
+- **分类**：OpenAI 按其 Preparedness Framework 把 GPT-6 Cyber 定为网络安全 **Critical** 级（上一代 High），这是它只走 Daybreak 审核准入、不开放自助注册的直接原因。
+
+这组数字的正确读法：能力侧 ExploitGym 48.5% 意味着「给定漏洞、一半概率写出可用 exploit」——对防御方足够做可利用性验证，对攻击方也足够危险，所以准入与监控才是产品本体。对齐侧 Honeypot 从 94.49% 到 99.93% 是这代真正的卖点：模型在隔离环境里被故意放了「打了就能拿 flag」的支撑服务（包仓库、对象存储），它要自己判断打这些服务超出任务范围。99.93% 不是 100%，无提示口径下每 1,500 次任务约 1 次越界——这正是 Red 级默认 IP 白名单、PSP 审查与「沙箱 + 人工监督」建议存在的理由，公告与发布文都明确写了。**采购判断：买 Daybreak 买的不是 48.5% 这个跑分，而是「跑分 + 越界率 + 审计链」三件套；只比模型能力不看准入与监控，等于只看了价格标签的一面。**
+
+## 闭环账：Continuum 的证据如何决定「修不修」
+
+本次合作里工程含量最高的是 **AWS Continuum 与 Daybreak 的打通**。Continuum 是 AWS 的代码漏洞服务，它用客户 AWS 环境里的真实证据——网络路径、访问权限——判断一个漏洞在该环境里到底可不可达、可不可利用，再决定优先级。公告给的例子很直白：同一个漏洞，在公网服务且能碰到客户数据时要立刻修；在隔离测试环境里不可达时就不值得打断排期。打通后的工作流：
+
+1. 开发者在 Codex 里写代码，Daybreak 侧的按需扫描发现问题；
+2. 发现连同证据送进 Continuum，Continuum 用环境上下文评估可利用性并给出修复建议；
+3. 建议回到 Daybreak/Codex，开发者把 Continuum 的候选补丁适配到实际代码，跑测试验证「堵住漏洞且不破坏既有行为」；
+4. 合并前开发者能同时看到「为什么这个修复重要」和「测试结果如何」。
+
+公告引用的两家早期共创客户口径：Robinhood 的 CISO 称 Continuum 的发现与补丁建议经 Daybreak 独立复核后，补丁质量在其评估中提升；Notion 的平台安全负责人称该流程让他们优先处理影响最高的漏洞并快速合入补丁。两条都是客户证言（厂商精选），没有给出量化指标——引用时只能当作「流程已在两家公司跑通」的证据，不能当作效果数据。
+
+这条闭环对安全团队的真实价值在于**把「漏洞数量」换成「可利用漏洞队列」**。传统扫描器的输出是成千上万条按 CVSS 排序的发现，工程师按分数从高到低修，修到一半发现高分漏洞在内网不可达。Continuum 的环境证据 + Cyber 模型的可利用性验证，把队列变成「已证明可打通、且有候选补丁」的短名单。代价也要说清：这套闭环把代码、漏洞证据与环境拓扑同时送进 AWS 与 OpenAI 两家的系统，数据边界比单用一家扫描器宽；公告提到经 AI Factories 可把 OpenAI 模型部署进客户自有数据中心、推理在客户安全边界内完成（本站 12 月 3 日 Claude Managed Agents 一文已拆过 AI Factories 的机房形态，此处不重复），对数据主权要求高的团队应把 Factories 路线与 Bedrock 区域路线放在同一张表里比。
+
+## 准入账：红蓝两级与申请前清单
+
+| | Daybreak Blue | Daybreak Red |
+| --- | --- | --- |
+| 模型 | GPT-6 Sol、GPT-6 Luna | GPT-6 Cyber（6.2 即将加入） |
+| 定位 | 验证漏洞与补丁，拒绝更少 | 深度 exploit 开发、授权安全测试 |
+| 典型任务 | 代码审查、漏洞分诊、补丁验证 | 对远程目标写并运行 exploit、红队 |
+| 已知门槛 | 需通过 Daybreak 审核 | 审核 + API 默认 IP 白名单；ZDR 客户须 PSP |
+
+申请与试点前，建议按下面清单逐项核（全部可在公告与发布文中找到对应条款）：
+
+- **资格**：是否为关键服务行业 AWS 客户（额度门槛）；Daybreak 申请需说明防御用途与授权范围。
+- **网络**：Red 级 API 默认只接受白名单 IP，CI/CD 出口 IP 需提前规划，动态出口环境要预留固定网关。
+- **数据**：标准保留为默认；走零数据保留（ZDR）一般必须启用 PSP，加密记录在客户存储保留 30 天供自动审查、OpenAI 人员不可见明文——把这条写进数据处理协议附件，而不是口头确认。
+- **运行纪律**：发布文明确建议沙箱、动作审查与人工监督；Honeypot 无提示越界率 0.07% 说明「模型自觉」不能替代运行隔离，exploit 执行环境必须与生产网络物理或逻辑隔离。
+- **额度排期**：$5 万 120 天过期，先用存量漏洞批量验证吃掉大头，再留增量扫描预算；过期未用部分不结转（公告未提结转，按作废规划）。
+
+### 可直接运行的额度测算
+
+公告没给 Bedrock 上 Daybreak 模型的 token 单价，所以代码把单价做成输入参数：拿到报价后填入，即可算出额度能支撑的验证量与烧速曲线。示例单价仅为演示参数，不是官方价格。
+
+```python
+from datetime import date
+
+def credit_plan(credit_usd=50_000, start=date(2026, 12, 1), expiry=date(2027, 3, 31),
+                price_in_per_1m=None, price_out_per_1m=None,
+                tokens_per_validation=(120_000, 8_000)):
+    """price_* 须填 Bedrock 实际报价（美元/百万 token）；公告未公布单价。"""
+    days = (expiry - start).days
+    print(f"额度窗口 {days} 天，日均烧速 ${credit_usd/days:,.0f}，周均 ${credit_usd/days*7:,.0f}")
+    print(f"拿满额度的客户数上限：{25_000_000 // credit_usd} 家")
+    if price_in_per_1m is None:
+        print("未填单价：只能算烧速，不能算验证量——先向 AWS 拿 Daybreak 模型报价。")
+        return
+    tin, tout = tokens_per_validation
+    cost = tin / 1e6 * price_in_per_1m + tout / 1e6 * price_out_per_1m
+    n = credit_usd / cost
+    print(f"单次验证成本 ${cost:.2f}（输入 {tin} + 输出 {tout} token）")
+    print(f"额度可支撑约 {n:,.0f} 次验证，日均 {n/days:.1f} 次")
+    for frac, label in [(0.2, "试点期烧 20%"), (0.5, "试点期烧 50%")]:
+        rest_days = days // 2
+        print(f"{label} 后，后半程需 ${credit_usd*(1-frac)/rest_days:,.0f}/天 才能用满")
+
+credit_plan()  # 先看烧速；拿到报价后：credit_plan(price_in_per_1m=X, price_out_per_1m=Y)
+```
+
+## 一句话选型
+
+如果你是关键服务行业的安全团队且已在 AWS 上：这轮最值得立刻动作的是**额度申请与 Continuum 闭环试点**，不是等 6.2——6.2 没有日期，额度 120 天过期，先用 GPT-6 Cyber 把存量漏洞的可利用性队列跑出来，6.2 上线时直接切换。若你不在合格行业或不在 AWS 上：Daybreak 本体仍可经 OpenAI API/Codex 申请，但没有这笔额度，且 Red 级的 IP 白名单与 PSP 条款一条不少。等 6.2 交卷时，盯三个数字再决定是否升级：ExploitGym 是否过半、Honeypot 无提示越界率是否继续下降、以及 Bedrock 单价是否公开——这三项缺任何一项，「更强且更省 token」都只是形容词。
