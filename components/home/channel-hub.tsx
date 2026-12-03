@@ -154,7 +154,8 @@ export function ChannelHub({ articles, categories }: ChannelHubProps) {
       {/* Main Split: Live Article Bento Grid + Fumadocs "Your stack" 4-Layer Architecture Window */}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
         {/* Left: Crisp Hairline Bento Feed */}
-        <div className="grid min-w-0 grid-cols-1 gap-px border border-lp-line-strong bg-lp-line-strong sm:grid-cols-2">
+        <div className="min-w-0">
+        <div className="grid grid-cols-1 gap-px border border-lp-line-strong bg-lp-line-strong sm:grid-cols-2">
           {visible.map((item) => (
             <article
               key={item.slug}
@@ -209,7 +210,7 @@ export function ChannelHub({ articles, categories }: ChannelHubProps) {
         </div>
 
         {/* Pagination controls for the article grid */}
-        <div className="flex flex-wrap items-center gap-3 lg:col-start-1">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <span className="font-mono text-xs text-lp-ink-2">
             已显示 {visible.length} / {filtered.length} 篇
           </span>
@@ -237,6 +238,7 @@ export function ChannelHub({ articles, categories }: ChannelHubProps) {
           >
             去资讯库搜索全部 →
           </Link>
+        </div>
         </div>
 
         {/* Right: Fumadocs "Your stack" Striped Window with 4 Interactive Layers */}
