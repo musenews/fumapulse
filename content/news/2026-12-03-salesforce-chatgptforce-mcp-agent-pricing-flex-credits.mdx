@@ -1,0 +1,161 @@
+---
+title: "Salesforce 把 CRM 塞进 ChatGPT：ChatGPTforce 个人 Agent 免费、企业 Agent 按动作计费——Enterprise 每人每月 500 次额度，触发 Flow 的一次更新贵 10 倍"
+description: "Salesforce 与 OpenAI 12 月 2 日发布 ChatGPTforce：增强版 Salesforce in ChatGPT 插件经新 MCP 服务器接入 ChatGPT，语音改商机、dots 常驻盯账户、Data 360 向 OpenAI 广告回传转化信号，均已可用；同日公布的计价规则把 Agent 分成两类——以个人身份行事的个人 Agent 含在席位里（Enterprise/Unlimited 每人每月 500 次动作、Max 12,500 次，全员池化），代表全公司跑流程的企业 Agent 从第一动作起按 Flex Credits 计量（标准动作 $0.01、高级动作 $0.10）。本文按 Salesforce 投资者新闻稿与计价说明原文拆清三笔账：额度账、10 倍价格悬崖账、以及「现在不计量、30 天书面通知后才开始」的上线节奏账，并给出可直接运行的成本测算代码。"
+date: "2026-12-03"
+category: "AI 基础设施"
+tags: ["Salesforce", "OpenAI", "ChatGPTforce", "MCP", "Agent 定价", "Flex Credits", "CRM", "dots"]
+readingTime: "8 分钟"
+sourceUrl: "https://investor.salesforce.com/news/news-details/2026/Salesforce-and-OpenAI-Introduce-ChatGPTforce-Bringing-the-Power-of-the-1-AI-CRM-into-ChatGPT/default.aspx"
+sourceName: "Salesforce 投资者新闻稿「Salesforce and OpenAI Introduce ChatGPTforce」（2026-12-02）· Salesforce 计价说明「How Agents Will Work with Salesforce, and What It Will Cost」（2026-12-02，额度表与 Flex Credits 价目表原文）"
+featured: true
+---
+
+12 月 2 日，Salesforce 与 OpenAI 宣布 **ChatGPTforce**：把 Salesforce 的客户数据、工作流与治理规则直接带进 ChatGPT。先钉口径：本文的可用状态、额度与价格全部来自 Salesforce 当日两份官方文件——投资者新闻稿与计价说明「How Agents Will Work with Salesforce, and What It Will Cost」；新闻稿中的「12 亿周活用户」与客户案例数字为 Salesforce 口径，引用时逐处标注。ChatGPT 的 dots 常驻 Agent 本身已在 12 月 3 日的《OpenAI Dots 常驻 Agent 预算账》中拆过，本文只写 Salesforce 这一侧的新增事实：MCP 接入面与按动作计价。
+
+<Callout type="info" title="核心结论速览">
+ChatGPTforce 的产品面分三层：① **增强版 Salesforce in ChatGPT 插件**（已可用）经 Salesforce 新 MCP 服务器连接，带销售、营销、收入运营技能，可语音查管道、备会、建活动、改记录；② **dots 常驻 Agent**跨 ChatGPT 与 Slack 盯账户、更新简报、需要拍板时找人；③ **数据与集成层**——Data 360 已可向 OpenAI 广告回传线上线下转化信号（含购买），MuleSoft MCP Bridge 把存量 API 转成受治理的 MCP 连接。计价面是本文的重点：**个人 Agent**（以某个人的身份登录、只能做此人能做的事）含在席位里，月度动作额度全员池化——Starter/Pro Suite 200 次/人、Enterprise/Unlimited 500 次/人、Core/Advanced 5,000 次/人、Max 12,500 次/人；**企业 Agent**（不对应真人席位、全天候跑公司流程）从第一动作起按 Flex Credits 计量——标准动作 2 积分（$0.01）、高级动作 20 积分（$0.10）。最大的坑是价格悬崖：一次看似简单的记录更新只要触发了记录触发型 Flow 或 Apex，就按高级动作计，贵 10 倍。节奏上，个人 Agent 与 Agent 注册 12 月 8 日 GA，存量个人 Agent 须在 2027 年 3 月 8 日前完成注册；计量「今天不开始」，Salesforce 承诺至少提前 30 天书面通知。
+</Callout>
+
+## 产品面：四个「已可用」与一个「2027 年初」
+
+新闻稿的可用清单写得很具体，逐项对表如下：
+
+| 组件 | 状态（12 月 2 日口径） | 做什么 |
+| :--- | :--- | :--- |
+| 增强版 Salesforce in ChatGPT 插件 | **已可用** | 免手语音 + Sales Cloud / Revenue Cloud / Marketing Cloud 新技能，经新 MCP 服务器连接 |
+| Tableau in ChatGPT 插件 | **已可用**（插件目录） | 在 ChatGPT 里探索 Tableau 数据、生成可视化并回发布到 Tableau |
+| MuleSoft MCP Bridge for ChatGPT | **已可用** | 把存量 API 转成受治理的 MCP 连接，不必重建集成 |
+| Marketing Cloud / Data 360 广告能力 | **已可用**（CAPI 已上线） | 向 OpenAI 广告回传转化信号；按兴趣、购买史、行为建受众为「下一步」 |
+| Voice in Slackbot | **即将推出** | 2027 年初向符合条件的 Slack 工作区滚动 |
+
+插件的四类典型动作是：语音备会与改商机、按销售技能审管道风险并起草跟进、用 Slack 上下文加产品与定价数据生成或修订报价并送审、按营销目标建定向活动并看效果。dots 则在对话结束后继续工作：盯关键账户的风险信号、维护会议简报、支持问题升级时更新简报并在 Slack 里分享、需要决策或审批时主动找人。Salesforce 还把 GPT-Live 语音带进 Slack Voice、Fin Voice 与 Qualified 的 Piper，并宣布加入 OpenAI 的 Daybreak 安全计划、向自家开发者与知识工作者提供 ChatGPT Enterprise 与 Codex。
+
+两个数字要按厂商口径读：新闻稿称 ChatGPT 周活用户「超过 12 亿」；客户 West Monroe 的 CIO 引言称自动化周报「每年省 13,000 小时」、一句话提示「浮出 2,400 万美元在途管道」。13,000 小时按 2,080 小时/年折算约 6.25 个全职人年——这是客户引言而非审计结果，写进采购论证时应要求对方给出基线工时口径。
+
+## 第一笔账：额度账——500 次/人到底够不够
+
+计价说明先定义了什么算一次「Agent 动作」：Agent 在你的 org 里真正做事的那一刻——读数据、建或改记录、跑 Flow、执行 Apex。经 Salesforce MCP 服务器工作时，四个工具里只有两个计数：
+
+- **Discover**（找技能与操作）与 **Describe**（加载选定技能的说明）永远免费（标准公平使用限额内），探索 org 不吃额度；
+- **Dispatch**（执行写入类工作）与 **Dispatch read-only**（只读执行）才计数。
+
+失败的请求不计数；Agent 动作与既有 API 限额分开记账，不挤占集成容量；额度按全体持证用户池化、每月重置，重度用户的高峰周从同一个池子里取。
+
+| 版本 | 每人每月含动作数 | 100 人池子 | 相对 Enterprise 倍数 |
+| :--- | :---: | :---: | :---: |
+| Starter / Pro Suite | 200 | 20,000 | 0.4 倍 |
+| Enterprise / Unlimited | 500 | 50,000 | 1 倍（基准） |
+| Core / Advanced | 5,000 | 500,000 | 10 倍 |
+| Max / Agentforce 1 | 12,500 | 1,250,000 | 25 倍 |
+
+够不够用，Salesforce 给了一个可核对的锚点：在其 1,000 个最活跃的 MCP beta 客户中，典型用户每月动作数少于 200 次。把这个锚点放进池子算：100 人 Enterprise 组织月池 50,000 次，典型用量合计不足 20,000 次，利用率不到 40%，留有约 2.5 倍余量；但 100 人 Starter 组织的池子只有 20,000 次，恰好等于「典型用户 × 100」的上界——只要有几个重度用户跑到 500 次以上，池子就会见底。换句话说，Starter/Pro Suite 的额度是按典型用量贴线设计的，Enterprise 以上才有真正的缓冲。超额有两条路：用 Flex Credits 只为超出部分付费，或升到额度更高的版本（Core/Advanced 是 Enterprise 的 10 倍，Max 是 25 倍）。
+
+还有一个版本边界容易漏看：个人 Agent 免费连接覆盖 Starter、Pro Suite、Enterprise、Unlimited、Core、Advanced、Max；更老的 Professional、Performance 等版本不在列，官方说法是「有升级选项，找客户经理」。
+
+## 第二笔账：10 倍价格悬崖——触发 Flow 的更新按高级动作计
+
+企业 Agent 的价目表只有两行，却藏着整套计价里最锋利的一刀：
+
+| 动作类型 | 覆盖范围 | Flex Credits | 价格 |
+| :--- | :--- | :---: | :---: |
+| 标准（Standard） | 单个对象上的一次增删改查（含元数据） | 2 | **$0.01** |
+| 高级（Advanced） | 其余一切：跨多对象工作、触发 Flow 或 Apex 的调用（含记录触发型自动化）、业务流程 API | 20 | **$0.10** |
+
+Salesforce 在说明里把这句话写得毫不含糊：一次简单的记录更新如果在你的 org 里触发了记录触发型 Flow 或 Apex 触发器，就按高级动作计，因为那是平台实际做的工作；Salesforce 侧失败的调用永不收费。按 2 积分 = $0.01 折算，1 积分 = $0.005。
+
+把悬崖量化：一个全天候盯账户的企业 Agent 若每分钟做一次标准读动作，月动作量 43,200 次，标准价 $432/月；同样的节奏若每次都触发自动化、按高级计，就是 $4,320/月，一年 $51,840 对 $5,184。节奏放慢到每 5 分钟一次，月量 8,640 次，两档分别为 $86.40 与 $864。超额 10,000 次动作的账单同样是 $100 对 $1,000——同一批工作量，org 里挂没挂触发器，账单差一个数量级。
+
+这意味着上线前的第一件事不是选模型，而是审计 org 的自动化面：哪些对象挂了记录触发型 Flow 与 Apex 触发器、Agent 的高频路径会不会踩中它们。能改成批量、异步或显式调用的，就别让每一次小更新都点火一整条自动化链。
+
+另一个结构性细节：Salesforce 自家的 Agentforce、Slackbot 及收购产品 Fin、Qualified 在这个计量表之外，按各自公布的定价卖——不是免费，是走另一张价目表。比较「用 ChatGPTforce 的企业 Agent」与「用 Agentforce」时，要把两张表放在同一张纸上算，不能只比单价。
+
+## 第三笔账：节奏账——今天不计量，12 月 8 日 GA，注册窗口 90 天
+
+计价说明给了明确的滚动表，采购与治理排期应直接对着它排：
+
+| 时间 | 事件 |
+| :--- | :--- |
+| 12 月 8 日 | 个人 Agent 与 Agent 注册 GA（含额度与基础安全）；存量个人 Agent 注册截止 2027 年 3 月 8 日 |
+| 12 月 14 日 | Salesforce in Claude 目标 GA（beta 连接可用到 2027 年 3 月初再切换） |
+| 1 月 21 日 | Premium Agentic Security 目标 GA（端到端时间线追踪、会话审计、OpenTelemetry 流式导出到 Datadog/Dynatrace/SIEM；Max 与 Shield 含，其余版本可加购） |
+| 2 月 | 企业 Agent 与合作伙伴 Agent 目标 GA（此前继续用既有 API 跑这些工作流） |
+| 计量起点 | **今天不计量不收费**；计量只在至少 30 天书面通知后开始，此前按既有订阅条款含在内 |
+
+12 月 8 日到次年 3 月 8 日是 90 天注册窗口。治理规则也随之收紧：任何以 Agent 身份在 Salesforce 里行事的软件都必须注册并在每个请求中表明 Agent 身份——走 Salesforce MCP 服务器、自建 MCP 服务器或直连 API 都可以，但「把 Agent 伪装成普通集成以躲开注册」被明文禁止。每个注册 Agent 拿到独立于员工凭据的身份、按用户与管理员双重范围限定的访问权、以及可区分「人还是 Agent 改的」操作记录；沙箱、scratch org 与 Developer Edition 继续免费构建（公平使用限额内），传统非 Agent 集成保持原 API 限额与定价不变。
+
+<Callout type="warn" title="避坑提醒：上线 ChatGPTforce 前的五条纪律">
+1. **先审计触发器，再谈额度。** 一次更新只要点火记录触发型 Flow 或 Apex，就从 $0.01 跳到 $0.10。把高频 Agent 路径上的对象逐个查一遍自动化挂载情况，能批处理、能异步化的先改掉，否则 24/7 Agent 的年账单会从五千美元量级跳到五万美元量级。
+2. **Starter 池子是贴线设计。** 典型用户每月少于 200 次动作是 Salesforce 的 beta 口径；100 人 Starter 池子恰好 20,000 次，几个重度用户就能吃穿。按「典型 × 人数 × 2.5」估池子，不够就预先谈 Flex Credits 或升版，别等计量通知来了再算。
+3. **Discover/Describe 免费不等于探索无成本。** 免费的是 Salesforce 侧的动作计数；Agent 在 ChatGPT 侧的推理与 dots 的常驻运行按 OpenAI 的计划与工作区规则走，两边账单要分开建模。
+4. **「已可用」要按计划与工作区核对。** 新闻稿明说插件与 dots 的可用性取决于 OpenAI 账户的计划与工作区；老版本 Salesforce（Professional/Performance 等）不在免费连接名单内。先核对两边版本，再排推广节奏。
+5. **计量通知就是成本起点。** 现在不计量、至少提前 30 天书面通知——把这 30 天当作最后窗口：通知一到，立刻用真实动作日志跑一遍下面的测算脚本，把标准/高级占比钉死再签 Flex Credits 包。
+</Callout>
+
+## 可直接复用的成本测算代码
+
+下面这段 Python 按计价说明原文参数建模：输入人数、版本、人均月动作量与高级动作占比，输出池子利用率与超额账单；再对企业 Agent 按节奏算月费。数字与正文表格一致，可直接替换成你 org 的真实日志统计。
+
+```python
+# ChatGPTforce / Salesforce Agent 动作成本测算（参数来自 Salesforce 2026-12-02 计价说明）
+ALLOWANCE = {  # 每人每月含动作数（全员池化、每月重置）
+    "Starter/Pro Suite": 200,
+    "Enterprise/Unlimited": 500,
+    "Core/Advanced": 5_000,
+    "Max/Agentforce 1": 12_500,
+}
+STD_PRICE, ADV_PRICE = 0.01, 0.10  # Flex Credits: 标准 2 积分 / 高级 20 积分（1 积分 = $0.005）
+
+def personal_agent_bill(users: int, edition: str, actions_per_user: float, adv_share: float) -> dict:
+    pool = users * ALLOWANCE[edition]
+    total = users * actions_per_user
+    over = max(0.0, total - pool)
+    over_cost = over * (adv_share * ADV_PRICE + (1 - adv_share) * STD_PRICE)
+    return {"pool": pool, "total": total, "util": total / pool, "over": over, "over_cost": round(over_cost, 2)}
+
+def enterprise_agent_bill(actions_per_min: float, adv_share: float) -> dict:
+    monthly = actions_per_min * 60 * 24 * 30
+    cost = monthly * (adv_share * ADV_PRICE + (1 - adv_share) * STD_PRICE)
+    return {"monthly_actions": monthly, "monthly_cost": round(cost, 2), "yearly_cost": round(cost * 12, 2)}
+
+# 100 人 Enterprise，典型用量 200 次/人（Salesforce beta 口径上界），高级占比 20%
+print(personal_agent_bill(100, "Enterprise/Unlimited", 200, 0.2))
+# {'pool': 50000, 'total': 20000, 'util': 0.4, 'over': 0.0, 'over_cost': 0.0}
+# 同样 100 人 Starter：池子贴线
+print(personal_agent_bill(100, "Starter/Pro Suite", 200, 0.2))
+# {'pool': 20000, 'total': 20000, 'util': 1.0, 'over': 0.0, 'over_cost': 0.0}
+# 企业 Agent 每分钟 1 次动作：全标准 vs 全高级（触发 Flow 的悬崖）
+print(enterprise_agent_bill(1, 0.0))   # {'monthly_actions': 43200, 'monthly_cost': 432.0, 'yearly_cost': 5184.0}
+print(enterprise_agent_bill(1, 1.0))   # {'monthly_actions': 43200, 'monthly_cost': 4320.0, 'yearly_cost': 51840.0}
+# 每 5 分钟 1 次
+print(enterprise_agent_bill(0.2, 0.0)) # {'monthly_actions': 8640, 'monthly_cost': 86.4, 'yearly_cost': 1036.8}
+```
+
+接入侧的最小配置长这样——Agent 经 Salesforce MCP 服务器的四工具面工作，计数只发生在 Dispatch 两件套上，写提示词与技能时应把 Discover/Describe 的探索与 Dispatch 的执行分开预算：
+
+```json
+{
+  "mcpServers": {
+    "salesforce": {
+      "comment": "Salesforce MCP Server：单入口覆盖全部产品；Discover/Describe 免费，Dispatch/Dispatch-read-only 计数",
+      "tools": ["discover", "describe", "dispatch", "dispatch_readonly"],
+      "governance": {
+        "agent_identity_required": true,
+        "respect_page_layouts_and_validation_rules": true,
+        "failed_requests_not_counted": true,
+        "separate_from_api_limits": true
+      }
+    }
+  }
+}
+```
+
+## 与既有覆盖的边界
+
+本站 12 月 3 日已发《OpenAI Dots 常驻 Agent 预算账》（dots 的订阅侧预算）与《Claude Managed Agents 上 Bedrock 账》（Anthropic 的托管 Agent 路线）。ChatGPTforce 的增量在 Salesforce 侧：同一批 dots 现在有了 CRM 的实时上下文与受治理的动作面，而计价从「订阅含多少」切换成「动作数 × 是否触发自动化」。Salesforce 同日还公布了 Claudeforce、Copilotforce 等平行入口，个人 Agent 的免费连接与额度规则对它们一视同仁——换言之，Salesforce 卖的不是某个聊天窗口，而是「所有 Agent 进出 CRM 的那扇门」：一个 MCP 入口、一套身份与审计、一张按动作计价的表。谁的 Agent 在门外竞争，门内规则由 Salesforce 定。
+
+## 来源与口径说明
+
+- 产品可用状态、dots 行为、Data 360 与 MuleSoft MCP Bridge、West Monroe 引言与「12 亿周活」：Salesforce 投资者新闻稿（2026-12-02）原文；周活与客户数字为 Salesforce 口径。
+- 额度表、动作定义、四工具计数规则、Flex Credits 价目（标准 $0.01 / 高级 $0.10）、触发 Flow 按高级计、典型用户少于 200 次/月、滚动时间表与 30 天通知承诺：Salesforce 计价说明（2026-12-02）原文。
+- 池子利用率、年账单、6.25 人年、90 天窗口为本文按上述参数计算，测算代码可复现；$50/小时的人年折算为示意假设，不作采购结论。
+- 定价与包装以客户协议为准、Salesforce 声明可变更；计量尚未开始，实际账单以 30 天通知后的正式计量为准。
