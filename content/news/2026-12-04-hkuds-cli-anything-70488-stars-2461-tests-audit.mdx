@@ -1,0 +1,101 @@
+---
+title: "港大 CLI-Anything 冲上 Trending 第 3：70,488 星、60 余个软件 CLI 套件——审计拆出三笔账，测试总数在同一页 README 里有三个版本"
+description: "香港大学数据智能实验室（HKUDS）的 CLI-Anything 用一套七阶段流水线把 GIMP、Blender、LibreOffice 等软件批量变成 Agent 可调用的命令行，12 月 2 日登上 GitHub Trending 第 3、单日 +618 星，截至 12 月 4 日 05:58（北京时间）累计 70,488 星、6,612 fork。本文按仓库 README 全文与技术报告审计三笔账：它到底生成了多少可用的东西、2,461 个测试「100% 通过」这个数字为什么在同一页出现 2,461 / 2,464 / 2,280 三个版本、以及生成一个套件要烧多少前沿模型 token 这个官方没公布的成本项。"
+date: "2026-12-04"
+category: "开源生态"
+tags: ["CLI-Anything", "HKUDS", "Agent", "CLI", "GitHub Trending", "Claude Code", "开源", "MCP"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/HKUDS/CLI-Anything"
+sourceName: "GitHub 仓库 HKUDS/CLI-Anything README 全文（2026-12-04 05:58 北京时间抓取快照：70,488 星 / 6,612 fork / 893 提交，Apache-2.0）· 技术报告 arXiv:2606.03854"
+featured: false
+---
+
+12 月 2 日，香港大学数据智能实验室（HKUDS）的开源项目 CLI-Anything 登上 GitHub Trending 第 3，单日新增 618 星（第三方 Trending 记录）；到 12 月 4 日 05:58（北京时间）仓库快照，累计 70,488 星、6,612 fork、893 次提交。它做的事一句话：给任何有代码库的软件自动生成一套 Agent 可调用的命令行（CLI），让 Agent 不必再靠截屏点按钮操作 GIMP、Blender、LibreOffice 这类 GUI 软件。项目 2026 年 3 月 8 日创建，不到九个月冲到 7 万星量级。这篇按 README 全文审计三笔账：生成物的真实规模与成色、测试数字的口径问题、以及官方没写的那笔成本。
+
+## 第一笔账：生成了什么——60 余个套件、一条七阶段流水线、一个应用商店
+
+仓库根目录下有 60 余个 `<软件>/agent-harness` 目录，每个是一个可独立安装的 Python 包：`cli_anything.<软件>` 下含 Click 命令行、核心模块、后端封装与测试。覆盖面按 README 的适用表分五类：GitHub 开源项目（Calibre、Zotero、Joplin 等）、AI/ML 平台（ComfyUI、Ollama 等）、数据分析、开发工具、创意媒体（Blender、GIMP、OBS、Kdenlive、Shotcut、Inkscape、Audacity 等）与游戏开发（Godot、s&box）。生成方式是插件化的七阶段流水线：分析源码并把 GUI 动作映射到 API、设计命令组与状态模型、实现带 REPL 与 JSON 输出的 Click CLI、规划测试、写测试、记录结果、打包发布（`setup.py` 进 PATH）。入口覆盖 11 个 Agent 平台：Claude Code、Pi、OpenCode、Goose、Qodercli、OpenClaw、Cursor、Codex、Hermes、Reasonix、GitHub Copilot CLI，各有插件或技能安装路径，方法论统一收在 `HARNESS.md` 一份 SOP 里。
+
+生成的 CLI 长这样（README 的 GIMP 示例）：
+
+```bash
+# 安装到 PATH
+cd gimp/agent-harness && pip install -e .
+
+# 从任何目录调用
+cli-anything-gimp --help
+cli-anything-gimp project new --width 1920 --height 1080 -o poster.json
+cli-anything-gimp --json layer add -n "Background" --type solid --color "#1a1a2e"
+
+# 裸运行进入交互 REPL
+cli-anything-gimp
+```
+
+两个设计点决定了它与「录制宏」的区别。其一是**真实后端原则**：CLI 生成合法的工程文件（ODF、MLT XML、SVG），渲染与导出交给真实软件完成，README 原话是「我们为软件建结构化接口，不做替代品」，且后端缺失时测试直接失败而非跳过。其二是**双模式**：每个 CLI 同时支持有状态 REPL（给交互式 Agent 会话）与子命令模式（给脚本流水线），每条命令带 `--json` 输出结构化数据，并随包生成一份 `SKILL.md` 供 Agent 发现能力。
+
+分发层还有一个 CLI-Hub：`pip install cli-anything-hub` 后，Agent 可以自己 `cli-hub search/install/info` 发现并安装社区套件，注册表分 CLI-Anything 自有套件与公共 CLI 两类，支持 pip/npm/brew/系统工具多种安装源。换句话说，这个项目不只是生成器，它在试图建 Agent 时代的「软件包管理器 + 技能商店」。
+
+## 第二笔账：2,461 个测试「100% 通过」——同一页三个总数
+
+README 的测试表是这篇审计的重点，因为它同时是项目最强的证据和最明显的口径问题。
+
+| 口径 | 数字 | 出处（README 内） |
+| --- | --- | --- |
+| 测试表合计 | 2,461 | 各软件行末「✅ 数字」求和行 |
+| 表下注释 | 2,461（1,732 单元 + 579 E2E + 19 Node） | 「100% pass rate across all 2,461 tests」 |
+| 测试汇总代码块 | 2,464 passed | Test Summary 末行 TOTAL |
+| 页脚标语 | 2,280 passing tests | 「18 professional software demos \| 2,280 passing tests」 |
+
+三处对不上，且注释的拆分自相矛盾：1,732 + 579 + 19 = 2,330，与 2,461 差 131。逐行也能看到新旧混排：测试表里 ComfyUI 记 70、汇总块里记 73；s&box 在表中 244、项目结构里拆成 157+17+50+20=244 对得上；Wavetone 表中 30（默认）而结构里写 32（含 2 个后端门控 E2E）。这不是造假的证据，更像是一个 893 次提交、社区持续合并新套件的仓库里，README 多处数字更新不同步——但「100% 通过率」这个标题数字因此只能读作「维护者口径的约数」，引用时应报区间而非单点。
+
+成色方面，测试分层是扎实的：单元测试覆盖核心函数；原生 E2E 验工程文件生成（ODF ZIP 结构、MLT XML、SVG 良构）；真后端 E2E 调真实软件验输出（LibreOffice 导出 PDF 查 `%PDF-` 魔数、Blender 渲染出 PNG）；子进程测试验安装后的命令 JSON 输出。单套件测试量头部集中：s&box 244、Blender 208、Inkscape 202、Audacity 161、LibreOffice 158、Kdenlive 155、Shotcut 154、OBS 153；尾部则有 Mermaid 10、Dify Workflow 11、CloudAnalyzer 14 这类薄套件。HARNESS.md 里沉淀的坑也具体：渲染时才生效的滤镜会在 naive 导出时被静默丢弃、MLT→ffmpeg 滤镜翻译有合并与排序陷阱、29.97fps 时间码要用 `round()` 不用 `int()`、导出成功不能只看退出码 0 要验魔数与像素。这些是真做过工程才会写的条目。
+
+<Callout type="warn">
+引用 CLI-Anything 的测试规模时不要只报「2,461 个测试 100% 通过」：同一页 README 里总数有 2,461 / 2,464 / 2,280 三个版本，拆分项相加还差 131。稳妥说法是「维护者口径约 2,300–2,500 个测试、头部套件单套 150–244 个」，并注明数字随社区合并持续变化。星数同理：12 月 2 日 12:49（北京时间）第三方记录 69,537 星，12 月 4 日 05:58 仓库快照 70,488 星，约 41 小时涨 951 星（约 557/天）——热度是真的，单点数字会过期。
+</Callout>
+
+## 第三笔账：成本与边界——官方写了三条限制，没写 token 账
+
+README 的 Limitations 写了三条，条条是实话：
+
+| 限制 | 原文要点 | 对使用者的含义 |
+| --- | --- | --- |
+| 依赖前沿模型 | 需要 Claude Opus 4.6 / Sonnet 4.6 / GPT-5.4 级别模型可靠生成；弱模型产出不完整或错误，需大量人工修正 | 生成成本 = 前沿模型 token 账，小模型省不了 |
+| 依赖源码 | 七阶段流水线从源码分析生成；只有编译二进制、需反编译的目标质量与覆盖显著下降 | 闭源商业软件不在射程内（路线图称未来支持打包闭源 API） |
+| 需迭代精修 | 单次 `/cli-anything` 未必全覆盖，常需多次 `/refine` 才到生产质量 | 「一条命令」是入口，不是终点 |
+
+官方没公布的是**生成一个套件要花多少 token**：七阶段流水线要读源码、写 CLI、写测试、跑测试再修，全程由前沿模型驱动，单套件的 token 消耗与耗时在 README、技术报告摘要与仓库里都没有给出可引用的数字。这是采用前必须自己测的一项：拿目标软件跑一遍 `/cli-anything`，记录 token 与墙钟，再决定是生成、自写还是等社区套件。对比路线也要算清：GUI Agent（截屏+点击）零生成成本但每步都付视觉推理与失败重试的钱；CLI 路线把成本前置到生成期，之后每次调用是确定性命令加 JSON。任务越是高频重复、软件越稳定，CLI 路线越划算；一次性任务则不值得生成。
+
+与同类方案的位置关系：
+
+| 路线 | 代表 | 成本结构 | 失效模式 |
+| --- | --- | --- | --- |
+| GUI Agent | 截屏点击类框架 | 每步付视觉+推理，零前置 | 界面一变就脆，坐标漂移 |
+| 官方 API/MCP | 软件自带接口 | 零生成，覆盖看厂商 | 厂商没开放的能力没有 |
+| 手写封装 | 自维护脚本 | 人力前置，覆盖精确 | 维护随软件版本走 |
+| CLI-Anything | 生成式套件 + CLI-Hub | 前沿模型 token 前置，之后近零边际 | 弱模型生成质量差；闭源软件无源码可用 |
+
+项目背后的学术锚点是技术报告《CLI-Anything: Towards Agent-Native Computer Use》（arXiv:2606.03854，作者 Yuhao Yang、Tianyu Fan、Chao Huang），仓库 Apache-2.0，另有中文/日文/德文 README 与飞书、微信社区入口，中文生态投入明显高于同类英文项目——这对国内 Agent 开发者是实际的便利。
+
+## 可直接复用的部分
+
+不生成新套件也能白嫖三样东西。一是现成套件：Blender、LibreOffice、OBS、ComfyUI、Ollama 等 60 余个套件可经 CLI-Hub 直接安装，先查 `cli-hub search <软件>` 再决定是否自己生成。二是 HARNESS.md 方法论：七阶段 SOP 与「渲染鸿沟、滤镜翻译、时间码精度、输出验证」四类坑的清单，适用于任何「给软件包一层 Agent 接口」的自研工作。三是双模式与 SKILL.md 约定：REPL + 子命令 + `--json` + 随包技能说明，是目前 Agent 发现与调用本地工具的事实标准组合，自写工具时照抄这套接口形状能省掉大量对接成本。
+
+```bash
+# 路径一：直接用社区套件（零生成成本）
+pip install cli-anything-hub
+cli-hub search blender
+cli-hub install blender
+
+# 路径二：为自有软件生成套件（先测 token 账）
+/plugin marketplace add HKUDS/CLI-Anything
+/plugin install cli-anything
+/cli-anything ./your-software
+/cli-anything:refine ./your-software "batch processing"
+```
+
+## 结论
+
+CLI-Anything 的 7 万星不是空转：60 余个真实套件、真后端 E2E 测试、CLI-Hub 分发与 HARNESS.md 方法论构成了一个能用的生态，且 12 月 2–4 日仍在以约 557 星/天的速度涨。但标题数字要打折读：测试总数在同一页有三个版本，生成成本官方未公布，闭源软件与弱模型场景明确不在射程内。采用顺序建议是先装现成套件、再读 HARNESS.md、最后才为自有软件跑生成并实测 token 账。对 Agent 基础设施的长期判断不变：让 Agent 操作软件的终局是结构化接口而非截屏，CLI-Anything 是目前把这件事做成流水线与商店的最完整开源尝试。
+
+**来源**：HKUDS/CLI-Anything 仓库 README 全文（2026-12-04 05:58 北京时间快照，70,488 星 / 6,612 fork / 893 提交 / Apache-2.0 / 创建于 2026-03-08）；技术报告 arXiv:2606.03854；GitHub Trending 第 3 与单日 +618 星、12 月 2 日 69,537 星为第三方 Trending 记录（已标注）。测试总数三版本与拆分差额为本文按 README 原文复算。
