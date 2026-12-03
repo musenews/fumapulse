@@ -10,8 +10,11 @@ import {
   useState,
 } from 'react';
 import {
+  FileAudio,
+  FileCode2,
+  FileSpreadsheet,
   FileText,
-  ImagePlus,
+  Paperclip,
   Send,
   Sparkles,
   Square,
@@ -21,19 +24,27 @@ import {
 import { onOpenLunarAI } from './lunar-ai-bus';
 import { MiniMascot } from './mini-mascot';
 import { MarkdownLite } from './markdown-lite';
+import {
+  type AttachmentCategory,
+  type AttachmentPayload,
+  FILE_INPUT_ACCEPT,
+  type ParsedAttachment,
+  parseAttachmentFile,
+} from './file-parser';
 
-interface AttachedImage {
-  mimeType: string;
-  data: string; // raw base64
-  previewUrl: string;
+interface MessageAttachmentDisplay {
+  name: string;
+  summary: string;
+  category: AttachmentCategory;
+  previewUrl?: string;
 }
 
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
-  imagePreview?: string;
-  image?: { mimeType: string; data: string };
+  displayAttachments?: MessageAttachmentDisplay[];
+  payloadAttachments?: AttachmentPayload[];
   modelUsed?: string;
   fallback?: boolean;
   error?: boolean;
@@ -53,10 +64,12 @@ const MODELS = [
 
 type ModelId = (typeof MODELS)[number]['id'];
 
+const MAX_ATTACHMENTS = 3;
+
 const HOME_PROMPTS = [
   '你是谁？坐在月球上平时都在干嘛？',
   '帮我盘点下最近 AI Agent 领域最值得关注的 3 个方向',
-  '怎么给你传图片或截图？',
+  '你支持上传哪些类型的文件？',
 ];
 
 const ARTICLE_PROMPTS = [
@@ -65,45 +78,11 @@ const ARTICLE_PROMPTS = [
   '用通俗易懂的话解释文章里最关键的技术概念',
 ];
 
-async function compressImageFile(file: File): Promise<AttachedImage> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('图片读取失败'));
-    reader.readAsDataURL(file);
-  });
-
-  // Resize large photos to <= 1280px JPEG so uploads are snappy and well under edge limits
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('无法解析图片'));
-    el.src = dataUrl;
-  });
-
-  const maxSide = 1280;
-  let { width, height } = img;
-  if (width > maxSide || height > maxSide) {
-    const scale = maxSide / Math.max(width, height);
-    width = Math.round(width * scale);
-    height = Math.round(height * scale);
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('浏览器画布不可用');
-  ctx.drawImage(img, 0, 0, width, height);
-
-  const outMime = file.type === 'image/png' && file.size < 450_000 ? 'image/png' : 'image/jpeg';
-  const outUrl = canvas.toDataURL(outMime, 0.85);
-  const comma = outUrl.indexOf(',');
-  return {
-    mimeType: outMime,
-    data: outUrl.slice(comma + 1),
-    previewUrl: outUrl,
-  };
+function AttachmentIcon({ category }: { category: AttachmentCategory }) {
+  if (category === 'audio') return <FileAudio className="size-4 shrink-0 text-lp-orange" />;
+  if (category === 'office') return <FileSpreadsheet className="size-4 shrink-0 text-lp-orange" />;
+  if (category === 'text') return <FileCode2 className="size-4 shrink-0 text-lp-orange" />;
+  return <FileText className="size-4 shrink-0 text-lp-orange" />;
 }
 
 function detectCurrentArticle(): DetectedArticle | null {
@@ -130,7 +109,8 @@ export function LunarAIDrawer() {
   const [input, setInput] = useState('');
   const [model, setModel] = useState<ModelId>('gemini-4-hydrogen');
   const [streaming, setStreaming] = useState(false);
-  const [attached, setAttached] = useState<AttachedImage | null>(null);
+  const [attachments, setAttachments] = useState<ParsedAttachment[]>([]);
+  const [parsingFile, setParsingFile] = useState(false);
   const [article, setArticle] = useState<DetectedArticle | null>(null);
   const [useArticle, setUseArticle] = useState(true);
   const [dragging, setDragging] = useState(false);
@@ -144,7 +124,7 @@ export function LunarAIDrawer() {
 
   const flashToast = useCallback((msg: string) => {
     setToastMsg(msg);
-    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2600);
+    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 3200);
   }, []);
 
   const refreshArticle = useCallback(() => {
@@ -164,7 +144,6 @@ export function LunarAIDrawer() {
     });
   }, [refreshArticle]);
 
-  // Global keyboard shortcuts: Cmd/Ctrl + I toggles Easter egg, Esc closes
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
@@ -191,22 +170,40 @@ export function LunarAIDrawer() {
     }
   }, [messages, streaming]);
 
-  const handleImageFiles = useCallback(
+  const handleFiles = useCallback(
     async (files: FileList | File[] | null) => {
       if (!files || files.length === 0) return;
-      const imgFile = Array.from(files).find((f) => f.type.startsWith('image/'));
-      if (!imgFile) {
-        flashToast('目前只支持上传图片文件（PNG/JPG/WebP）');
+      const incoming = Array.from(files);
+      const remaining = MAX_ATTACHMENTS - attachments.length;
+      if (remaining <= 0) {
+        flashToast(`单条消息最多附带 ${MAX_ATTACHMENTS} 个文件`);
         return;
       }
+
+      const toProcess = incoming.slice(0, remaining);
+      if (incoming.length > remaining) {
+        flashToast(`已截取前 ${remaining} 个文件（单条上限 ${MAX_ATTACHMENTS} 个）`);
+      }
+
+      setParsingFile(true);
       try {
-        const compressed = await compressImageFile(imgFile);
-        setAttached(compressed);
-      } catch (err) {
-        flashToast(err instanceof Error ? err.message : '图片处理失败');
+        const parsed: ParsedAttachment[] = [];
+        for (const f of toProcess) {
+          try {
+            const item = await parseAttachmentFile(f);
+            parsed.push(item);
+          } catch (err) {
+            flashToast(err instanceof Error ? err.message : `无法解析「${f.name}」`);
+          }
+        }
+        if (parsed.length > 0) {
+          setAttachments((prev) => [...prev, ...parsed].slice(0, MAX_ATTACHMENTS));
+        }
+      } finally {
+        setParsingFile(false);
       }
     },
-    [flashToast],
+    [attachments.length, flashToast],
   );
 
   const stopStreaming = useCallback(() => {
@@ -218,15 +215,25 @@ export function LunarAIDrawer() {
   const sendMessage = useCallback(
     async (overrideText?: string) => {
       const text = (overrideText ?? input).trim();
-      const imageToSend = overrideText ? null : attached;
-      if ((!text && !imageToSend) || streaming) return;
+      const filesToSend = overrideText ? [] : attachments;
+      if ((!text && filesToSend.length === 0) || streaming || parsingFile) return;
+
+      const defaultPrompt =
+        filesToSend.length === 1 && filesToSend[0].category === 'image'
+          ? '请帮我分析这张图片'
+          : '请帮我阅读并总结这些附件的核心内容';
 
       const userMsg: ChatMessage = {
         id: `u_${Date.now()}`,
         role: 'user',
-        text: text || '请帮我分析这张图片',
-        imagePreview: imageToSend?.previewUrl,
-        image: imageToSend ? { mimeType: imageToSend.mimeType, data: imageToSend.data } : undefined,
+        text: text || defaultPrompt,
+        displayAttachments: filesToSend.map((a) => ({
+          name: a.name,
+          summary: a.summary,
+          category: a.category,
+          previewUrl: a.previewUrl,
+        })),
+        payloadAttachments: filesToSend.map((a) => a.payload),
       };
       const assistantId = `a_${Date.now() + 1}`;
       const assistantMsg: ChatMessage = {
@@ -239,7 +246,7 @@ export function LunarAIDrawer() {
       setMessages([...nextHistory, assistantMsg]);
       if (!overrideText) {
         setInput('');
-        setAttached(null);
+        setAttachments([]);
       }
       setStreaming(true);
 
@@ -247,12 +254,18 @@ export function LunarAIDrawer() {
       abortRef.current = controller;
 
       try {
-        // Keep image payload only on the last 2 turns so repeated requests stay fast and tiny
-        const payloadMessages = nextHistory.slice(-14).map((m, idx, arr) => ({
-          role: m.role,
-          text: m.text,
-          image: idx >= arr.length - 2 ? m.image : undefined,
-        }));
+        // Keep heavy binary inline attachments only on the last 2 turns so follow-ups stay snappy
+        const payloadMessages = nextHistory.slice(-14).map((m, idx, arr) => {
+          const isRecent = idx >= arr.length - 2;
+          const filtered = m.payloadAttachments?.filter(
+            (att) => att.kind === 'text' || isRecent,
+          );
+          return {
+            role: m.role,
+            text: m.text,
+            attachments: filtered && filtered.length > 0 ? filtered : undefined,
+          };
+        });
 
         const res = await fetch('/api/chat', {
           method: 'POST',
@@ -352,10 +365,9 @@ export function LunarAIDrawer() {
         setStreaming(false);
       }
     },
-    [input, attached, streaming, messages, model, useArticle, article],
+    [input, attachments, streaming, parsingFile, messages, model, useArticle, article],
   );
 
-  // Execute any queued prompt passed when opening the drawer
   useEffect(() => {
     if (open && pendingPromptRef.current && !streaming) {
       const queued = pendingPromptRef.current;
@@ -376,21 +388,21 @@ export function LunarAIDrawer() {
     if (!items) return;
     const files: File[] = [];
     for (const item of Array.from(items)) {
-      if (item.type.startsWith('image/')) {
+      if (item.kind === 'file') {
         const f = item.getAsFile();
         if (f) files.push(f);
       }
     }
     if (files.length > 0) {
       e.preventDefault();
-      void handleImageFiles(files);
+      void handleFiles(files);
     }
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
-    void handleImageFiles(e.dataTransfer.files);
+    void handleFiles(e.dataTransfer.files);
   };
 
   if (!open) return null;
@@ -404,7 +416,6 @@ export function LunarAIDrawer() {
       aria-label="月球小人 · FumaPulse AI 彩蛋终端"
       className="fixed inset-0 z-50 flex justify-end"
     >
-      {/* Subtle dithered/dimmed backdrop */}
       <button
         type="button"
         aria-label="关闭月球 AI 终端"
@@ -412,7 +423,6 @@ export function LunarAIDrawer() {
         className="absolute inset-0 cursor-default bg-black/40 backdrop-blur-[2px]"
       />
 
-      {/* Editorial Paper-and-Ink Right Drawer */}
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -420,13 +430,13 @@ export function LunarAIDrawer() {
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        className="relative z-10 flex h-full w-full max-w-[490px] flex-col border-l border-lp-line-strong bg-lp-paper text-lp-ink shadow-2xl"
+        className="relative z-10 flex h-full w-full max-w-[500px] flex-col border-l border-lp-line-strong bg-lp-paper text-lp-ink shadow-2xl"
       >
         {/* Top Terminal Header */}
         <div className="flex items-center justify-between gap-2 border-b border-lp-line-strong bg-lp-paper-2 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex size-11 shrink-0 items-center justify-center border border-lp-line-strong bg-lp-paper">
-              <MiniMascot busy={streaming} size={38} />
+              <MiniMascot busy={streaming || parsingFile} size={38} />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -438,7 +448,11 @@ export function LunarAIDrawer() {
                 </span>
               </div>
               <p className="mt-0.5 truncate font-mono text-[11px] text-lp-ink-2">
-                {streaming ? '月球信号传输中...' : '支持自由问答 · 传图/粘贴看图 · 文章研读'}
+                {streaming
+                  ? '月球信号传输中...'
+                  : parsingFile
+                    ? '正在解析上传的文件...'
+                    : '支持图片 · PDF · Word/Excel/PPT · 代码 · 音频'}
               </p>
             </div>
           </div>
@@ -468,7 +482,7 @@ export function LunarAIDrawer() {
           </div>
         </div>
 
-        {/* Sub-bar: Model Switcher & Current Article Context Pill */}
+        {/* Sub-bar: Model Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lp-line bg-lp-paper px-4 py-2 font-mono text-[11px]">
           <label className="flex items-center gap-1.5 text-lp-ink-2">
             <Sparkles className="size-3.5 text-lp-orange" />
@@ -487,7 +501,7 @@ export function LunarAIDrawer() {
             </select>
           </label>
 
-          <span className="text-[10px] text-lp-ink-2">⌘I 快捷呼出 · Ctrl+V 粘贴图片</span>
+          <span className="text-[10px] text-lp-ink-2">⌘I 呼出 · 支持拖入文件 / 粘贴截图</span>
         </div>
 
         {article && (
@@ -520,8 +534,8 @@ export function LunarAIDrawer() {
                   嘿！居然被你点到了月球上的隐藏开关 :D
                   <br />
                   我是 <strong>FumaPulse 月球小人</strong>，由 Google Gemini
-                  多模态驱动。你可以直接问我前沿 AI 技术、聊天、或者{' '}
-                  <strong>直接粘贴截图 / 上传图片</strong> 让我看图分析。
+                  多模态驱动。可以直接聊天、<strong>拖拽或上传 PDF / Word / Excel / PPT / 代码 / 音频</strong>，也可以{' '}
+                  <strong>Ctrl+V 直接粘贴截图</strong> 让我看图分析！
                 </p>
               </div>
 
@@ -566,14 +580,31 @@ export function LunarAIDrawer() {
                         }`
                   }
                 >
-                  {m.imagePreview && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={m.imagePreview}
-                      alt="已上传图片"
-                      className="mb-2 max-h-48 border border-lp-line object-contain"
-                    />
+                  {m.displayAttachments && m.displayAttachments.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-2">
+                      {m.displayAttachments.map((att, idx) =>
+                        att.previewUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            key={idx}
+                            src={att.previewUrl}
+                            alt={att.name}
+                            className="max-h-44 border border-lp-paper/30 object-contain"
+                          />
+                        ) : (
+                          <div
+                            key={idx}
+                            className="inline-flex max-w-full items-center gap-1.5 border border-lp-paper/30 bg-lp-paper/10 px-2 py-1 font-mono text-[11px] text-lp-paper"
+                          >
+                            <AttachmentIcon category={att.category} />
+                            <span className="truncate">{att.name}</span>
+                            <span className="shrink-0 opacity-70">({att.summary})</span>
+                          </div>
+                        ),
+                      )}
+                    </div>
                   )}
+
                   {m.role === 'user' ? (
                     m.text
                   ) : m.text ? (
@@ -592,8 +623,11 @@ export function LunarAIDrawer() {
 
         {/* Drag-and-drop overlay */}
         {dragging && (
-          <div className="pointer-events-none absolute inset-4 z-20 flex items-center justify-center border-2 border-dashed border-lp-orange bg-lp-paper/90 font-mono text-sm font-medium text-lp-orange">
-            松手即可把图片交给月球小人看图分析
+          <div className="pointer-events-none absolute inset-4 z-20 flex flex-col items-center justify-center gap-1.5 border-2 border-dashed border-lp-orange bg-lp-paper/92 px-4 text-center font-mono text-sm font-medium text-lp-orange">
+            <span>松手即可上传文件给月球小人</span>
+            <span className="text-[11px] text-lp-ink-2">
+              图片 · PDF · Word / Excel / PPT · TXT / MD / CSV / 代码 · 音频
+            </span>
           </div>
         )}
 
@@ -606,27 +640,41 @@ export function LunarAIDrawer() {
 
         {/* Composer */}
         <div className="border-t border-lp-line-strong bg-lp-paper-2 p-3">
-          {attached && (
-            <div className="mb-2 flex items-center justify-between border border-lp-line bg-lp-paper p-1.5">
-              <div className="flex items-center gap-2">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={attached.previewUrl}
-                  alt="待发送图片预览"
-                  className="size-10 border border-lp-line object-cover"
-                />
-                <span className="font-mono text-[11px] text-lp-ink-2">
-                  已附带图片（将用多模态看图分析）
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAttached(null)}
-                className="inline-flex size-6 cursor-pointer items-center justify-center text-lp-ink-2 hover:text-lp-ink"
-                aria-label="移除图片"
-              >
-                <X className="size-3.5" />
-              </button>
+          {attachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {attachments.map((att) => (
+                <div
+                  key={att.id}
+                  className="flex max-w-full items-center gap-2 border border-lp-line-strong/70 bg-lp-paper px-2 py-1"
+                >
+                  {att.previewUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={att.previewUrl}
+                      alt={att.name}
+                      className="size-8 shrink-0 border border-lp-line object-cover"
+                    />
+                  ) : (
+                    <AttachmentIcon category={att.category} />
+                  )}
+                  <div className="min-w-0 leading-tight">
+                    <p className="max-w-[170px] truncate text-xs font-medium text-lp-ink">
+                      {att.name}
+                    </p>
+                    <p className="font-mono text-[10px] text-lp-ink-2">{att.summary}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                    }
+                    className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center text-lp-ink-2 hover:text-lp-ink"
+                    aria-label={`移除 ${att.name}`}
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -634,22 +682,23 @@ export function LunarAIDrawer() {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              accept={FILE_INPUT_ACCEPT}
               className="hidden"
               onChange={(e) => {
-                void handleImageFiles(e.target.files);
+                void handleFiles(e.target.files);
                 e.target.value = '';
               }}
             />
 
             <button
               type="button"
-              title="上传图片（也可直接 Ctrl+V 粘贴截图）"
+              title="上传文件或图片（支持 PDF/Word/Excel/PPT/代码/音频/图片，最多 3 个）"
               onClick={() => fileInputRef.current?.click()}
-              disabled={streaming}
+              disabled={streaming || parsingFile || attachments.length >= MAX_ATTACHMENTS}
               className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center border border-lp-line-strong bg-lp-paper text-lp-ink transition-none hover:bg-lp-ink hover:text-lp-paper disabled:opacity-40"
             >
-              <ImagePlus className="size-4" />
+              <Paperclip className="size-4" />
             </button>
 
             <textarea
@@ -659,7 +708,7 @@ export function LunarAIDrawer() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder="输入问题，或直接 Ctrl+V 粘贴截图...（Enter 发送）"
+              placeholder="输入问题，点击左侧回形针传文件，或 Ctrl+V 粘贴截图..."
               className="max-h-32 min-h-10 flex-1 resize-none border border-lp-line-strong bg-lp-paper px-3 py-2 text-sm text-lp-ink outline-none placeholder:text-lp-ink-2/70 focus:border-lp-orange"
             />
 
@@ -677,7 +726,7 @@ export function LunarAIDrawer() {
               <button
                 type="button"
                 onClick={() => void sendMessage()}
-                disabled={!input.trim() && !attached}
+                disabled={(!input.trim() && attachments.length === 0) || parsingFile}
                 className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 border border-lp-line-strong bg-lp-yellow px-3.5 font-mono text-xs font-semibold text-lp-on-yellow transition-none hover:bg-lp-ink hover:text-lp-paper disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Send className="size-3.5" />

@@ -2,9 +2,10 @@
  * Cloudflare Pages Function: POST /api/chat
  *
  * Streams multimodal chat completions from Google Gemini API directly on
- * Cloudflare's global edge network. Keeps GEMINI_API_KEY strictly server-side,
- * enforces per-IP sliding-window rate limits, and auto-falls back across
- * free-tier Gemini models when an upstream model spikes with 503/429.
+ * Cloudflare's global edge network. Supports images, native PDFs, audio clips,
+ * and extracted text/code/Office documents. Keeps GEMINI_API_KEY strictly
+ * server-side, enforces per-IP sliding-window rate limits, and auto-falls back
+ * across free-tier Gemini models on transient 503/429 errors.
  */
 
 interface Env {
@@ -16,15 +17,24 @@ interface PagesContext {
   env: Env;
 }
 
-interface ChatImage {
+interface ChatImageLegacy {
   mimeType: string;
-  data: string; // raw base64 (without data: prefix)
+  data: string;
+}
+
+interface ChatAttachmentInput {
+  kind: 'inline' | 'text';
+  name: string;
+  mimeType: string;
+  data?: string; // raw base64 for kind === 'inline'
+  text?: string; // plain UTF-8 text for kind === 'text'
 }
 
 interface ChatMessageInput {
   role: 'user' | 'assistant';
   text: string;
-  image?: ChatImage;
+  image?: ChatImageLegacy;
+  attachments?: ChatAttachmentInput[];
 }
 
 interface ArticleContextInput {
@@ -47,11 +57,22 @@ const ALLOWED_MODELS = [
 
 type AllowedModel = (typeof ALLOWED_MODELS)[number];
 
-const ALLOWED_MIME_TYPES = new Set([
+const ALLOWED_INLINE_MIME_TYPES = new Set([
+  // Images
   'image/jpeg',
   'image/png',
   'image/webp',
   'image/gif',
+  // Native PDF (Gemini reads text, tables, charts, scanned pages)
+  'application/pdf',
+  // Native Audio
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/webm',
+  'audio/flac',
 ]);
 
 // Per-isolate sliding window rate limiter (protects free-tier quota from spam)
@@ -60,12 +81,15 @@ const ipHourHits = new Map<string, number[]>();
 const LIMIT_PER_MINUTE = 12;
 const LIMIT_PER_HOUR = 60;
 const MAX_MESSAGES = 16;
-const MAX_IMAGE_BASE64_LEN = 4_200_000; // ~3 MB raw image
+const MAX_ATTACHMENTS_PER_MSG = 3;
+const MAX_SINGLE_INLINE_B64 = 14_000_000; // ~10.5 MB raw binary
+const MAX_TOTAL_INLINE_B64 = 18_000_000; // stays comfortably under Gemini 20 MB inline limit
+const MAX_TEXT_ATTACHMENT_CHARS = 120_000;
 const MAX_ARTICLE_CHARS = 24_000;
 
 function isAllowedOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
-  if (!origin) return true; // same-origin / server checks
+  if (!origin) return true;
   try {
     const u = new URL(origin);
     const host = u.hostname.toLowerCase();
@@ -91,7 +115,12 @@ function corsHeaders(request: Request): Record<string, string> {
   };
 }
 
-function jsonError(request: Request, status: number, message: string, extra?: Record<string, unknown>): Response {
+function jsonError(
+  request: Request,
+  status: number,
+  message: string,
+  extra?: Record<string, unknown>,
+): Response {
   return new Response(JSON.stringify({ error: message, ...extra }), {
     status,
     headers: {
@@ -106,7 +135,6 @@ function checkRateLimit(ip: string): { ok: true } | { ok: false; retryAfter: num
   const minWindow = 60_000;
   const hourWindow = 3_600_000;
 
-  // Periodic map cap to prevent unbounded memory growth
   if (ipMinuteHits.size > 4000) ipMinuteHits.clear();
   if (ipHourHits.size > 4000) ipHourHits.clear();
 
@@ -114,14 +142,22 @@ function checkRateLimit(ip: string): { ok: true } | { ok: false; retryAfter: num
   if (mHits.length >= LIMIT_PER_MINUTE) {
     const retryAfter = Math.max(1, Math.ceil((minWindow - (now - mHits[0])) / 1000));
     ipMinuteHits.set(ip, mHits);
-    return { ok: false, retryAfter, reason: `请求太快啦，请 ${retryAfter} 秒后再试（每分钟限 ${LIMIT_PER_MINUTE} 次）。` };
+    return {
+      ok: false,
+      retryAfter,
+      reason: `请求太快啦，请 ${retryAfter} 秒后再试（每分钟限 ${LIMIT_PER_MINUTE} 次）。`,
+    };
   }
 
   const hHits = (ipHourHits.get(ip) ?? []).filter((t) => now - t < hourWindow);
   if (hHits.length >= LIMIT_PER_HOUR) {
     const retryAfter = Math.max(10, Math.ceil((hourWindow - (now - hHits[0])) / 1000));
     ipHourHits.set(ip, hHits);
-    return { ok: false, retryAfter, reason: `当前小时额度已达上限（每小时 ${LIMIT_PER_HOUR} 次），稍后再来找月球小人玩吧。` };
+    return {
+      ok: false,
+      retryAfter,
+      reason: `当前小时额度已达上限（每小时 ${LIMIT_PER_HOUR} 次），稍后再来找月球小人玩吧。`,
+    };
   }
 
   mHits.push(now);
@@ -136,7 +172,7 @@ function buildSystemInstruction(article?: ArticleContextInput): string {
     '你是坐在 FumaPulse（AI 与前沿科技深度资讯站）像素月球顶端的隐藏彩蛋 AI 助手——「月球小人」（Lunar Mate）。',
     '性格与回复风格：聪明、直接、略带俏皮的极客感，默认用简洁清晰的简体中文回答（除非用户用英文提问）。',
     '排版规范：合理使用 Markdown（加粗重点、简洁列表、必要时附代码块），结论先行，拒绝水话和官腔。',
-    '能力边界：你可以回答前沿 AI/技术问题、陪聊、分析用户粘贴或上传的图片，以及深度解读用户当前正在阅读的 FumaPulse 资讯文章。如果不确定实时最新动态，请坦诚说明，不要编造。',
+    '多模态能力：你可以直接阅读并分析用户上传的截图/图片、PDF 文档（含扫描件与图表）、Word/Excel/PPT 文档、代码与文本文件、以及音频文件，并结合用户当前阅读的 FumaPulse 资讯进行深度解读。如果不确定事实，请坦诚说明，不要编造。',
   ];
 
   const title = (article?.title ?? '').trim().slice(0, 200);
@@ -173,7 +209,11 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
 
   const apiKey = (env.GEMINI_API_KEY ?? '').trim();
   if (!apiKey) {
-    return jsonError(request, 503, '月球终端尚未配置 GEMINI_API_KEY 环境变量，请先在 Cloudflare Pages 后台添加。');
+    return jsonError(
+      request,
+      503,
+      '月球终端尚未配置 GEMINI_API_KEY 环境变量，请先在 Cloudflare Pages 后台添加。',
+    );
   }
 
   const clientIp =
@@ -205,8 +245,9 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     return jsonError(request, 400, '消息不能为空');
   }
 
-  // Convert messages to native Gemini contents payload
   const contents: Array<{ role: 'user' | 'model'; parts: Array<Record<string, unknown>> }> = [];
+  let totalInlineBytes = 0;
+
   for (const m of rawMessages) {
     const role: 'user' | 'model' = m.role === 'assistant' ? 'model' : 'user';
     const parts: Array<Record<string, unknown>> = [];
@@ -214,27 +255,58 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     if (text) {
       parts.push({ text });
     }
-    if (m.image && typeof m.image.data === 'string' && typeof m.image.mimeType === 'string') {
-      if (!ALLOWED_MIME_TYPES.has(m.image.mimeType)) {
-        return jsonError(request, 400, `不支持的图片格式：${m.image.mimeType}`);
-      }
-      if (m.image.data.length > MAX_IMAGE_BASE64_LEN) {
-        return jsonError(request, 400, '图片体积过大，请压缩到 3MB 以内再试');
-      }
-      parts.push({
-        inline_data: {
-          mime_type: m.image.mimeType,
-          data: m.image.data,
-        },
+
+    // Normalize legacy `image` + new `attachments[]`
+    const attList: ChatAttachmentInput[] = [];
+    if (Array.isArray(m.attachments)) {
+      attList.push(...m.attachments.slice(0, MAX_ATTACHMENTS_PER_MSG));
+    } else if (m.image && typeof m.image.data === 'string' && typeof m.image.mimeType === 'string') {
+      attList.push({
+        kind: 'inline',
+        name: 'image',
+        mimeType: m.image.mimeType,
+        data: m.image.data,
       });
     }
+
+    for (const att of attList) {
+      const safeName = String(att.name || 'file').slice(0, 140);
+      if (att.kind === 'inline' && typeof att.data === 'string' && typeof att.mimeType === 'string') {
+        const mime = att.mimeType.toLowerCase().trim();
+        if (!ALLOWED_INLINE_MIME_TYPES.has(mime)) {
+          return jsonError(request, 400, `暂不支持直接解析此二进制格式：${mime}`);
+        }
+        if (att.data.length > MAX_SINGLE_INLINE_B64) {
+          return jsonError(request, 400, `文件「${safeName}」超过 10MB 限制，请压缩后再试`);
+        }
+        totalInlineBytes += att.data.length;
+        if (totalInlineBytes > MAX_TOTAL_INLINE_B64) {
+          return jsonError(request, 400, '本次对话附带的文件总大小超过限制，请分批上传或清空对话重试');
+        }
+        parts.push({ text: `[已附带文件：${safeName} (${mime})]` });
+        parts.push({
+          inline_data: {
+            mime_type: mime,
+            data: att.data,
+          },
+        });
+      } else if (att.kind === 'text' && typeof att.text === 'string') {
+        const clipped = att.text.slice(0, MAX_TEXT_ATTACHMENT_CHARS);
+        if (clipped.trim()) {
+          parts.push({
+            text: `【附件文件：${safeName}】\n${clipped}\n【附件结束】`,
+          });
+        }
+      }
+    }
+
     if (parts.length > 0) {
       contents.push({ role, parts });
     }
   }
 
   if (contents.length === 0) {
-    return jsonError(request, 400, '请输入文字或附带图片');
+    return jsonError(request, 400, '请输入文字或附带文件');
   }
 
   const geminiPayload = {
@@ -244,7 +316,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     contents,
     generationConfig: {
       temperature: 0.7,
-      maxOutputTokens: 2048,
+      maxOutputTokens: 3072,
     },
   };
 
@@ -281,7 +353,6 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
         lastErrMsg = errText.slice(0, 200) || `HTTP ${res.status}`;
       }
 
-      // Retry next fallback model on transient overload (503/500/429) or unavailable (404)
       if (![429, 500, 502, 503, 504, 404].includes(res.status)) {
         break;
       }
@@ -347,7 +418,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
                 }
               }
             } catch {
-              // Ignore partial or non-JSON SSE heartbeat lines
+              // ignore non-JSON SSE heartbeat lines
             }
           }
         }
