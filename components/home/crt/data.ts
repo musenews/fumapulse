@@ -37,7 +37,7 @@ const feeds: Option[] = [
 ];
 
 const pipelines: Option[] = [
-  { label: 'Google Jules Hourly Cron', hint: '0 * * * * -> AUTO_CREATE_PR' },
+  { label: 'Hourly Patrol Cron', hint: '0 * * * * -> VALIDATE -> PUSH' },
   { label: 'Manual Curated PR' },
   { label: 'Webhook Triggered Sync' },
 ];
@@ -204,7 +204,7 @@ export function createSession() {
     [plain('Instant CJK + EN Search')],
     [accent('Press Cmd+K  or  "d" for dithered dark mode')],
     [],
-    [plain('Hourly Google Jules auto-sync active on main branch.')],
+    [plain('Hourly patrol auto-sync active on main branch.')],
   ];
   for (const line of next) {
     log.push(line);

@@ -46,8 +46,7 @@ export default function HomePage() {
           </h1>
 
           <p className="mt-5 max-w-xl text-base leading-relaxed text-lp-ink-2 sm:text-lg">
-            聚合知乎、小红书、虎扑与 GitHub 社区高赞热议的真实 AI 与科技情报。由 Google Jules
-            每小时自动追踪、去重并生成 Fumadocs 级深度长文，经 Cloudflare Pages 全球静态分发。
+            聚合知乎、小红书、虎扑与 GitHub 社区高赞热议的真实 AI 与科技情报。每小时自动追踪、去重并生成 Fumadocs 级深度长文，经 Cloudflare Pages 全球静态分发。
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">

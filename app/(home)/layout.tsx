@@ -75,7 +75,7 @@ export default function HomeRouteLayout({ children }: { children: ReactNode }) {
                       FUMAPULSE INDEX
                     </span>
                     <span className="font-pixel text-sm leading-tight text-lp-yellow dark:text-lp-orange">
-                      每小时 Jules 自动同步
+                      每小时自动同步
                     </span>
                   </div>
                   <p className="font-medium">全部前沿资讯</p>
@@ -144,6 +144,12 @@ export default function HomeRouteLayout({ children }: { children: ReactNode }) {
           url: '/#insights',
           icon: <Flame className="size-4" />,
           active: 'none',
+        },
+        {
+          text: '重置雷达',
+          url: '/reset',
+          icon: <Flame className="size-4" />,
+          active: 'nested-url',
         },
         {
           text: 'MDX 排版',

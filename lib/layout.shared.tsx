@@ -4,7 +4,7 @@ import type { SVGProps } from 'react';
 
 export const SITE_NAME = 'FumaPulse';
 export const SITE_DESCRIPTION =
-  '面向 AI 工程师与科研人员的前沿科技深度资讯平台，每小时由 Google Jules 自动追踪、校验并同步全球突破。';
+  '面向 AI 工程师与科研人员的前沿科技深度资讯平台，每小时自动追踪、校验并同步全球突破。';
 export const GITHUB_REPO_URL =
   process.env.NEXT_PUBLIC_GITHUB_URL ?? 'https://github.com/fuma-nama/fumadocs';
 
@@ -73,6 +73,12 @@ export const navLinks: LinkItemType[] = [
     url: '/#insights',
     icon: <Flame className="size-4" />,
     active: 'none',
+  },
+  {
+    text: '重置雷达',
+    url: '/reset',
+    icon: <Flame className="size-4" />,
+    active: 'nested-url',
   },
 ];
 

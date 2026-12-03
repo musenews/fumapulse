@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { ArrowUpRight, Clock, ExternalLink } from 'lucide-react';
 import type { NewsItem } from '@/lib/news';
-import { Figure, FigureHeader } from './figure';
-import { Roller } from './roller';
+import { Figure } from './figure';
+import { ResetRadar } from './reset-radar';
 import { Shadow, Window } from './window';
 import { setStatus } from './status-store';
 
@@ -26,24 +26,6 @@ export function FeaturedDesk({
   totalCategories,
   latestDate,
 }: FeaturedDeskProps) {
-  const readings = [
-    {
-      label: '深度前沿报道',
-      source: 'content/news/*.mdx',
-      value: String(totalArticles).padStart(2, '0'),
-    },
-    {
-      label: '自动采编周期',
-      source: 'cron: 0 * * * * (Jules)',
-      value: '24/7',
-    },
-    {
-      label: '覆盖前沿赛道',
-      source: 'channels · zh-CN',
-      value: String(totalCategories).padStart(2, '0'),
-    },
-  ];
-
   return (
     <Figure
       id="insights"
@@ -51,64 +33,11 @@ export function FeaturedDesk({
       status={`featured desk · synced ${latestDate}`}
       className="px-(--lp-gutter) py-(--lp-section)"
     >
-      {/* Hardware Telemetry Console (direct port of fumadocs.dev proof/stage.tsx Machine) */}
-      <div className="flex flex-col">
-        <div className="border border-lp-line-strong bg-lp-paper-2 p-4 sm:p-6">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <FigureHeader
-              title={[
-                '拒绝信息噪音，只保留',
-                { term: '工程级深度洞察' },
-                '。',
-              ]}
-            />
-            <span className="font-mono text-xs text-lp-ink-2">
-              LAST SYNC // {latestDate}
-            </span>
-          </div>
-
-          <div className="mt-6 border border-lp-ink bg-lp-ink text-lp-paper dark:border-lp-line-strong dark:bg-lp-paper dark:text-lp-ink">
-            <dl className="grid grid-cols-1 lg:grid-cols-3">
-              {readings.map((reading, i) => (
-                <div
-                  key={reading.label}
-                  className={
-                    i > 0
-                      ? 'flex flex-col gap-2 border-t border-lp-paper/15 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between lg:flex-col lg:items-start lg:justify-start lg:border-s lg:border-t-0 lg:px-5 lg:py-4 dark:border-lp-ink/15'
-                      : 'flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between lg:flex-col lg:items-start lg:justify-start lg:px-5 lg:py-4'
-                  }
-                >
-                  <dt className="flex flex-col">
-                    <span className="font-pixel text-pixel text-lp-paper/75 antialiased dark:text-lp-ink/75">
-                      {reading.label}
-                    </span>
-                    <span className="font-mono text-xs leading-4 text-lp-paper/50 dark:text-lp-ink/50">
-                      {reading.source}
-                    </span>
-                  </dt>
-                  <dd className="font-pixel text-[28px] leading-8 text-lp-sun antialiased sm:text-[46px] sm:leading-12">
-                    <Roller
-                      value={reading.value}
-                      cell="inline-block w-[0.65em] text-center"
-                    />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="min-w-0 truncate font-mono text-[10px] text-lp-ink-2 sm:text-[11px]">
-              PIPELINE: GOOGLE JULES → VALIDATE → CLOUDFLARE PAGES
-            </span>
-            <span className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-lp-ink-2">
-              <span>LIVE</span>
-              <span aria-hidden className="size-1.5 bg-lp-sun" />
-            </span>
-          </div>
-        </div>
-        <span aria-hidden className="mx-6 h-px bg-lp-line" />
-      </div>
+      {/* Reset Radar replaces the old telemetry console (Yu, 2026-12-04) */}
+      <ResetRadar />
+      <p className="mt-3 font-mono text-[11px] text-lp-ink-2">
+        本站 {totalArticles} 篇深度报道 · {totalCategories} 个前沿赛道 · 每小时自动更新 · 最近同步 {latestDate}
+      </p>
 
       {/* Featured AI News Desktop Windows Grid */}
       <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
