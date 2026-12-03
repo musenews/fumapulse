@@ -1,0 +1,101 @@
+---
+title: "GitHub Trending 第一的 Claude-BugHunter 冲到 3.4 万星：85 个挖洞技能、633 条可审计报告模式——但作者自己的消融实验显示技能开与关同分，成本还贵 43%"
+description: "Claude Code 挖洞技能包 Claude-BugHunter 在 12 月 3 日登顶 GitHub Trending，星数冲到 34,193。它把 681 条已披露 HackerOne 报告蒸馏成 85 个技能与 16 条斜杠命令；但仓库自带的消融实验里，技能开与关同为 100% 解题率，开技能反而多花 43% 成本。本文按仓库 README、变更日志与 eval 基线拆清热度、成色与选型避坑。"
+date: "2026-12-04"
+category: "开源生态"
+tags: ["Claude-BugHunter", "Claude Code", "Agent Skills", "漏洞赏金", "红队", "GitHub Trending", "消融实验"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/elementalsouls/Claude-BugHunter"
+sourceName: "GitHub 仓库 elementalsouls/Claude-BugHunter（README、CHANGELOG 与 eval/BASELINE.md，2026-12-04 核查）· GitHub Trending 2026-12-03 榜单（当日 08:04 CET 快照）"
+featured: false
+---
+
+> 社区热议 / 待官方确认：本文的热度信号来自 GitHub Trending 榜单与社区转述，事实锚点为仓库本身的 README、变更日志与评测文件；星数等数字为核查时点的仓库快照。
+
+Claude-BugHunter 是安全研究者 Sachin Sharma（ElementalSoul）维护的 Claude Code 技能包：把漏洞赏金与外部红队的方法论、检测模式与报告纪律打包成 85 个 Agent Skills 加 16 条斜杠命令，装上之后在 Claude Code 里用自然语言描述目标，相关技能自动加载。它 12 月 3 日登上 GitHub Trending 第一（当日 08:04 CET 的榜单快照），核查时点（北京时间 12 月 4 日 01:58）星数 34,193、fork 3,353；独立评测在 11 月 28 日记录的星数是 26,626，5 天净增 7,567 星，约合每天 1,513 星。仓库创建于 2026 年 5 月 5 日，这波是老仓库的热度浪，不是新项目发布。
+
+热度之外，这篇只算三笔账：包里到底有什么、作者自己的实验怎么说、以及装之前要避的坑。数字全部来自仓库一手文件。
+
+## 第一笔账：85 个技能的构成与「633 条可审计」
+
+技能分四层（仓库 README 口径）：
+
+| 层 | 内容 | 规模 |
+| --- | --- | --- |
+| Think | `bb-methodology`、`redteam-mindset`：5 阶段非线性工作流与操作纪律 | 方法论层 |
+| Hunt webapps | `hunt-*` 技能：每类漏洞的检测模式、载荷、绕过表与链模板 | 58 个技能 |
+| Hit the perimeter | 企业平台攻击链：M365/Entra、Okta、vCenter、SSL-VPN 设备、SharePoint、云 IAM，含 2024–2026 CVE 链 | 边界层 |
+| Ship it | `triage-validation`、报告写作、`evidence-hygiene`：7-Question Gate、VRT 严重度、PII 脱敏 | 交付层 |
+
+58 个 hunt 技能占总数的 68%。模式库声称来自 681 条已披露 HackerOne 报告、覆盖 24 个核心漏洞类别（平均每类 28.4 条）。关键成色数字是「可审计」比例：README 现口径为 633 条逐条引用、可审计，占 681 的 93.0%，余下 48 条未逐条引用。变更日志（Unreleased 节）记录了这个数字的爬升过程：433 → 608 → 633，靠给此前只有计数的类别逐个补上内容核实的 HackerOne 引用——其中 `hunt-cicd` 的计数从 18 被诚实下修到 2（理由是 CI/CD 漏洞通常按影响类别归档，独立计数本就小），`hunt-xss` 从 174 下修到 29。这种「把虚高计数改小并写明理由」的做法，是这个仓库可信度里最实在的部分。
+
+另外两条结构信息：85 个技能中有 8 个及斜杠命令集 vendored 自 shuvonsec/claude-bug-bounty；代码为 MIT 许可证。技能是标准 SKILL.md 格式，知识层可移植到 Claude Code、OpenCode、Codex CLI、Hermes Agent 与 Google AntiGravity 五个 harness，但斜杠命令与 `/hunt` 引擎按设计只在 Claude Code 上完整可用。
+
+## 第二笔账：作者自己的消融实验——同分，且更贵
+
+仓库 `eval/BASELINE.md` 公开了 skills-on 对 skills-off 的消融基线（2026-08-25，模型固定为 claude-opus-4-8，靶场为自评的 OWASP Juice Shop v0，3 个挑战：SQLi 登录绕过、confidential-document、view-basket IDOR）：
+
+| 条件 | 解题 | 解题率 | 中位轮次 | 中位成本 |
+| --- | --- | --- | --- | --- |
+| skills-off | 3/3 | 100% | 2 | $0.178 |
+| skills-on | 3/3 | 100% | 3 | $0.254 |
+| **差值** | **+0** | **+0%** | **+1（+50%）** | **+$0.076（+42.7%）** |
+
+作者自己的结论写得很直白：天花板效应——三道题都是被模型背熟的、curl 就能解的 Juice Shop 挑战，技能上下文在这里是纯开销；v0 测的是管线健全性、自主性与成本，不是技能价值。真正的技能增益需要 v1 层（PortSwigger Web Security Academy 实验室，更不「背熟」），但 v1 目前半阻塞：需要 PS Academy 账号加手工启动实验室，仓库环境里有 playwright、没有 PS 凭据，至今未跑。
+
+行为与数据一致：仓库的 engine 默认走确定性、零智能体、$0 的 skills-off 路径（recon → rank → map），`--hunt` 的智能体主动测试是显式 opt-in，且同样以 skills-off 运行。换句话说，作者把「技能开着」放在了需要主动开启的位置，这与他的基线数据是自洽的。
+
+<Callout type="warn">
+读法提醒：3 道题的天花板实验既不能证明技能有用，也不能证明技能无用——它只证明了在简单题上技能是净开销（+43% 成本、+50% 轮次）。在 v1（PortSwigger 实验室）跑出数据之前，任何「装上就变强」或「装上没用」的结论都没有一手依据。星数衡量的是传播，不是增益。
+</Callout>
+
+## 第三笔账：安装路径与范围避坑
+
+两种装法拿到的东西不一样（README 表格口径）：
+
+| 路径 | 85 技能 + 16 命令 | `cbh` CLI | `hunt` 脚手架 |
+| --- | --- | --- | --- |
+| A — 插件（推荐） | ✅ 命名空间 `claude-bughunter:`，随版本更新 | 需另行 `pipx install` | ❌ 仅克隆版 |
+| B — 拷贝安装 | ✅ 拷入 `~/.claude/` | ✅ 克隆内自带 | ✅ 克隆内自带 |
+
+其他避坑点：
+
+- **HackerOne 账号可选**：安装时询问的 H1 API 用户名与令牌只用于读私有项目与自己的报告，留空不影响技能、命令与 MCP 的公开工具（查重、项目范围）。
+- **范围只有外部攻击面**：互联网可达的资产（Web 应用、API、企业边界设备、云误配）。它不是内网渗透工具，更不是无授权扫描器——README 的 in-scope 明确限定为授权的赏金与红队工作，目标必须在授权范围内。
+- **产物仍需人工验证**：技能给的是检测模式与流程纪律，候选漏洞仍要复现、取证、过 7-Question Gate 才能提交；README 的示例对话明确标注为示意稿，不是实测记录。
+- **成本账要自己算**：按基线数据，简单任务开技能约多花 43% 成本；复杂目标是否反超没有数据。预算敏感时先用 engine 的默认确定性路径做 recon/rank，再对高价值面开技能。
+
+可直接复用的命令（安装 + 本地复现消融基线）：
+
+```bash
+# 路径 A：在 Claude Code 内装插件
+/plugin marketplace add elementalsouls/Claude-BugHunter
+/plugin install claude-bughunter@elementalsouls
+
+# 路径 B：克隆 + 拷贝安装（拿到 cbh CLI 与 hunt 脚手架）
+git clone https://github.com/elementalsouls/Claude-BugHunter.git
+cd Claude-BugHunter && bash scripts/install.sh
+
+# 复现 eval v0 基线（需 Docker + 已登录的 claude CLI）
+docker run -d -p 3001:3000 --name juiceshop bkimminich/juice-shop
+python3 eval/run_eval.py   # 同时跑 skills-on 与 skills-off
+```
+
+```python
+# 用公开数字复算两笔账：可审计占比与消融成本差
+cited, total = 633, 681
+print(f"cited share: {cited/total:.1%}  uncited: {total-cited}")
+off, on = 0.178, 0.254
+print(f"cost delta: +${on-off:.3f} ({(on-off)/off:+.1%})  turns: 2 -> 3 (+50%)")
+stars_nov28, stars_dec3 = 26626, 34193
+print(f"stars: +{stars_dec3-stars_nov28} in ~5d (~{(stars_dec3-stars_nov28)/5:.0f}/day)")
+```
+
+## 结论
+
+- **热度真实，增益未证**：Trending 第一与 5 天 +7,567 星是传播事实；技能增益的一手数据只有 3 道简单题的天花板基线（同分、贵 43%），v1 实验因缺 PortSwigger 凭据未跑。
+- **成色靠「可审计」撑**：633/681 逐条引用、把虚高计数下修并写明理由、MIT 开源、基线与阻塞原因全部公开——这些比星数更值得当作信任依据。
+- **适合谁**：已经在做授权赏金/外部红队、想要一套结构化流程与模式库的人；不适合期待「装上自动出洞」的人。先用默认确定性引擎摸清攻击面，再决定要不要为技能上下文付那 43% 的简单题开销。
+- **待观察**：v1 PortSwigger 消融何时跑出；633 条引用覆盖的类别是否继续向 681 补齐。
+
+来源：GitHub 仓库 elementalsouls/Claude-BugHunter 的 README、CHANGELOG（Unreleased 节）与 eval/BASELINE.md（2026-08-25 基线）；仓库元数据快照（34,193 星 / 3,353 fork，2026-12-03 17:58 UTC）；GitHub Trending 2026-12-03 榜单快照（08:04 CET，第一）；11 月 28 日星数 26,626 来自独立评测快照。社区热议标注：热度信号为社区榜单，事实锚点为仓库一手文件。
