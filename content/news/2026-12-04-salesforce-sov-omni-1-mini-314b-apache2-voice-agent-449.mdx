@@ -1,0 +1,80 @@
+---
+title: "Salesforce 把语音 Agent 开源了：SOV-Omni-1-Mini 31.4B 跳过转写直达工具调用，τ-Voice 44.9% 居开源第一、总榜第 12"
+description: "Salesforce Missionforce Sovereign AI 团队 12 月 3 日在 Hugging Face 以 Apache 2.0 发布 SOV-Omni-1-Mini：Whisper 语音编码器直连 Gemma 4 31B，16kHz 音频变成连续嵌入与工具定义一起进模型，不再先转文字。厂商口径下它在四项语音榜单里三项开源第一：Audio MultiChallenge 59.69%、Big Bench Audio 97.0%、τ-Voice 2.0 44.9%，但 τ-Voice 总榜只排第 12、过半客服场景仍解不了。本文算三笔账：跳过转写省掉了什么、44.9% 离无人值守客服还差多远、以及单张 80GB H100 自托管的真实门槛。"
+date: "2026-12-04"
+category: "开源生态"
+tags: ["Salesforce", "SOV-Omni-1-Mini", "语音Agent", "开源权重", "Gemma 4", "τ-Voice", "vLLM"]
+readingTime: "7 分钟"
+sourceUrl: "https://siliconangle.com/2026/12/03/salesforce-open-weight-ai-model-that-turns-spoken-requests-into-actions/"
+sourceName: "SiliconANGLE 2026-12-03 报道（引 Salesforce 发布口径与 Artificial Analysis、Scale AI 榜单）"
+featured: false
+---
+
+12 月 3 日，Salesforce 的 Missionforce Sovereign AI 团队在 Hugging Face 发布了 SOV-Omni-1-Mini，Apache 2.0 许可。它的卖点只有一句话：**听懂语音、直接办事**——不先把话转成文字再让语言模型猜，而是把语音编码器接在 Gemma 4 31B 前面，音频变成连续嵌入，与系统提示、对话历史、工具定义一起进入同一个模型，输出文本回复或结构化工具调用。参数总量 31.4B，BF16 权重 62.8GB，单张 80GB H100 或 H200 可跑，32k 上下文，仅英文。这篇按发布口径算三笔账：架构上省掉了什么、榜单数字该怎么读、自托管落地还缺哪几块。
+
+## 第一笔账：跳过转写，省掉的是信息损失，不是延迟
+
+传统语音 Agent 是级联管道：ASR 转文字 → LLM 理解 → TTS 说话。转写这一步会把语气、停顿、拼读细节（如逐字母拼的邮箱、账号 ID）压扁成一行可能有错的文本，后面的模型只能在错误文本上推理。SOV-Omni-1-Mini 的做法是把 16kHz 音频经 Whisper 系语音编码器转成连续嵌入，直接喂给 Gemma 4 31B 主干；Salesforce 称它在模拟客服环境中训练过，能处理拼读类细节。
+
+| 维度 | 级联管道（ASR+LLM+TTS） | SOV-Omni-1-Mini |
+| --- | --- | --- |
+| 输入 | 先转写为文本 | 音频嵌入直入模型 |
+| 输出 | 文本再合成语音 | 文本或工具调用（仍需外接 TTS） |
+| 拼读/账号细节 | 转写易错且不可逆 | 厂商称可处理拼读细节 |
+| 部署 | 三套模型可分别替换 | 单模型 31.4B，单卡 80GB |
+| 许可 | 视组合而定 | Apache 2.0，可自托管商用 |
+| 语言 | 视 ASR 而定 | 仅英文（模型卡口径） |
+
+要注意它省掉的只是转写，**没有省掉语音合成**：模型输出是文本或工具调用，要对真人说话仍需外接 TTS，仓库 cookbook 里给的正是麦克风 VAD + 外部 TTS 的最小 harness。发布材料也没有给出实测延迟与吞吐——语音 Agent 的体感一半在首字延迟，这项必须自己测。
+
+<Callout type="warn">
+「跳过转写」不等于「端到端语音对话」：SOV-Omni-1-Mini 是轮次制、文本/工具调用输出、无内置 TTS、无公开延迟数据。把它当成「能听懂话的工具调用引擎」是对的定位，当成开箱即用的电话客服会踩坑。
+</Callout>
+
+## 第二笔账：44.9% 是开源第一，也是「过半场景解不了」
+
+Salesforce 口径：四项榜单三项开源第一、一项开源第二。把数字和总榜名次放在一起看，画面更完整：
+
+| 榜单 | SOV-Omni-1-Mini | 开源名次 | 总榜名次 | 测什么 |
+| --- | --- | --- | --- | --- |
+| τ-Voice 2.0（Artificial Analysis/Sierra） | 44.9% | 第 1 | 第 12 | 航空/电信/零售模拟客服办事 |
+| Big Bench Audio | 97.0% | 第 2 | 第 11–12 | 语音版推理题 |
+| Audio MultiChallenge（Scale AI） | 59.69% | 第 1 | 第 5 | 噪声、打断、口误下的多轮指令跟随 |
+| VoiceBench | 90.60 | 第 1 | — | 语音理解综合 |
+
+τ-Voice 2.0 的分领域成绩更能说明问题：航空场景 57.3%、电信 40.7%、零售 36.7%。同榜闭源头部是 Phonic 1.1 High 82.8%、Gemini 4 Live High 75.0%、GPT-Live-1 Astra 74.5%——开源第一与总榜第一之间差着 38 个百分点。Big Bench Audio 上它 97.0% 高于 Salesforce 引用的 GPT-Live-1（Astra medium）90.1% 与 GPT-Realtime-2.1（High）95.8%，但开源里仍输给 Ming-3.0-audio-flash 的 99.8%。结论很直白：**语音推理它已摸到闭源梯队，语音办事（多步工具调用+客服流程）它只完成不到一半**。44.9% 意味着无人值守接真人电话时，过半场景需要转人工或重试——这决定了它的正确岗位是「人工坐席的副驾」或「低风险查询的自动应答」，不是全自动客服。
+
+## 第三笔账：自托管门槛——一张卡能跑，但只是一张卡
+
+模型卡口径：BF16 62.8GB，单张 80GB H100/H200 可部署，32k 上下文。官方推荐 vLLM 暴露 OpenAI 兼容端点：
+
+```bash
+vllm serve salesforce-sovereign-intelligence/SOV-Omni-1-Mini \
+  --dtype bfloat16 \
+  --max-model-len 32768
+```
+
+```python
+# 最小验证：把一段 16kHz 语音 + 工具定义发给本地端点，看它是否回工具调用
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8000/v1", api_key="local")
+resp = client.chat.completions.create(
+    model="salesforce-sovereign-intelligence/SOV-Omni-1-Mini",
+    messages=[{"role": "user", "content": [
+        {"type": "input_audio", "input_audio": {"data": "<base64-16k-wav>", "format": "wav"}},
+        {"type": "text", "text": "帮我查订单并改签到明天下午"},
+    ]}],
+    tools=[{"type": "function", "function": {"name": "reschedule_order",
+            "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}}}}],
+)
+print(resp.choices[0].message.tool_calls)
+```
+
+避坑清单四条：第一，80GB 显存装下 62.8GB 权重后，KV cache 与并发余量有限，多路并发电话要先做压测，别按单路延迟估容量。第二，仅英文——中文客服场景直接出局，等社区微调或下一代。第三，延迟、打断处理、语音质量三项发布材料全缺，上线前必须用自己的通话样本测首字延迟与打断恢复。第四，榜单是厂商发布口径（12 月 3 日时点），独立复现尚未出现，τ-Voice 分数请按「厂商口径、待第三方复核」使用。
+
+## 结论
+
+SOV-Omni-1-Mini 的真实价值不在 44.9% 这个分数，而在它把「语音直达工具调用」做成了 Apache 2.0 的可自托管权重：受监管行业（金融、医疗、政务客服）此前只能用闭源语音 API、把通话音频送出自家机房，现在有了一个单卡可跑、数据不出域的起点。它的天花板也同样清楚：办事成功率不到一半、英文限定、无延迟数据。务实的用法是把它接在人工坐席前面做意图理解与工具预填，用转人工兜底那 55%——等开源语音办事分数跨过 70%，再谈无人值守。
+
+**来源**：SiliconANGLE 2026-12-03 报道（Salesforce 发布口径、Artificial Analysis 与 Scale AI 榜单数字）；Hugging Face 模型卡参数（31.4B、62.8GB BF16、32k 上下文、英文）经多家 12 月 3 日报道交叉核对。榜单名次为发布时点厂商口径，已逐项标注。
