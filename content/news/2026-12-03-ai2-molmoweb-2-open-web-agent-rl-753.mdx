@@ -1,0 +1,93 @@
+---
+title: "Ai2 开源 MolmoWeb 2：27B 在真实网站任务上跑出 75.3%、长任务完美完成 46.0% 反超 Opus 4.6 报告值——但裁判是 GPT-6 Luna、WebVoyager 还输给 GLM，这三笔账要分开看"
+description: "Ai2 于 12 月 2 日发布 MolmoWeb 2 开源视觉网页 Agent 家族（4B/9B/27B，基于 Qwen3.5）：权重、约 3.4 万条轨迹数据、训练代码与评测工具全公开。27B 在 Online-Mind2Web 从 SFT 的 64.8% 经真实网站 RL 升到 75.3%，Odysseys 完美完成 46.0%。本文按 Ai2 官方博客拆清 RL 增益、4K 拒绝样本把拒答率从 61.9% 拉到 95.5% 的成色，以及裁判依赖与网站漂移两条接入红线，并给出可直接运行的增益测算与沙箱护栏代码。"
+date: "2026-12-03"
+category: "开源生态"
+tags: ["Ai2", "MolmoWeb 2", "网页 Agent", "强化学习", "开源", "Qwen3.5", "Agent 基准"]
+readingTime: "7 分钟"
+sourceUrl: "https://huggingface.co/blog/allenai/molmoweb2"
+sourceName: "Ai2 官方博客「Introducing MolmoWeb 2」（Hugging Face，2026-12-02）"
+featured: true
+---
+
+12 月 2 日，Ai2（Allen Institute for AI）发布 **MolmoWeb 2**，一组能直接操作真实浏览器完成长程网页任务的开源视觉 Agent。先说清口径：全部跑分来自 Ai2 官方博客的自有评测（Online-Mind2Web 使用 GPT-6 Luna 作裁判），竞品数字中 Claude Opus 4.6 的 Odysseys 成绩为其「报告值」，并非同一 harness 复测。一句话结论：**这是目前开放训练配方里最能打的网页 Agent——27B 在真实网站任务上明显领先同类开源方案、长任务上小幅反超闭源报告值；但它的领先幅度有一部分活在裁判与网站快照里，接入时必须按「可复现的配方」而不是「75.3% 的承诺」来用。**
+
+<Callout type="info" title="核心结论速览">
+MolmoWeb 2 共 **4B / 9B / 27B 三档**，基于 Qwen3.5 多模态基座，两阶段 SFT 后在**真实网站上做 RL**（Agent 自行尝试、模型裁判整轨迹一次打分、异步训练使每步约快 3 倍）。27B 的 Online-Mind2Web 任务成功率从 SFT 的 **64.8% 升到 75.3%**（GLM-5.3-Flash 70.7%、Claude Opus 4.6 65.8%），Odysseys 完美完成 **46.0%**（Opus 4.6 报告值 44.5%），WebVoyager **94.2%**（GLM-5.3-Flash 95.4%，这一项输了）；4B 也有 60.3%。安全侧只加 **4K 条一步拒绝样本**，WebTailBench-Refusals 拒答率就从 61.9% 升到 **95.5%** 且 RL 后不回落。权重、MolmoWebMix 2 数据（约 3.4 万条轨迹）、技术报告、数据管线、训练代码与评测 harness 全部公开。
+</Callout>
+
+## 配方拆解：两阶段 SFT 先补技能，RL 再练「何时用」
+
+MolmoWeb 2 的训练分三步，Ai2 把每一步的动机写得很清楚：
+
+- **基座与动作空间**：基于 Qwen3.5（图像+文本多模态），Agent 看的和人一样是网页页面与控件，动作就是点击、输入、滚动。任务形态是单条指令的长程浏览：例如在 Resy 上找两家周六晚 7 点有四人桌的餐厅并比较菜系、价位与评分，或查一个开源 LLM 的能力、定位其代码库、再核 GitHub 热度——跨页、跨站、还要记住原始要求。
+- **MolmoWebMix 2（约 3.4 万条轨迹）**：相比一代数据四处加码——覆盖更多公开网站（练陌生界面）、用 GLM-5.3-Flash 重访一代生成 Agent 做不出的难任务、新增多网站信息拼合任务、新增有害请求拒绝样本。两阶段 SFT 先教基础浏览技能，再上难题、多站任务与拒绝样本。
+- **真实网站 RL**：SFT 之后让 Agent 在线上网站自己尝试任务，裁判模型对**整条轨迹只调用一次**打分（常见做法是每张截图调一次 LLM），且用异步 RL——已完成轨迹先学、慢会话继续跑，Ai2 称每步训练约快 3 倍。RL 练的是「何时、如何用已有技能」，这正是长程任务里最容易崩的一环：步数越多，单步错误累积越严重。
+
+### RL 到底买到了多少
+
+| 指标（27B，Ai2 评测） | SFT 后 | RL 后 | 增益 |
+| --- | --- | --- | --- |
+| Online-Mind2Web 任务成功率（GPT-6 Luna 裁判） | 64.8% | 75.3% | +10.5 个百分点 |
+| Odysseys 完美完成率（长程复杂流程） | 37.8% | 46.0% | +8.2 个百分点 |
+| WebTailBench-Refusals 拒答率 | 61.9%（一阶段 SFT 后）→ 95.5%（二阶段后） | 95.5% | RL 未冲掉安全训练 |
+
+两个读法：其一，RL 的增益集中在长程任务（Odysseys 相对提升约 22%），与「练决策时机」的设计目标一致；其二，拒答率的跃升发生在 SFT 二阶段（加 4K 拒绝样本时），RL 只奖励完成良性任务、没有显式奖励安全行为，却没有把拒答率拉回去——Ai2 据此认为少量拒绝训练能泛化到未见过的有害请求。这个结论只在 WebTailBench-Refusals 的分布内成立，接入方仍要自测。
+
+## 横向对比：领先是真的，但三处口径必须标注
+
+| 系统 | Online-Mind2Web 成功率 | Odysseys 完美完成 | WebVoyager |
+| --- | --- | --- | --- |
+| MolmoWeb 2 27B | 75.3% | 46.0% | 94.2% |
+| MolmoWeb 2 4B | 60.3% | —（博客未给） | —（博客未给） |
+| GLM-5.3-Flash（320B 总参数） | 70.7% | — | 95.4% |
+| Claude Opus 4.6 | 65.8% | 44.5%（报告值） | — |
+
+（数据：Ai2 博客 2026-12-02；「—」为博客未披露，不等于 0。）
+
+1. **裁判依赖**：Online-Mind2Web 的 75.3% 是 GPT-6 Luna 裁判判的。Ai2 自己提醒：真实网站会随时间变化、判定方法不同结果就不同，技术报告给出了完整评测方法以便复现。换裁判、换网站快照，绝对值会漂移——引用时必须连裁判一起引。
+2. **「反超 Opus」要降格表述**：Odysseys 的 44.5% 是 Opus 4.6 的报告值，Ai2 图注明确写了不同来源评测设置不同、o4-mini 的公开榜单结果单独标注。46.0% vs 44.5% 是「在 Ai2 的表里领先 1.5 个百分点」，不是同场复测的胜负。
+3. **Pareto 前沿只在「披露了参数量」的系统内成立**：Ai2 称三档模型构成已披露尺寸系统的帕累托前沿，GLM-5.3-Flash 按 320B 总参数绘图，未披露尺寸的系统被排除在前沿之外。4B 的 60.3% 意味着小档不是玩具，但与 27B 差 15 个百分点——受限部署要按这个落差做预期管理。
+
+## 接入实操：增益测算与沙箱护栏
+
+MolmoWeb 2 的正确用法是「拿配方改自己的站」，而不是直接放进生产浏览器。下面这段代码做两件事：把博客的增益数字变成可复用的对照测算，并给出一套最小沙箱护栏（域名白名单、不可逆动作拦截、步数上限）——护栏是接入建议，不是 Ai2 的官方承诺；95.5% 的拒答率不等于可以免护栏运行。
+
+```python
+# MolmoWeb 2 增益测算（数字全部来自 Ai2 博客 2026-12-02）
+def pp_gain(before: float, after: float) -> float:
+    return round(after - before, 1)
+
+print("Online-Mind2Web RL 增益:", pp_gain(64.8, 75.3), "pp")   # 10.5
+print("Odysseys RL 增益:", pp_gain(37.8, 46.0), "pp")          # 8.2
+print("拒答率跃升(4K 样本):", pp_gain(61.9, 95.5), "pp")       # 33.6
+print("27B vs 4B 落差:", pp_gain(60.3, 75.3), "pp")            # 15.0
+
+# 最小沙箱护栏：白名单域名 + 不可逆动作人工确认 + 步数上限
+BLOCKED_KEYWORDS = ("pay", "checkout", "password", "login", "delete", "transfer")
+
+def guard(action: str, url: str, step: int, allowlist: tuple[str, ...], max_steps: int = 60) -> str:
+    if step >= max_steps:
+        return "STOP: 步数上限"
+    if not any(url.startswith(prefix) for prefix in allowlist):
+        return "STOP: 域名不在白名单"
+    if any(k in action.lower() for k in BLOCKED_KEYWORDS):
+        return "CONFIRM: 不可逆/敏感动作需人工确认"
+    return "ALLOW"
+
+print(guard("click search", "https://example.com/search", 3, ("https://example.com",)))
+print(guard("click pay now", "https://example.com/cart", 5, ("https://example.com",)))
+```
+
+落地顺序建议：先用公开评测 harness 在自己的目标站上跑一轮基线（记录裁判模型与网站快照日期），再用 MolmoWebMix 2 的管线生成自有站点轨迹做增量 SFT，最后才考虑 RL——RL 的异步与整轨迹裁判两项工程优化都已随代码公开，复现成本主要在真实网站会话的等待与失败重试上。
+
+## 结论与避坑清单
+
+MolmoWeb 2 的价值排序是：**开放配方 > 27B 的绝对分数 > 「反超闭源」的标题**。对自建网页 Agent 的团队，它是目前少数能把 SFT 数据、RL 代码、裁判设计与评测 harness 一起拿走的起点；对只想调 API 的团队，它没有托管服务，本地部署与沙箱成本要自己扛。
+
+1. 引用 75.3% 必须连带「GPT-6 Luna 裁判、Ai2 评测、2026-12-02」；真实网站漂移后数字会变；
+2. Odysseys 的 46.0% vs 44.5% 是报告值对比，不是同 harness 复测，别写成「击败 Opus」而不加注；
+3. WebVoyager 上它输给 GLM-5.3-Flash（94.2% vs 95.4%），日常任务选型要看这一项；
+4. 拒答率 95.5% 只覆盖 WebTailBench-Refusals 分布；登录、支付、删除类动作必须走沙箱护栏与人工确认，不得依赖模型自觉；
+5. 4B 与 27B 差 15 个百分点，受限硬件部署先测 4B 在自有站点的真实成功率再定档；
+6. 商用前以 Hugging Face 模型卡的许可与用途限制为准，博客正文未替代许可文本。

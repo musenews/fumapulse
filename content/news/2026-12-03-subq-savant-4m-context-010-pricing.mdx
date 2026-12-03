@@ -1,0 +1,104 @@
+---
+title: "SubQ Savant 把 4M 上下文卖到 $0.10/百万输入：整仓塞进去只要 4 毛钱、首 token 45 秒——但 Fin-RATE 与 DeepSWE 都输给 Sonnet，575× 只是注意力层账"
+description: "Subquadratic 12 月 2 日发布 SubQ Savant：4M token 上下文、输入 $0.10/百万、输出 $0.50、缓存 $0.01，厂商口径 RULER@4M 92.6%、AA-LCR 84.5%。本文按 SubQ 官方发布文、定价表与 API 文档拆清三笔账：整仓一次请求的真实成本、与 Sonnet 5.5 等五款模型的同表对比（金融与编码两项它输了）、SSA 的 575× FLOPs 优势为什么只是注意力层数字，并给出可直接运行的成本测算代码与接入避坑（推理关不掉、Responses 接口吞图片）。"
+date: "2026-12-03"
+category: "基础模型"
+tags: ["Subquadratic", "SubQ Savant", "长上下文", "稀疏注意力", "API 价格", "推理模型", "Agent"]
+readingTime: "7 分钟"
+sourceUrl: "https://subq.ai/introducing-subq-savant"
+sourceName: "Subquadratic 官方发布文「Introducing SubQ Savant」（2026-12-02）· 官网定价与 docs.subq.ai API 文档核对"
+featured: true
+---
+
+12 月 2 日，Subquadratic 发布 **SubQ Savant**，其首款正式可用的 LLM。先说清口径：跑分、延迟与 FLOPs 数字全部为厂商自报（官方发布文与官网对比表），竞品价格同表列示，未经第三方复测。一句话结论：**Savant 真正卖的不是「4M 上下文」这个数字，而是把整仓、整段 Agent 历史、整批文档塞进一次请求的成本压到可以忽略——4M 输入全量未缓存只要 $0.40；代价是金融与编码两项硬指标仍输给 Sonnet 5.5，且 45 秒的首 token 延迟决定了它只适合「慢而全」的任务。**
+
+<Callout type="info" title="核心结论速览">
+SubQ Savant：**4M token 上下文（输入+输出共享）**，定价 **输入 $0.10 / 输出 $0.50 / 缓存输入 $0.01（每百万 token）**，与 Sonnet 5.5 的 $2.00/$10.00 相比输入输出同为 1/20。厂商口径：RULER@4M **92.6%**（128K 时 98.0%）、AA-LCR **84.5%**、LongBench V2 68%；首 token 中位延迟 1M 输入 **10.28 秒**、4M 输入 **45.00 秒**，输出速度图示 386 tok/s。架构为内容依赖稀疏注意力 SSA，4M 时注意力层 prefill FLOPs 比稠密 GQA 少 **575×**（128K 时 23×）——注意这是注意力层口径，不是整机服务成本。现可通过自助按量 API 使用（OpenAI 兼容，模型 `subq-savant-1.4`）。
+</Callout>
+
+## 价格账：4 毛钱塞满 4M，缓存后 4 分钱
+
+| 项目 | SubQ Savant | Sonnet 5.5 | Haiku 5.5 | Gemini Hydrogen | GPT-6 Luna |
+| --- | --- | --- | --- | --- | --- |
+| 输入 $/百万 | 0.10 | 2.00 | 0.50 | 1.50 | 0.20 |
+| 缓存输入 $/百万 | 0.01 | 0.10 | 0.05 | 0.075 | 0.02 |
+| 输出 $/百万 | 0.50 | 10.00 | 2.50 | 7.50 | 0.75 |
+| 4M 输入全量成本（未缓存） | $0.40 | $8.00 | $2.00 | $6.00 | $0.80 |
+| 4M 输入全量成本（缓存命中） | $0.04 | $0.40 | $0.20 | $0.30 | $0.08 |
+
+（Savant 定价：SubQ 官方发布文 2026-12-02；竞品为各厂商公开牌价的长上下文档——GPT-6 Luna 272K 以上输入 $0.20/$0.75、缓存 $0.02（基础档 $0.10/$0.50、缓存 $0.01），Haiku 5.5 为 100K 以上档 $0.50/$2.50，Sonnet 5.5 为 $2.00/$10.00、缓存读 $0.10，均于 2026-12-03 复核；4M 成本为本文按表价计算，不含输出，且 Luna/Haiku 上下文上限约 1M，4M 行仅为同价折算示意。）
+
+这张表改变的是架构选型：过去「先检索、再拼上下文」是因为全量塞入太贵；当全量 4M 只要 $0.40、缓存复用只要 $0.04 时，RAG 的工程复杂度（切块、召回调优、丢信息风险）需要重新论证。SubQ 的卖点正是「不用有损检索管线，直接对整个仓库/文档集/ Agent 历史推理」。但注意两条边界：其一，4M 是输入与输出共享的预算，长推理输出会挤占输入空间；其二，竞品价为各厂商公开牌价（长上下文档位见表注），采购前应以各厂商当期定价页复核。
+
+## 能力账：长上下文两项领先，金融与编码两项认输
+
+| 评测（厂商口径） | Savant | Sonnet 5.5 | Haiku 5.5 | Gemini Hydrogen | GPT-6 Luna |
+| --- | --- | --- | --- | --- | --- |
+| RULER@4M（13 任务） | 92.6 | 未报告 | 未报告 | 未报告 | 未报告 |
+| AA-LCR（多文档推理，avg@3） | 84.5 | 82.2 | 81.8 | 72.3 | 84.2 |
+| LongBench V2（8K–2M） | 68 | 未报告 | 未报告 | 未报告 | 未报告 |
+| Fin-RATE（600 样本子集） | 52.2 | 64.8 | 52.5 | 59.6 | 46.4 |
+| DeepSWE（avg@4） | 66.4 | 71.0 | 59.9 | 未报告 | 66.6 |
+| GPQA Diamond | 92.4 | 95.6 | 89.6 | 96.8 | 90.5 |
+
+读法分三层：
+
+1. **长上下文是主场且有衰减曲线**：RULER 从 128K 的 98.0% 到 4M 的 92.6%，衰减 5.4 个百分点——这是少见的「把全程曲线摊开」的报告方式，比只报峰值可信。AA-LCR 84.5% 与 Luna 的 84.2% 实际并列，领先 Sonnet 2.3 个百分点。
+2. **金融与编码要认账**：Fin-RATE 输 Sonnet 12.6 个百分点、DeepSWE 输 4.6 个百分点。SubQ 自述定位是「接近 Sonnet 级智能、Haiku 级经济性」，同表数字支持「经济性」但不支持「全面接近」——仓库级编码的正确用法是让 Savant 做全仓检索与影响分析、强编码模型做修改执行，而不是二选一。
+3. **「未报告」不是 0 分**：RULER@4M 与 LongBench V2 竞品未报告，恰恰因为多数前沿模型不支持 4M 上下文。这两项只能证明「在 4M 上能用」，不能证明「比别人强」。
+
+后训练侧有两个值得抄的细节：针对长推理「循环打转」，SubQ 用 token 级偏好优化定位循环起点做定向纠偏，但发现压循环会抬高幻觉（提前停搜、编造证据）；于是再加「能力锚定校准」——多次采样估计模型真实能力，训练它在证据不足时弃答，且错误答案的惩罚重于恰当弃答。对自建长上下文系统的团队，这条「循环—幻觉—弃答」的三角关系比跑分更值得复现。
+
+## 架构与延迟账：575× 的成色与 45 秒的代价
+
+SSA（Subquadratic Sparse Attention）按内容动态选位置做注意力，选择与注意力本身都随序列长度线性扩展，且原生可训练（在多百万 token 序列上直接训练，而非给稠密模型事后加稀疏）。575× 的口径必须写全：**4M 时、注意力层 prefill、含投影/选择/注意力的 FLOPs 对比稠密 GQA**——它不是整模型 FLOPs，更不是服务成本或电费。厂商未披露参数量与整机吞吐成本，独立复测前不要把 575× 写进任何采购测算。
+
+延迟是选型的硬约束：首 token 中位 1M 输入 10.28 秒、4M 输入 45.00 秒。输出速度图示 386 tok/s 高于同图 Haiku 5.5 的 248 tok/s，但对交互式场景，45 秒首 token 意味着 Savant 只适合批处理型任务：整仓代码审查、财报/合同全集分析、长跑 Agent 的历史复盘。把它放进需要秒级响应的对话链路，是最常见的误用。
+
+## 接入实操：官方调用方式与成本测算
+
+Savant 通过 OpenAI 兼容 API 提供（Chat Completions 与 Responses 均支持，模型 ID `subq-savant-1.4`，别名 `subq-savant-latest`）。下面是官网示例改写的可运行版本，附带成本测算函数：
+
+```python
+# pip install openai
+import os
+from openai import OpenAI
+
+client = OpenAI(base_url="https://api.subq.ai/v1", api_key=os.environ["SUBQ_API_KEY"])
+resp = client.responses.create(
+    model="subq-savant-1.4",
+    input=entire_repo + "\n\nWhere is auth handled?",  # entire_repo 为整仓文本
+)
+print(resp.output_text)
+
+# 成本测算（表价 2026-12-02）：输入 0.10 / 缓存 0.01 / 输出 0.50（美元/百万）
+def cost(input_tokens: int, output_tokens: int, cached_ratio: float = 0.0) -> float:
+    cached = input_tokens * cached_ratio
+    fresh = input_tokens - cached
+    return (fresh * 0.10 + cached * 0.01 + output_tokens * 0.50) / 1_000_000
+
+print(f"4M 全量未缓存: ${cost(4_000_000, 2_000):.2f}")        # $0.40
+print(f"4M 全量缓存命中: ${cost(4_000_000, 2_000, 1.0):.2f}")  # $0.04
+print(f"1M 仓库 + 5k 输出: ${cost(1_000_000, 5_000):.3f}")     # $0.103
+print(f"Sonnet 同任务输入价对比: ${4_000_000 * 2.00 / 1_000_000:.2f}")  # $8.00
+```
+
+文档里的四条避坑（docs.subq.ai，2026-12-03 核对）：
+
+- **推理关不掉**：Savant 永远先推理再回答，只能把 effort 设为 `low` 换最快响应与最少推理 token；推理 token 按输出计费，长任务先测 token 消耗再放量；
+- **图片只走 Chat Completions**：Responses 接口会忽略图片输入，多模态任务别用 Responses；
+- **4M 是输入+输出共享**，12M 只是研究结果、尚在开发，生产规划按 4M 做；
+- **数据保留分接口**：Chat Completions 与 Decisions 的输入输出在 60 天内删除，Responses 对话与上传文件保留到主动删除；ZDR 需按组织申请批准，且开通 ZDR 不删除此前已存数据。合规敏感场景先谈 ZDR 再传数据。
+
+可用渠道方面：官方发布文称自助按量 API 已开放；SiliconANGLE 12 月 2 日报道另提到 AWS SageMaker JumpStart 与 Baseten 渠道、OpenRouter 尚在洽谈——引用渠道时区分「已上线」与「洽谈中」。
+
+## 结论与避坑清单
+
+Savant 的定位一句话：**用可忽略的输入成本，换「慢但全」的推理**。它适合整仓理解、文档全集问答、长跑 Agent 历史复盘；不适合秒级交互、金融精算与单兵编码攻坚——后三者同表数字已经给出答案。
+
+1. 所有跑分与 575× 均为厂商口径，采购测算只用可复核的价格与自有任务实测；
+2. RULER@4M 92.6% 要连带 128K 的 98.0% 一起引，衰减曲线才是信息量所在；
+3. Fin-RATE 52.2、DeepSWE 66.4 均输 Sonnet 5.5，编码场景用「Savant 检索 + 强模型执行」的组合；
+4. 首 token 45 秒@4M 是批处理定位，交互链路慎入；推理 effort 先设 `low` 测成本；
+5. 图片任务走 Chat Completions；Responses 会吞图且数据保留规则不同；
+6. 竞品价格为各厂商公开牌价（长上下文档位见价格表表注），下单前以各厂商定价页复核当期价格。
