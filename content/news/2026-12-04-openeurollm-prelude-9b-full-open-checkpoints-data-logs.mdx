@@ -1,0 +1,80 @@
+---
+title: "OpenEuroLLM Prelude 9B：欧洲联盟把训练全过程都开源了——10 万亿 token、1024 张 GPU、中间检查点和 W&B 日志全公开，但它只是基座模型"
+description: "欧盟资助的 OpenEuroLLM 联盟 12 月 3 日发布首个官方模型 Prelude 9B：9B 稠密基座、Qwen 3 架构、Leonardo 超算 1024 张 GPU 约 10 万亿 token、自训 256k 分词器、35 种语言数据，权重、中间检查点、训练数据、配置代码、W&B 日志与评测全部 Apache 2.0。本文按官方公告算三笔账：全开放到底开放到哪一层、9B 在今天能跑出什么、以及没有指令微调和安全过滤意味着什么。"
+date: "2026-12-04"
+category: "开源生态"
+tags: ["OpenEuroLLM", "Prelude 9B", "开源模型", "基座模型", "Leonardo", "Apache 2.0", "多语言"]
+readingTime: "6 分钟"
+sourceUrl: "https://openeurollm.eu/blog/prelude-announcement"
+sourceName: "OpenEuroLLM 官方公告「Prelude 9B: the first open model from OpenEuroLLM」（2026-12-03）· Hacker News 12 月 4 日前页第 1 位（375 分 / 65 评论，社区热度口径）"
+featured: true
+---
+
+12 月 3 日，欧盟 Digital Europe 计划资助的 OpenEuroLLM 联盟发布首个官方模型 **Prelude 9B**，当晚登上 Hacker News 前页第 1 位（375 分、65 条评论，社区热度口径）。一句话结论：**这是今年少见的「真全开放」发布——开放的不只是权重，而是从训练数据、中间检查点到 W&B 训练日志的整条流水线；但它同时明确声明自己只是基座模型，没有指令微调、没有安全过滤，拿来当聊天机器人用是误用。** 这篇按官方公告算三笔账。
+
+<Callout type="info" title="核心结论速览">
+Prelude 9B：9B 稠密纯文本基座模型，Qwen 3 架构（36 层、解耦词表、RoPE、WSD 调度），在欧洲超算 Leonardo（CINECA）上用 1,024 张 GPU 训练约 10 万亿 token；自训 256k SentencePiece BPE 分词器（另有 128k 版），训练上下文 4K、扩展支持 256k；数据覆盖 35 种语言，顶层配比 80% 英语/数学/代码 + 20% 其他语言。发布包全 Apache 2.0：基座、退火前/退火后检查点、中间检查点、训练数据、训练配置与代码、W&B 日志、评测结果。官方自述边界：未指令微调、未对齐、未安全过滤，无拒答行为，知识截止 2025 年底，指令版「未来几周」发布。
+</Callout>
+
+## 第一笔账：全开放开放到哪一层
+
+多数「开源模型」只开权重。Prelude 的发布清单（官方原文）长这样：
+
+| 层 | Prelude 是否公开 | 备注 |
+| --- | --- | --- |
+| 最终权重（base） | 是 | Apache 2.0 |
+| 退火前 / 退火后检查点 | 是 | pre-anneal、post-anneal 分开给 |
+| 中间检查点 | 是 | 可研究训练不同阶段 |
+| 训练数据 | 是（退火前阶段） | 退火阶段数据「打包中，稍后」 |
+| 训练配置与代码 | 是 | GitHub 仓库 oellm-autoexp |
+| 训练日志 | 是 | W&B 项目公开，含 9B run |
+| 评测结果与框架 | 是 | 仪表盘、分数表、oellm-eval、JudgeArena |
+| 指令版 | 否 | WIP，官方称未来几周 |
+
+这套组合的实际价值不在「又一个 9B」，而在可复现性：想研究退火（annealing）前后能力怎么变、数据配比怎么影响多语言表现，中间检查点加日志是现成的实验材料。数据侧官方列明来源：DCLM、Nemotron-CC、FinePDFs、HPLT 3.0、MultiSynt/MT、Starcoder、Olmo-mix、MegaMath、FineMath，并公开了数据目录与打包工具。代价也写明了：退火阶段数据尚未打包完成，「全开放」目前是 90% 状态，引用时别把这句吞掉。
+
+## 第二笔账：9B 今天能跑出什么
+
+先算显存账（权重体积为参数量乘每参数字节数的算术估算，不含 KV 缓存与框架开销）：
+
+| 精度 | 9B 权重体积（估算） | 典型落点 |
+| --- | --- | --- |
+| BF16 | 约 18 GB | 24GB 消费级显卡可单卡跑推理 |
+| FP8 / INT8 | 约 9 GB | 12–16GB 显卡、部分统一内存设备 |
+| INT4 量化 | 约 4.5 GB | 8GB 显卡与边缘设备（精度损失需自测） |
+
+官方称开箱兼容 transformers、vLLM、SGLang。最小可跑路径：
+
+```bash
+# 权重与模型卡在 Hugging Face（prelude-base）
+pip install -U transformers torch
+python - <<'PY'
+from transformers import AutoModelForCausalLM, AutoTokenizer
+import torch
+tok = AutoTokenizer.from_pretrained("OpenEuroLLM/prelude-base")
+model = AutoModelForCausalLM.from_pretrained(
+    "OpenEuroLLM/prelude-base", torch_dtype=torch.bfloat16, device_map="auto")
+ids = tok("The capital of Finland is", return_tensors="pt").to(model.device)
+out = model.generate(**ids, max_new_tokens=32, do_sample=False)
+print(tok.decode(out[0], skip_special_tokens=True))
+PY
+```
+
+注意仓库名以模型卡链接为准，上面是调用形态示例。评测口径要克制：官方只说在 Belebele、Global MMLU、INCLUDE、MultiBLiMP、xHellaSwag 等多语言基准上「在所评开源模型中持续靠前」，去污染英语基准上与同规模全开放模型「大体有竞争力」，并单独给了德语、挪威语、芬兰语的深度评测——公告正文没有给出可引用的具体分数表，分数在公开仪表盘里。任何「Prelude 超过某某」的说法都应该回仪表盘核对，不要转引二手数字。256k 分词器是这代欧洲模型里少见的配置：词表大对多语言压缩率友好，但词表参数占比和解耦词表（untied embeddings）的显存代价也真实存在，选型时把 128k 变体一并测。
+
+## 第三笔账：基座模型的边界写得比谁都直白
+
+官方用了一整段划边界，值得逐条当避坑清单：
+
+- **没有指令微调、对齐与安全过滤**：只有 next-token 预测，没有拒答行为和对话能力；未经进一步微调与安全措施，不要部署成聊天机器人。
+- **流畅不等于正确**：高资源语言表现最强，低资源语言可能「说得顺但说错」。
+- **知识截止 2025 年底**，无实时信息、无工具调用；定位是下游微调的研究底座，不是高风险决策工具。
+- **上下文是扩展出来的**：训练长度 4K、扩展支持 256k——长上下文的实际质量要按自己的任务实测，别默认 256k 全程同质。
+
+<Callout type="warn">
+对中文用户多说一句：数据配比 80% 是英语、数学与代码，其余 20% 分给另外 34 种语言，中文不在这套欧洲语言清单的主力位置。Prelude 对中文场景的价值主要是研究样本（全开放流水线长什么样、退火与配比怎么做），不是现成的中文底座。等指令版出来、且中文评测有公开分数后，再谈选型。
+</Callout>
+
+## 怎么用这条新闻
+
+做模型选型的人：把 Prelude 放进「可审计底座」候选池，和只开权重的模型分开比——它的竞争项是数据与过程透明度，不是榜单名次。做训练研究的人：中间检查点加 W&B 日志是免费教材，先去看退火前后的分数差。做产品的人：等指令版，或者自己微调并补安全层，基座直上生产是官方明确劝退的用法。
