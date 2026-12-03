@@ -1,0 +1,137 @@
+---
+title: "Recursive Flint 1.1 免费上架 Vercel 网关：39.8B 只激活 2.5B，六个 Agent 环境不可执行工具调用压到 0.4% 以下——但全是厂商自测，本地跑要一张 H200 起步"
+description: "Recursive 12 月 2 日发布编码 Agent 模型 Flint 1.1（39.8B 总参数、2.5B 激活、262K 上下文、Apache 2.0），Vercel 随即在 AI Gateway 免费上架（模型名 recursive/flint-v1.1，替换旧版 flint-v1）。本文按 Recursive 官方模型卡与 Vercel 官方更新日志拆清三笔账：六个编码 Agent 环境里不可执行工具调用错误率压到 0.4% 以下的成色、Terminal-Bench 2.1 从 54.9% 到 64.5% 的增益分布、以及免费网关与自托管两条路线的真实门槛，并给出可直接运行的接入代码与工具调用失败率测算。"
+date: "2026-12-03"
+category: "开源生态"
+tags: ["Recursive", "Flint 1.1", "编码 Agent", "Vercel AI Gateway", "工具调用", "Apache 2.0", "开源权重"]
+readingTime: "7 分钟"
+sourceUrl: "https://vercel.com/changelog/flint-v1-1-now-available-on-ai-gateway-for-free"
+sourceName: "Vercel 官方更新日志「Flint v1.1 now available on AI Gateway for free」（2026-12-02 发布）· Recursive 官方模型卡 RecursiveSI/flint-v1.1 与 Flint 1.0 模型卡核对（12 月 3 日）"
+featured: false
+---
+
+12 月 2 日，Recursive 发布 **Flint 1.1**——其编码 Agent 专用 MoE 模型的更新版：**39.8B 总参数、每 token 激活约 2.5B、262,144 token 上下文（提示与输出共享）、Apache 2.0 放出权重**。Vercel 同步在 AI Gateway 上免费上架（模型名 `recursive/flint-v1.1`，直接替换旧版 `recursive/flint-v1`），OpenRouter 侧也挂出了免费档。先说清口径：本文全部跑分与环境对照数据来自 Recursive 官方模型卡（厂商自测，温度 1.0、top-p 0.95、top-k 20），免费与接入信息来自 Vercel 官方更新日志；无第三方独立复测。一句话结论：**Flint 1.1 修的是编码 Agent 最烦人的那个故障——工具调用写错格式、整步作废。厂商口径下六个主流 Agent 环境的不可执行工具调用错误率全部压到 0.4% 以下，Terminal-Bench 2.1 同步涨了 9.6 分。免费网关让它零成本可测，但本地全精度部署要一张 H200 或 B300 起步，「免费」与「本地」是两条完全不同的路线。**
+
+<Callout type="info" title="核心结论速览">
+Flint 1.1 规格：39.8B 总参数 / 约 2.5B 激活（含输出头；模型本体约 2.2B）、49 层（2 层稠密 + 47 层 MoE）、每层 256 个路由专家每 token 选 6 个 + 1 个共享专家、262,144 上下文、知识截止 2026 年 6 月、纯文本、推理常开（low/medium/high 三档）。与 1.0 同一预训练基座、重新后训练。厂商自测：Terminal-Bench 2.1 **64.5%**（1.0 为 54.9%）、SWE-bench Pro v2 **91.5%**（89.7%）、SWE-bench Verified **76.6%**（74.2%）、MCP-Atlas 过滤集 **66.8%**、WideSearch **66.6**、IFEval **96.2%**。六个 Agent 环境（各 200 题、单次尝试）：解题率 **91.0%–93.5%**，不可执行工具调用错误率 **≤0.4%**；4-bit NVFP4 量化（BF16 模拟）只掉 1.2 分（92.0%→90.8%），1.0 要掉 3.4 分。接入：Vercel AI Gateway 免费（`npx vercel ai-gateway setup` 后在 Claude Code/Codex/Cursor 里选 `recursive/flint-v1.1`）；自托管 BF16 权重约 80GB，官方路线是每副本一张 B300 或 H200 + SGLang 工具包，Transformers 建模代码暂未提供。
+</Callout>
+
+## 故障账：工具调用格式错一步，整条任务链就断
+
+编码 Agent 的工作方式是一串工具调用：打开文件、改代码、跑测试。模型把工具调用写成环境无法执行的格式，这一步就直接失败，任务链随之中断——这是开源编码模型进 Claude Code、Codex 这类成品环境时最常见的死法。Flint 1.0 的问题正在这里：它在自家偏好的环境里表现不错，换个环境、甚至把工具参数改个名字，错误率就飙升。1.1 的后训练就是冲着这个故障去的，模型卡给出的对照口径是六个环境、各 200 道编码题、单次尝试：
+
+| 环境（厂商自测） | Flint 1.1 解题率 | 不可执行工具调用错误率 |
+| --- | --- | --- |
+| Pi | 91.0%–93.5% 区间内 | ≤0.4% |
+| Mini-SWE-Agent（默认参数名） | 同上 | ≤0.4% |
+| Mini-SWE-Agent（参数改名） | 同上 | ≤0.4% |
+| Claude Code | 同上 | ≤0.4% |
+| Cline | 同上 | ≤0.4% |
+| Codex | 同上 | ≤0.4% |
+| 六环境平均（BF16） | **92.0%** | **0.1%** |
+| 六环境平均（4-bit NVFP4 模拟） | **90.8%** | **0.0%** |
+
+读这张表要注意三点：
+
+1. **「参数改名」这一行是全表最有信息量的。** 把工具参数换个名字、语义不变，测的是模型到底在理解工具契约，还是在背某个环境的格式。1.1 在改名环境下错误率仍压在 0.4% 以下，说明这一版学到的是契约本身而非格式记忆——这正是「跨环境泛化」的定义。
+2. **量化鲁棒性是给本地部署的保险。** 4-bit 量化下 1.1 只掉 1.2 分、错误率 0.0%，1.0 要掉 3.4 分（81.6%→78.2%）。但口径要看清：这是 BF16 里模拟的 NVFP4，不是实测的量化权重推理；社区 GGUF 的实际掉分要以本地复测为准。
+3. **错误率不等于正确率。** ≤0.4% 只说明工具调用「能执行」，不说明选对了工具、参数对不对。模型卡的限制说明写得很直白：结构化工具调用语法挡不住模型选错动作，工具型应用仍要自己做权限与执行边界。把 0.4% 读成「几乎不会犯错」是误读。
+
+把错误率换算成任务级影响：一条 50 步的 Agent 任务链，若每步工具调用独立地以 0.4% 概率不可执行，全程零格式故障的概率约 82%；若错误率是 5%，这个概率只剩约 8%。格式可靠性是乘性的——这就是 1.1 把这项指标当主攻方向的工程理由，也是下面测算代码算的东西。
+
+## 跑分账：终端任务涨 9.6 分，SWE-bench 只涨 1.8 分
+
+Flint 1.1 与 1.0 的公开基准对照（均为 Recursive 自测；Terminal-Bench 2.1、SWE-bench 两项、IFEval 为 5 次尝试的平均 pass@1；Terminal-Bench 用 Terminus 2 且把联网检索得来的解法记为失败，SWE-bench 用 mini-swe-agent）：
+
+| 基准 | Flint 1.0 | Flint 1.1 | 变化 |
+| --- | --- | --- | --- |
+| Terminal-Bench 2.1 | 54.9% | **64.5%** | +9.6 |
+| SWE-bench Pro v2 | 89.7% | **91.5%** | +1.8 |
+| SWE-bench Verified | 74.2% | **76.6%** | +2.4 |
+| MCP-Atlas（过滤集 407/500，pass@0.75） | — | **66.8%** | 1.0 无同口径公开值 |
+| WideSearch（Item F1） | — | **66.6** | — |
+| IFEval | — | **96.2%** | — |
+
+增益分布与故障账互相印证：涨幅最大的是 Terminal-Bench 2.1——最吃工具调用可靠性的终端任务；纯解题型的 SWE-bench 两项只涨 1.8–2.4 分。也就是说 1.1 的后训练主要买的是「在真实环境里把动作执行对」，不是「把题想得更对」。选型含义很直接：你的瓶颈若是 Agent 在成品环境里动不动格式崩，1.1 是对症的；若瓶颈是难题本身的一次通过率，这一代的增益有限，要等独立复测再判断它与同级模型的真实位次。另外注意评测条件：温度 1.0、top-p 0.95、top-k 20，官方推荐硬题输出预算至少 32,768 token（含推理）——用默认低预算复现不出模型卡分数，是这类自测最常见的对不上账原因。
+
+## 接入账：免费网关零门槛，本地部署是另一回事
+
+### 路线一：Vercel AI Gateway（免费，零 GPU）
+
+Vercel 官方更新日志确认：`recursive/flint-v1.1` 在 AI Gateway 免费可用，替换旧版 `recursive/flint-v1`；网关按提供方价格透传、无加价、无平台推理费（含 BYOK）。支持 AI SDK、Chat Completions、Responses、Anthropic Messages 四种接口。进编码 Agent 的路径是一条命令：
+
+```bash
+npx vercel ai-gateway setup
+# 然后在 Claude Code / Codex / Cursor 等 Agent 里选择 recursive/flint-v1.1
+```
+
+网关模型页给出的参考指标：上下文 262K、延迟约 1.9 秒、吞吐约 34 tok/s（网关侧统计口径，非厂商承诺）。两个提醒：其一，免费档的限流与存续由平台条款决定，模型卡也写明托管 API 条款与权重许可证相互独立——把生产流量压在免费档之前先看网关的速率限制；其二，推理常开且随答案返回，简单任务也会消耗推理 token，输出预算要按含推理口径留足。
+
+### 路线二：OpenRouter 免费档（OpenAI 兼容接口）
+
+OpenRouter 同步挂出 `recursive/flint-v1.1:free`（12 月 2 日上架，价格 $0，免费档限流）。已有 OpenAI 兼容客户端的代码改 base URL 与模型名即可试，适合先做小规模 A/B 再决定是否切网关或自托管。
+
+### 路线三：权重自托管（Apache 2.0，但硬件不便宜）
+
+官方自托管路线：BF16 权重约 80GB，每副本一张 B300 或 H200，仓库自带 SGLang 服务工具包；Transformers 建模代码暂未提供。量化变体由官方另行准备（NVIDIA 与 Apple Silicon 运行时），社区侧 ggml-org 与 unsloth 已放出 GGUF（社区构建，非官方发行，llama.cpp 需含 Flint 支持的版本）。笔记本路线只有量化档：约 25GB 级的 4-bit GGUF 能进 24GB 级显卡或大内存 Mac，但掉分幅度要本地复测——模型卡的量化数字是模拟口径。
+
+自托管的三个实操坑，模型卡都写明了：
+
+1. **保留 `reasoning_content`。** 多轮对话必须把返回的推理内容带回历史，否则多轮工具使用质量掉档。
+2. **输出预算给足。** 硬题至少 32,768 token（含推理）；长推理会吃掉输出预算导致答案未写完就截断，262K 上下文是提示与输出共享的。
+3. **上下文是容量不是保证。** 官方明说 262K 配置不保证全长度均匀精度，长仓库任务要抽测尾部召回，别默认整仓塞进去就等于整仓看得见。
+
+## 可直接运行的测算代码
+
+下面这段脚本把「不可执行工具调用错误率」换算成任务链成功概率与重试成本，改步数与错误率即可评估自己的 Agent 负载对格式可靠性的敏感度；后半段给出网关接入的最小调用示例：
+
+```python
+# flint_toolcall_math.py — 工具调用格式错误率的任务级影响测算
+def chain_survival(steps: int, err_rate: float) -> float:
+    """每步独立以 err_rate 概率出现不可执行工具调用时，全程零故障的概率"""
+    return (1 - err_rate) ** steps
+
+def expected_retries(steps: int, err_rate: float) -> float:
+    """期望重试次数（几何分布近似：每步期望重试 err/(1-err)）"""
+    return steps * err_rate / (1 - err_rate)
+
+# Flint 1.1 厂商口径：六环境错误率 ≤0.4%，BF16 平均 0.1%
+for steps in (10, 30, 50, 100):
+    for err, label in ((0.001, "1.1 BF16 平均 0.1%"), (0.004, "1.1 上限 0.4%"), (0.05, "对照 5%")):
+        print(f"{steps:>3} 步 | {label}: 零故障概率 {chain_survival(steps, err):.1%} | 期望重试 {expected_retries(steps, err):.2f} 次")
+    print("---")
+```
+
+```python
+# 网关接入最小示例（OpenAI 兼容接口，模型名 recursive/flint-v1.1）
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://ai-gateway.vercel.sh/v1",  # 以 Vercel AI Gateway 文档为准
+    api_key="<你的 AI Gateway API Key>",
+)
+
+resp = client.chat.completions.create(
+    model="recursive/flint-v1.1",
+    messages=[{"role": "user", "content": "找出这个仓库里处理订单超时重试的代码并解释其退避策略"}],
+    max_tokens=32768,  # 硬题按官方推荐给足含推理的输出预算
+)
+print(resp.choices[0].message.content)
+# 多轮工具使用时，把返回的 reasoning_content 原样带回下一轮 messages
+```
+
+测算结论与上文一致：50 步任务链在 0.4% 错误率下零故障概率约 82%、期望重试约 0.2 次；错误率若是 5%，零故障概率崩到约 8%、期望重试约 2.6 次——格式可靠性每差一个量级，长任务的可用性就换一个世界。
+
+## 选型建议
+
+- **想零成本测开源编码 Agent 模型**：直接走 Vercel 网关或 OpenRouter 免费档，用自己的仓库任务跑 A/B，重点测两项——工具调用不可执行率与每成功任务的墙钟时间，而不是复刻模型卡的基准分。
+- **在 Claude Code / Codex / Cline 里用开源模型**：1.1 的跨环境格式可靠性正是为这类场景优化的，优先于只在自家环境调优的同级模型；但权限边界与危险动作拦截仍要靠环境侧做，模型不兜底。
+- **本地部署**：先量化、后全精度。24GB 级显卡或大内存 Mac 走社区 GGUF 并本地复测掉分；有 H200/B300 的团队走官方 SGLang 路线，注意 Transformers 代码暂缺、集成要走 SGLang 或网关接口。
+- **生产依赖免费档**：免费是平台策略不是权重条款，随时可能调整限流或下架；权重是 Apache 2.0，真正的长期兜底是自托管能力，免费档适合验证与低风险负载。
+
+## 信源与口径
+
+- Vercel 官方更新日志「Flint v1.1 now available on AI Gateway for free」（2026-12-02 发布，12 月 3 日核对）：免费上架、模型名、接口支持与 `npx vercel ai-gateway setup` 接入路径；网关模型页的 34 tok/s 与 1.9 秒延迟为网关侧统计口径。
+- Recursive 官方模型卡 `RecursiveSI/flint-v1.1`：规格、六环境对照口径（各 200 题、单次尝试、错误率 ≤0.4%）、量化模拟数字（92.0%→90.8% 对 1.0 的 81.6%→78.2%）、评测条件与限制说明；Flint 1.0 模型卡提供 54.9%/89.7%/74.2% 的对照基线。全部为厂商自测，无独立复测。
+- OpenRouter 模型页（12 月 3 日核对）：免费档上架时间与 $0 定价、限流说明。
+- 未采信：第三方转述中逐环境的 1.0 错误率明细（官方模型卡公开文本未含逐环境 1.0 列），本文只用官方口径的区间与平均值；社区 GGUF 的体积与速度数字为社区构建口径，未作为官方结论引用。
