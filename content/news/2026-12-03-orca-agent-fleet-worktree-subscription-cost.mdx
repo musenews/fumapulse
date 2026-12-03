@@ -1,0 +1,127 @@
+---
+title: "Orca 登顶 GitHub Trending：MIT 免费的 Agent 舰队 IDE 12 月 3 日单日涨约 2,168 星、总星数冲到 15 万量级——但它不卖模型，账全在你的订阅乘法里，额度见底时也不会自动切账号"
+description: "开源 Agent 开发环境 Orca（stablyai/orca，MIT）12 月 3 日在 GitHub Trending 持续高热：多家榜单同日快照显示单日新增约 2,000 星、七日新增 12,540 星、总星数 15.1 万–15.3 万量级，最新发布 v1.4.287 于 12 月 2 日推出。本文按仓库 README 与同日榜单口径拆清三笔账：它到底调度什么（并行 worktree、Bots、远程运行与自动化）、免费软件背后的订阅乘法成本、以及额度管理只有可见性与手动切换、没有自动故障转移的边界，并给出可直接运行的配额测算与 worktree 卫生代码。"
+date: "2026-12-03"
+category: "开源生态"
+tags: ["Orca", "stablyai", "编码 Agent", "GitHub Trending", "worktree", "Claude Code", "Codex", "MIT"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/stablyai/orca"
+sourceName: "GitHub 仓库 stablyai/orca README（12 月 3 日核对）· GitDiscover 12 月 3 日 Daily Picks 与 investin.news 12 月 3 日 07:41 UTC 快照（社区热度口径）"
+featured: false
+---
+
+12 月 3 日，GitHub Trending 的 AI 工具席位被一个「不卖模型」的项目占住：**Orca**（stablyai/orca）。它自称 Agent 开发环境（ADE）——一个桌面 IDE，把 Claude Code、Codex、Grok、Cursor 等命令行编码 Agent 并排跑起来，每个 Agent 独占一个 git worktree，手机端可随时接管。先说清口径：星数与涨幅来自多家第三方榜单在不同时刻的快照（下文逐项标注来源与时间），功能描述来自仓库 README 的项目方口径，本文未实测该应用。一句话结论：**Orca 卖的不是智能，是调度——隔离、并行、远程与触发；软件本身 MIT 免费，真实成本是「并行 Agent 数 × 各自订阅额度」的乘法，而它最容易被误读的一点是：额度可见、可手动切账号，但额度见底时不会自动故障转移，夜里挂自动化的团队要自己补这层熔断。**
+
+<Callout type="info" title="核心结论速览">
+热度（社区热度口径，12 月 3 日）：GitDiscover 当日榜单记 Orca **单日 +2,168 星、总星数约 151.3K**；investin.news 12 月 3 日 07:41 UTC 快照记 **七日 +12,540 星、总星数 152,660**；AgentLensHQ 同日记约 **153K 星、9.8K forks、近 14 日 +24,158 星**——三组数字差是快照时刻差，不是数据冲突。版本：最新发布 **v1.4.287（12 月 2 日）**，项目方称每日发版。成本：Orca 本体免费（MIT，无公开付费档，企业版为联系制口径）；每个 Agent 跑在你自己的订阅上，**并行 N 个 Agent 就同时烧 N 份额度**，同一提示词双开对比等于双倍消耗。边界：README 的「Usage & Accounts」只承诺看清用量与重置时间、免登出切换账号；社区分析（dev.to，12 月上旬）核对后指出**自动故障转移缺席**——定时调度有、订阅路由是手动的。
+</Callout>
+
+## 热度账：三组快照数字为什么对不上
+
+引用星数先分清三件事：快照时刻、统计窗口、榜单方法。Orca 在 12 月 3 日的三组公开数字：
+
+| 来源（平台与时间） | 总星数 | 窗口涨幅 | 读法 |
+| --- | --- | --- | --- |
+| GitDiscover Daily Picks（12 月 3 日） | 约 151.3K | 单日 +2,168 星 | 当日 Trending 动量，适合判断「今天热不热」 |
+| investin.news（12 月 3 日 07:41 UTC 读取） | 152,660 | 七日 +12,540 星 | 每 6 小时读一次的周窗口，适合判断「这一周的斜率」 |
+| AgentLensHQ（12 月 3 日） | 约 153K，forks 约 9.8K | 14 日 +24,158 星，日均约 +1,969 | 更长窗口，适合判断「是不是一波流」 |
+
+三条放在一起读，结论比任何单条都稳：这不是单日尖峰，而是至少两周的持续陡峭增长，12 月 2 日的 v1.4.287 发布与 12 月 3 日的榜单高热在时间上相邻。仓库侧事实：TypeScript 为主、MIT 许可、桌面覆盖 macOS/Windows/Linux、移动端 iOS/Android；第三方索引（Repowise，11 月 30 日提交 eb7b560 索引）记贡献者 43 人。星数只证明关注度，不证明留存与质量——下文按功能与成本账判断值不值得装。
+
+## 能力账：它调度什么，不调度什么
+
+README 的功能面可以归纳为四层调度，每层对应一个真实痛点：
+
+| 层 | README 口径（项目方描述） | 解决的痛点 |
+| --- | --- | --- |
+| 隔离层 | Parallel Worktrees：每个任务一个真实 git worktree，默认从默认分支派生，可选其他 ref | 多个 Agent 同改一个仓库互相踩文件 |
+| 编排层 | Orchestrate Agents：一个协调 Agent 拆任务、起 worker、在各自工作区执行后汇总；Chat UI 与原始 CLI 可互切且不丢上下文 | 单终端单 Agent 的串行等待 |
+| 运行层 | Run Anywhere：配对 Remote Orca Server、任意 SSH 主机、或给每个 worktree 一台云 VM；笔记本睡了 Agent 继续跑 | 本地机器下线即停工 |
+| 触发层 | Orca Bots + Schedules & Triggers：在 Slack、Linear 或 GitHub 里 @ 一个 bot 修 bug，回来拿测试过的 PR；可按工作日 9 点、PR 打开、检查失败或 webhook 触发；Automations 支持夜间依赖升级、每周 triage、flaky 测试清扫 | 人盯着终端派活 |
+
+外围件同样成套：行级 diff 批注与把失败检查回送 Agent 修复、GitHub 与 Linear 原生任务视图、Design Mode（点选浏览器元素复制 HTML/样式/选择器喂给 Agent）、Orca CLI（Agent 自己也能建 worktree、起 worker、驱动浏览器与桌面应用、排自动化）、插件、移动端模拟器、语音听写。支持名单列了 30 多个 CLI Agent（Claude Code、Codex、Grok、Cursor、GitHub Copilot、OpenCode、Pi、Hermes Agent 等），口径是「能在终端跑的就能在 Orca 跑」。
+
+两个细节值得单独记：其一，Bot 记忆是纯 Markdown 文件（`SOUL.md`、`MEMORY.md`），人可读可改——可审计性好，但也意味着记忆文件本身是提示注入的攻击面，团队应把它们纳入代码评审。其二，Computer Use 允许 Agent 在没有 CLI/API 时直接看屏并驱动桌面应用与外部浏览器——能力上限抬高，爆炸半径同步抬高，见下文边界账。
+
+## 成本账：免费软件，订阅乘法
+
+Orca 的计价结构一句话：**软件 0 元，智能按你的订阅另算，且并行即乘法。** 它不托管任何模型，不坐收 token 差价；每个 Agent 用各自的账号与额度。由此三笔账：
+
+1. **并行账**：5 个 Agent 并行试同一任务，就是 5 次完整尝试的额度消耗。worktree 隔离解决的是文件冲突，不解决账单冲突。双开对比（同一提示词跑两个 Agent 选优）是最常见的隐形双倍支出。
+2. **自动化账**：夜间依赖升级、每周 triage 这类定时任务在你睡觉时烧额度。README 承诺用量与重置时间可见、账号可免登出切换，但切换是手动的；社区核对（dev.to 的 routines 调研）把三项需求逐项对照：中央调度有、按 routine 指定订阅/模型为部分支持（手动）、**额度见底自动故障转移没有**。把长任务挂过夜前，先算它会在哪一档额度上撞墙。
+3. **远程账**：SSH 主机用你现有的，云 VM 是自带供应商（bring-your-own）——Orca 跑你的创建/销毁脚本，VM 费用付给云厂商。远程运行买的是「笔记本合盖不停工」，代价是多一层机器与凭证管理。
+
+```python
+# 并行 Agent 配额测算：把额度换算成「能并行跑几轮」，单价与额度替换为你的订阅实际值
+def parallel_budget(quota_per_window: float, cost_per_task: float,
+                    parallel_agents: int, tasks_per_agent: int = 1):
+    """quota_per_window: 一个额度窗口内的可用量（如 5 小时窗的 token 或请求数）
+       cost_per_task: 单个任务平均消耗（同单位）"""
+    per_round = parallel_agents * tasks_per_agent * cost_per_task
+    rounds = quota_per_window // per_round if per_round else 0
+    return {
+        "每轮总消耗": per_round,
+        "单窗口可跑轮数": int(rounds),
+        "并行倍率提示": f"{parallel_agents} 个 Agent 并行 = {parallel_agents}× 单 Agent 消耗速度",
+    }
+
+# 示例：窗口额度 100 单位，单任务均耗 6 单位
+for n in (1, 2, 5):
+    print(n, parallel_budget(100, 6, n))
+# 读法：5 并行时一轮烧 30 单位，一个窗口只够 3 轮——先定并行数，再排自动化
+```
+
+与另外两条路线的对照（定性，无价格口径）：
+
+| 路线 | 隔离 | 调度/触发 | 成本结构 | 适合场景 |
+| --- | --- | --- | --- | --- |
+| Orca | 每任务真实 worktree | Bots、定时与事件触发、远程运行 | 软件免费，订阅 × 并行数 | 已重度用 CLI Agent、瓶颈在并行监督 |
+| 单终端直跑 CLI Agent | 无（同目录串行） | 无 | 单份订阅 | 任务少、单线推进 |
+| 手工 worktree + tmux | 手工 worktree | 靠人盯 | 单份订阅 + 人力 | 已有成熟脚本、不想引入新 IDE |
+
+## 边界账：触发面、手动切换与遥测
+
+<Callout type="warn" title="装之前先定这三条边界">
+一、**触发面即攻击面**：Bots 可由 Slack、Linear、GitHub 事件与 webhook 触发，并以你的 Claude Code/Codex 凭证干活。谁能 @ bot、哪些仓库可触发、PR 是否必须人工合并，要在启用 Bots 前写成团队规则，不要事后补。二、**额度没有自动熔断**：用量可见、账号可手动切，但没有「见底自动切号/停机」的承诺；过夜自动化请自设预算闸（任务数上限、窗口消耗告警），或接受撞墙后任务静默失败。三、**Computer Use 与远程运行扩大爆炸半径**：能驱动桌面与外部浏览器的 Agent，加上 SSH/云 VM 远程执行，凭证与权限要按最小化配；README 称隐私与遥测有文档可查、可退出，部署前读一遍并确认退出状态。
+</Callout>
+
+还有一条预期管理：README 自述「我们每日发版，这份功能清单永远落后，changelog 才是真实功能表」。每日发版意味着功能面变化快、回归风险也随之而来；团队标准化时建议钉住一个验证过的版本（如本次 v1.4.287）再灰度升级，不要追日更。原生 Chat 界面在第三方评测口径中仍属实验性，CLI 直通模式更稳——这是评测方口径，非项目方承诺。
+
+## 接入账：安装命令与第一周用法
+
+安装（README 原文命令）：
+
+```bash
+# macOS（Homebrew）——务必用全名，裸 orca 是无关的 Plotly cask
+brew install --cask stablyai/orca/orca
+brew upgrade --cask stablyai/orca/orca
+
+# Arch Linux（AUR）
+yay -S stably-orca-bin
+
+# 桌面直装：orca.dev 下载（macOS Apple Silicon/Intel、Windows、Linux AppImage）
+```
+
+第一周建议按这个顺序爬坡，每步只加一个变量：
+
+1. **单 Agent 先行**：先用它跑你最熟的一个 CLI Agent，确认 worktree 派生、diff 批注、回送修复的闭环顺手；
+2. **双开对比限额**：第一次并行只开 2 个、同一提示词，跑完立刻看用量面板，把「对比一次花多少额度」记下来；
+3. **再上触发**：从只读类自动化开始（每周 triage、flaky 清扫的报告模式），确认触发权限与 PR 合并门禁后，再给夜间依赖升级这类写操作开绿灯；
+4. **远程最后**：SSH 主机先于云 VM，先验证「合盖不停工」再谈弹性。
+
+worktree 数量涨起来后，卫生脚本比 IDE 功能更重要：
+
+```bash
+#!/usr/bin/env bash
+# worktree 卫生检查：列出全部 worktree、标记已合并可清理项（只报告，不删除）
+set -euo pipefail
+git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
+  branch=$(git -C "$wt" branch --show-current 2>/dev/null || echo "(detached)")
+  dirty=$(git -C "$wt" status --porcelain | wc -l | tr -d ' ')
+  echo "$wt  branch=$branch  dirty_files=$dirty"
+done
+echo "--- 已合并进主干的分支（人工确认后再 git worktree remove）---"
+git branch --merged main | grep -v '^\*' || true
+```
+
+最后一句判断：Orca 这波热度的实质，是 CLI Agent 从「一个终端一个助手」进入「舰队调度」阶段后，调度层第一个跑出 15 万星量级的开源答案。它把隔离、触发与远程做成了开箱件，但把额度治理留给了用户——装它之前先把并行数与预算闸定好，这套工具的上限才属于你，而不是属于你的订阅账单。
