@@ -1,0 +1,118 @@
+---
+title: "DeepSeek V4.1 Pro「12 月 4 日发布」传闻核查：官方更新日志最新一条还停在 11 月 13 日、价目表只有两款模型——现在能买的 Flash-1017 与 V4 Pro 该怎么选"
+description: "12 月 3 日晚快科技引述社区聊天记录称 DeepSeek V4.1 Pro 将于 12 月 4 日发布。本文于北京时间 12 月 4 日 02:58 按 DeepSeek 官方更新日志、价目页与权重仓库逐项核查：最新模型条目仍是 10 月 17 日的 V4.1-Flash-1017，价目表只有 deepseek-flash 与 deepseek-v4-pro 两行，V4.1 Pro 无价格、无跑分、无权重。本文拆清传闻的事实锚点、Flash-1017 相对 9 月版的 11 项跑分增量、以及两款现售模型在高峰/闲时与缓存口径下的真实成本账。"
+date: "2026-12-04"
+category: "基础模型"
+tags: ["DeepSeek", "V4.1 Pro", "V4.1 Flash", "国产模型", "API 价格", "传闻核查", "开源权重"]
+readingTime: "8 分钟"
+sourceUrl: "https://api-docs.deepseek.com/updates/"
+sourceName: "DeepSeek 官方 API 更新日志与 Models & Pricing 价目页（2026-12-04 02:58 北京时间核查）· 快科技 2026-12-03 20:54 传闻报道（社区热议，待官方确认）· DeepSeek 2026-09-10 V4.1-Flash 发布条目（架构扩容表述）"
+featured: false
+---
+
+> 社区热议 / 待官方确认：本文的热度信号来自 12 月 3 日晚的社区转述与媒体跟进，事实锚点为 DeepSeek 官方更新日志、价目页与权重仓库的当日核查；传闻中的发布日期、性能与价格在官方确认前一律按未证实处理。
+
+12 月 3 日 20:54，快科技发文《国产AI喜事连连：DeepSeek V4.1 Pro真的快了、MiniMax M4意外超强》，引述维护「致知」榜单（猫榜）的 Toyama Nao 的聊天记录，称「DeepSeek V4.1 Pro 目前看到的消息说是 12 月 4 日发布」。MiniMax M4 本站已按官方定价拆过；这一篇只核查 DeepSeek 这条：截至北京时间 12 月 4 日 02:58，官方渠道里 V4.1 Pro 仍然不存在。下面是核查方法、现在能买到的两款模型怎么选、以及真发布时该看哪三个信号。
+
+## 第一笔账：四处官方渠道，V4.1 Pro 全部缺席
+
+| 核查项 | 官方位置 | 12 月 4 日 02:58 的状态 |
+| --- | --- | --- |
+| 更新日志 | api-docs.deepseek.com/updates | 最新一条是 2026-11-13「应用 API 全套开放」（搜索/文件/URL/语音），最新模型条目是 2026-10-17 的 V4.1-Flash-1017；无 V4.1 Pro 条目 |
+| 价目表 | Models & Pricing 页 | 只有两行：`deepseek-flash`（DeepSeek-V4.1-Flash-1017）与 `deepseek-v4-pro`（DeepSeek-V4-Pro-0813）；无 Pro 档新价格行 |
+| 开源权重 | Hugging Face deepseek-ai 组织 | V4 家族最新仓库仍是 V4.1-Flash-1017 与 V4.1-Flash；无 V4.1-Pro 仓库（11 月 9 日与 12 月 3 日的两次第三方核查结论一致） |
+| 官方表述 | 2026-09-10 V4.1-Flash 发布条目 | 只说 Flash 是「新架构家族中最小的模型」、架构为「扩容到更大模型」设计；同条目宣布 9 月 14 日后继续提供 V4 Pro、计费不变（撤回了原先「V4.1-Pro 发布前临时路由」的计划） |
+
+也就是说，V4.1 Pro 这个名字在公开渠道只出现过一次：9 月 10 日条目里被撤回的那句路由计划。架构「为扩容设计」是方向声明，不是发布日期；任何今天引用的 V4.1 Pro 价格、上下文或跑分都只能是猜测，Flash 的数字也不能平移到一个更大的兄弟模型上。第三方在 12 月 3 日 13:40 UTC 的复查（更新日志、新闻页、价目页、HF 组织四处）结论相同，其网关上 `deepseek/deepseek-v4.1-pro` 返回 404——这是第三方网关的读数，只作旁证，官方四处缺席才是主证据。
+
+<Callout type="warn">
+传闻的证据等级要分清：快科技的信源是榜单维护者的聊天记录截图，属于社区热议，不是 DeepSeek 的任何官方渠道。DeepSeek 自己在 V4 发布材料里提醒过「请只以官方账号为准，其他渠道的说法不代表我方观点」。在更新日志出现新条目、价目表出现新行、HF 出现新仓库这三个信号至少出现一个之前，不要按「V4.1 Pro 已发布」做任何选型、预算或迁移决策。
+</Callout>
+
+## 第二笔账：现在能买的只有两款，Flash-1017 已不是 9 月那个 Flash
+
+价目页的现行口径（美元/百万 token，闲时为高峰的一半；高峰为周一至周五 01:00–04:00 与 06:00–10:00 UTC，即北京时间工作日 09:00–12:00 与 14:00–18:00，中国法定节假日与周末全天闲时）：
+
+| 项目 | deepseek-flash（V4.1-Flash-1017） | deepseek-v4-pro（V4-Pro-0813） | Pro/Flash 倍数 |
+| --- | --- | --- | --- |
+| 输入（缓存命中）闲时/高峰 | $0.003 / $0.006 | $0.022 / $0.044 | 7.33× |
+| 输入（缓存未命中）闲时/高峰 | $0.15 / $0.30 | $0.66 / $1.32 | 4.4× |
+| 输出 闲时/高峰 | $0.60 / $1.20 | $1.98 / $3.96 | 3.3× |
+| 上下文 / 最大输出 | 1M / 384K | 1M / 384K | 同 |
+| 视觉输入 | 支持 | 不支持 | — |
+| 并发上限 | 2,500 | 500 | Flash 为 5× |
+| 权重规模（HF 模型卡） | 约 763B 总参（552B 骨干 + 196B Engram 条件记忆；预填充激活 8B、解码 16B），下载约 510 GB | 约 1.65T 总参、激活 49B，下载约 893 GB | 均 MIT 开源 |
+
+两个接入细节容易踩坑：旧名 `deepseek-v4-flash` 与 `deepseek-v4-flash-vision-exp` 仍可调用，但请求由 Flash-1017 服务、按 Flash 价计费（模型已原地升级、名字不动，钉版本要看价目页的 MODEL VERSION 行）；Pro 不支持视觉，需要图片输入的链路只能走 Flash。
+
+Flash-1017 相对 9 月 10 日首版的官方跑分增量（同为 DeepSeek 官方条目口径；Terminal-Bench 用 Claude Code 框架、DeepSWE 用 Mini-SWE-V2，跨模型比较时注意框架差异）：
+
+| 基准 | V4.1-Flash（9 月 10 日） | Flash-1017（10 月 17 日） | 增量 |
+| --- | --- | --- | --- |
+| HLE（无工具） | 36.8 | 42.6 | +5.8（+15.8%） |
+| Terminal-Bench 4.0 | 31.2 | 42.3 | +11.1（+35.6%） |
+| DeepSWE v1.1 | 74.2 | 77.0 | +2.8（+3.8%） |
+| ProgramBench | 20.3 | 29.1 | +8.8（+43.3%） |
+| NL2Repo-Bench | 65.4 | 68.2 | +2.8（+4.3%） |
+| Automation-Bench | 54.8 | 60.5 | +5.7（+10.4%） |
+| Agents' Last Exam | 31.8 | 35.4 | +3.6（+11.3%） |
+| Apex Bench | 65.6 | 72.1 | +6.5（+9.9%） |
+| Chartography（带工具） | 78.9 | 83.0 | +4.1（+5.2%） |
+| BabyVision（带工具） | 89.6 | 92.5 | +2.9（+3.2%） |
+| ZeroBench-main（带工具） | 49.0 | 51.0 | +2.0（+4.1%） |
+
+读法：增量集中在 Agent 与编程类（Terminal-Bench 4.0 +35.6%、ProgramBench +43.3%），且官方称同时缩短了任务运行时长与输出长度——同价、更快、更省输出 token。Pro-0813 的官方表（8 月 GA）里 HLE（无工具）42.7 与 Flash-1017 的 42.6 基本打平，GPQA Diamond 上 Pro 92.4 对 Flash 首版 90.9 仍领先，知识类是 Pro 的保留地；但两代的 Agent 基准框架与版本不同（Pro 的 DeepSWE 62.7 是 8 月口径），不要把跨代数字直接排座次，用自己的任务集复测才是准数。
+
+## 第三笔账：三个场景的真实成本
+
+按价目页口径实算（缓存命中率与时段是两个最大变量）：
+
+| 场景 | 假设 | Flash 闲时 | Pro 闲时 | 高峰（×2） |
+| --- | --- | --- | --- | --- |
+| 编码 Agent 会话 | 4M 输入（90% 缓存命中）+ 150K 输出 | $0.16 | $0.64 | Flash $0.32 / Pro $1.28 |
+| 客服机器人 | 10,000 次对话 ×（2,000 输入 + 400 输出），无缓存 | $5.40 | $21.12 | Flash $10.80 / Pro $42.24 |
+| 文档问答 | 1,000 问 ×（30,000 输入 + 800 输出），无缓存 | $4.98 | $21.38 | Flash $9.96 / Pro $42.77 |
+
+编码会话的拆解：Flash 闲时 = 3.6M×$0.003 + 0.4M×$0.15 + 0.15M×$0.60 = $0.0108 + $0.06 + $0.09 = $0.1608；Pro 同构 = $0.0792 + $0.264 + $0.297 = $0.6402，恰好 4.0 倍。缓存命中价的倍数（7.33×）比未命中（4.4×）和输出（3.3×）都大，意味着命中率越高的 Agent 负载，Flash 的相对优势越大；把批处理挪到闲时（北京时间工作日 12:00–14:00 与 18:00 后、周末全天）再省一半。选型结论：默认走 Flash-1017（有视觉、并发 5 倍、Agent 增量最大的一代），只有当任务明确吃知识类上限、且自测证明 Pro 在你的任务集上赢面够大时，才为 3.3–7.33 倍的价格差买单；自建部署则先算存储——FP8 主权重加 FP4 专家权重下，Flash 约 510 GB、Pro 约 893 GB 的下载量决定了卡与盘的下限。
+
+可直接复用的核查与成本脚本（发布信号三查 + 场景测算）：
+
+```python
+import requests
+
+# 1) 官方三查：更新日志 / 价目页是否出现 V4.1 Pro；模型列表接口看可调用名
+def official_check(api_key=None):
+    hits = {}
+    for name, url in [("updates", "https://api-docs.deepseek.com/updates/"),
+                      ("pricing", "https://api-docs.deepseek.com/quick_start/pricing/")]:
+        text = requests.get(url, timeout=20).text
+        hits[name] = ("V4.1-Pro" in text) or ("V4.1 Pro" in text)
+    models = []
+    if api_key:
+        r = requests.get("https://api.deepseek.com/models",
+                         headers={"Authorization": f"Bearer {api_key}"}, timeout=20)
+        models = [m["id"] for m in r.json().get("data", [])]
+    return hits, models
+
+# hits 全 False 且 models 里没有新 id，就是「尚未发布」；任一变 True 再谈选型
+
+# 2) 场景成本：价格为价目页现行口径（美元/百万 token），peak=True 时翻倍
+PRICES = {
+    "deepseek-flash":  {"hit": 0.003, "miss": 0.15, "out": 0.60},
+    "deepseek-v4-pro": {"hit": 0.022, "miss": 0.66, "out": 1.98},
+}
+
+def cost(model, hit_tok, miss_tok, out_tok, peak=False):
+    p = PRICES[model]
+    total = hit_tok * p["hit"] + miss_tok * p["miss"] + out_tok * p["out"]
+    return total / 1e6 * (2 if peak else 1)
+
+# 编码会话：4M 输入（90% 命中）+ 150K 输出
+for m in PRICES:
+    print(m, f"闲时 ${cost(m, 3.6e6, 0.4e6, 0.15e6):.2f}",
+          f"高峰 ${cost(m, 3.6e6, 0.4e6, 0.15e6, peak=True):.2f}")
+# deepseek-flash 闲时 $0.16 高峰 $0.32
+# deepseek-v4-pro 闲时 $0.64 高峰 $1.28
+```
+
+最后留三个真发布信号，按出现顺序看：HF deepseek-ai 组织先出现新模型仓库（权重通常与 API 同步或先行）、更新日志出现带日期的新模型条目、价目页出现新价格行。在此之前，12 月 4 日这个日期只是聊天记录里的一句话；今天真正能下单的，是同价升级过的 Flash-1017 和守着知识类上限的 V4 Pro-0813。
