@@ -1,0 +1,101 @@
+---
+title: "OpenVINO 2026.5 发布：GGUF 模型免转换直跑英特尔 CPU/GPU/NPU，但官方已知问题里藏着三条 NPU 倒退——升级前先对号入座"
+description: "英特尔 11 月 30 日发布 OpenVINO 2026.5（2026 年收官版）：预览版 GGUF 前端让 Qwen3/3.5、LFM2/3 等 GGUF 模型免 Optimum 转换直进 LLMPipeline，新增 MiniCPM5、LFM3、Qwen3-Omni 等一批模型与 3-bit 压缩。本文按官方 Release Notes 拆清新功能成色，并把三条写进已知问题的 NPU 回归（Llama-3.2-3B 变慢、MiniCPM-OCR 编译失败、两款模型 INT4 精度异常）逐项列出，给出可直接运行的升级检查脚本。"
+date: "2026-12-03"
+category: "开源生态"
+tags: ["Intel", "OpenVINO", "GGUF", "端侧推理", "NPU", "本地大模型", "开源"]
+readingTime: "7 分钟"
+sourceUrl: "https://docs.openvino.ai/2026/about-openvino/release-notes-openvino.html"
+sourceName: "OpenVINO 官方 Release Notes 2026.5（2026-11-30）· Intel Community 发布帖（2026-12-02 核对）"
+featured: false
+---
+
+11 月 30 日，英特尔发布 OpenVINO 2026.5，官方称其为 2026 年的收官版本；Intel Community 发布帖于 12 月 2 日跟进。本文全部数字与条目来自 OpenVINO 官方 Release Notes（12 月 3 日核对）。一句话结论：**这一版最值钱的是 GGUF 前端——GGUF 格式的模型不用再转 IR 就能进 OpenVINO 管线；但同一页的已知问题里有三条 NPU 回归，跑 NPU 的人升级前必须先对号入座。**
+
+<Callout type="info" title="核心结论速览">
+`pip install openvino==2026.5.0` 即可升级。预览版 **GGUF 前端**（`GGUF_READER="FRONTEND"`）支持 Qwen3/3.5、LFM2/3 等架构，GGUF 文本模型可直接加载进 OpenVINO GenAI 的 LLMPipeline，无需 Optimum 导出，分片 GGUF 也支持；只有 GGUF 格式的 Bonsai / Bonsai 2 这类模型从此免转换。代价写在官方已知问题里：**Llama-3.2-3B-Instruct INT4 在 Core Ultra Series 1/2 的 NPU 上比上一版更慢**（官方建议该组合留在 2026.4.1）；MiniCPM-OCR-1.0 在 Series 1/2 NPU 上无法编译；MiniCPM5-2B 与 Granite-4.0-1B 在 NPU 上用 INT4 channel-wise 量化会出不准结果，须改 group-wise 128 对称量化。
+</Callout>
+
+## GGUF 前端：本地模型生态的一次格式合并
+
+过去在英特尔硬件上跑本地大模型有两条互不相通的路：llama.cpp 吃 GGUF，OpenVINO 吃自己的 IR 格式，模型要先经 Optimum 转换，架构或精度不支持就卡住。2026.5 的预览版 GGUF 前端把这堵墙拆了一半：
+
+- **直载**：GGUF 文本模型直接进 GenAI LLMPipeline，不再需要 Optimum 导出；分片 GGUF 文件同样支持；
+- **架构覆盖**：Qwen3、Qwen3.5、LFM2、LFM3 等，以及更多 GGUF 精度格式；官方点名 Bonsai 与 Bonsai 2 这类「只有 GGUF 格式」的模型；
+- **三值模型**：新增 PQ2_0 量化的高效 GPU 支持，可跑 Ternary-Bonsai-2-27B 这类三值权重模型；其他模型官方仍推荐 Q4_0；
+- **启用方式**：在 GenAI 中设置 `GGUF_READER="FRONTEND"`，属预览功能，官方明说后续还会改进——生产环境先在非关键链路上试。
+
+对端侧开发者的实际意义：Hugging Face 上海量的 GGUF 量化模型（Qwen、LFM 系）现在可以同一份文件在 llama.cpp 与 OpenVINO 两条栈上对比跑，英特尔 CPU/GPU/NPU 的加速不再以「先转换成功」为前提。
+
+## 模型与精度：这一版加了什么
+
+| 类别 | 2026.5 新增（官方 Release Notes） |
+| :--- | :--- |
+| 新模型（全平台） | MiniCPM5-2B、MiniCPM-V-4.7-1B、LFM3-1.7B、LFM3-VL-2B、MiniCPM-OCR-1.0 |
+| CPU/GPU 新增 | Qwen-Image-2.1、BGE-M3、BGE Reranker-V2-M3、Qwen3-VL-Embedding-8B、Qwen3-Omni、Ministral-3-3B-Reasoning-2512、Granite-4.0-H-Small（32B MoE/9B 激活）、Fun-ASR-Nano、MiniCPM-V-4.7-35B-A3B、PP-OCR-v6 |
+| 扩展到 NPU | MiniCPM-V-4_5、Gemma-4-26B-A4B、Qwen3-30B-A3B、Qwen3.5-9B |
+| 精度（预览） | Intel GPU（XMX）BF16 支持；NNCF 3-bit（U3）权重压缩 + 量化感知蒸馏（QAD），覆盖 Qwen/Gemma/LLaMA 架构；CPU 侧 INT3 权重压缩（Xeon 与 Core Ultra） |
+| GenAI 管线 | 前缀缓存接入 MTP 与 DFlash 推测解码（多轮对话免重复处理上下文）；Qwen-VL 视觉编码器支持 LoRA 适配器；Gemma 4 支持音频输入；预览版 genai-cli 导出工具 |
+| NPU 性能 | Core Ultra Series 3 上，提示长度 ≥4K 时默认启用 Fused HostFlashAttention，官方称 TTFT 显著改善并可跑更长上下文 |
+| 平台变动 | 新增 Python 3.15 支持；**Python 3.10 停止发布**；已弃用的 `openvino.runtime` 命名空间被移除，须改用 `openvino` |
+
+Model Server 侧同步跟进：MTP/DFlash/DSpark 推测解码带前缀缓存与并发推理、VLM 端点接受视频与音频输入、新增 TTFT/TPOT/KV 缓存利用率等 LLM 指标。对自建推理服务的人，这版的「服务化」补强比模型清单更值得看。
+
+## 已知问题：三条 NPU 回归逐项拆
+
+官方 Release Notes 的 Known Issues 一节写了 7 条，其中 4 条与 NPU 直接相关，升级决策全在这张表里：
+
+| 已知问题（官方编号） | 影响组合 | 官方给的绕法 |
+| :--- | :--- | :--- |
+| Llama-3.2-3B-Instruct INT4 在 NPU 上比上一版慢（ID 197788） | Core Ultra Series 1 / Series 2 的 NPU | 该组合继续用 **2026.4.1** |
+| MiniCPM-OCR-1.0 在 NPU 上无法编译（ID 200264） | Core Ultra Series 1 / Series 2 | 仅 Series 3 及更新平台支持该模型跑 NPU |
+| MiniCPM5-2B INT4 channel-wise 在 NPU 上结果不准（ID 200255） | NPU + INT4 channel-wise 量化 | 改 **INT4 group-wise、group size 128、对称**量化 |
+| Granite-4.0-1B 同上（ID 199558） | NPU + INT4 channel-wise 量化 | 同上 |
+| GPU 上 ACTIVATIONS_SCALE_FACTOR=8 时激活缩放被忽略（ID 198319） | GPU + 该 IR 参数 | 设为 8 以外的值 |
+
+规律很清楚：**Series 1/2 的 NPU 是这一版的雷区，Series 3 才是受益方**（HFA 默认开启、OCR 可编译）。跑 Series 1/2 NPU 的存量部署，官方自己的建议就是别升。
+
+## 升级检查：先跑脚本再决定
+
+下面的脚本把上面的决策表变成可执行检查：先确认 Python 与现版本，再按「设备 × 模型 × 量化方式」判断是否命中已知问题，最后给出 GGUF 前端的最小验证路径。
+
+```bash
+pip install openvino==2026.5.0   # 升级；Series 1/2 NPU 跑 Llama-3.2-3B INT4 的请停在 2026.4.1
+python -c "import openvino; print(openvino.__version__)"
+```
+
+```python
+# OpenVINO 2026.5 升级前检查（规则取自官方 Release Notes 已知问题，2026-12-03 核对）
+import sys
+
+def upgrade_advice(device: str, model: str, quant: str, cpu_series: int) -> str:
+    model = model.lower()
+    if device == "NPU" and cpu_series in (1, 2):
+        if "llama-3.2-3b" in model and "int4" in quant:
+            return "不要升级：官方已知问题 ID 197788，该组合在 2026.5 更慢，留在 2026.4.1"
+        if "minicpm-ocr-1.0" in model:
+            return "无法编译：ID 200264，该模型 NPU 仅支持 Core Ultra Series 3 及更新"
+    if device == "NPU" and ("minicpm5-2b" in model or "granite-4.0-1b" in model):
+        if "channel" in quant:
+            return "先改量化：ID 200255/199558，改 INT4 group-wise、group size 128、对称量化后再升"
+    return "可升级：未命中官方已知问题；仍建议先在测试机验证 TTFT 与精度"
+
+assert sys.version_info >= (3, 11), "2026.5 已停止发布 Python 3.10 包，请先升级 Python"
+print(upgrade_advice("NPU", "llama-3.2-3b-instruct", "int4", 2))
+print(upgrade_advice("GPU", "qwen3-30b-a3b", "q4_0", 3))
+
+# GGUF 前端最小验证（预览功能）：GGUF 模型免转换直进 LLMPipeline
+# import openvino_genai as ov_genai
+# pipe = ov_genai.LLMPipeline("./Qwen3-8B-Q4_K_M.gguf", "GPU", GGUF_READER="FRONTEND")
+# print(pipe.generate("用一句话介绍 OpenVINO 2026.5", max_new_tokens=64))
+```
+
+两个落地提醒：其一，GGUF 前端是预览功能，官方文档的表述是「值得一试」，生产链路请保留 IR 转换的老路径做回退；其二，`openvino.runtime` 命名空间已移除，老代码里 `from openvino.runtime import Core` 这类写法会直接报错，升级时全局搜一遍再发版。
+
+<Callout type="warn" title="谁该升、谁该等">
+**该升**：用 GGUF 模型在英特尔 GPU/CPU 上跑本地推理的人（免转换是实打实的省事）、Series 3 NPU 用户（HFA 默认开启 + 新模型）、自建 Model Server 的团队（推测解码 + 前缀缓存 + 指标补齐）。**该等**：Series 1/2 NPU 上跑 Llama-3.2-3B INT4 或 MiniCPM-OCR 的存量部署——官方已明说前者留在 2026.4.1、后者根本编译不了；Python 3.10 环境也必须先升 Python。
+</Callout>
+
+## 一句话总结
+
+OpenVINO 2026.5 是英特尔端侧推理栈的「格式合并」版本：GGUF 前端让社区模型免转换直跑，3-bit 压缩与推测解码把本地推理的成本再往下压；但三条 NPU 已知问题决定了它不是无脑升级——先对号入座，再敲 `pip install`。

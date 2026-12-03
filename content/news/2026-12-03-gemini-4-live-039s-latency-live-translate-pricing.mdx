@@ -1,0 +1,92 @@
+---
+title: "Gemini 4 Live 首字延迟压到 0.39 秒：Google 把实时语音的账重算了——但同传的持续延迟反而比上一代高，价格一分没降"
+description: "Google 于 12 月 2 日发布 Gemini 4 Live 与 Gemini 4 Live Translate：前者首字音频延迟从上一代的 1 秒以上压到 0.39 秒，Tau Voice v2 从 65.1% 升到 79.6%（Google 口径）；后者 70 多种语言同传的启动等待从 3.20 秒降到 1.83 秒。本文按 Google 官方博客与 Gemini API 定价页拆清两笔账：启动快了多少、持续延迟输在哪、每分钟到底多少钱，并给出可直接运行的成本测算代码。"
+date: "2026-12-03"
+category: "基础模型"
+tags: ["Google", "Gemini 4 Live", "实时语音", "同声传译", "Gemini Live API", "语音 Agent", "API 价格"]
+readingTime: "7 分钟"
+sourceUrl: "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-live-gemini-4-live-translate/"
+sourceName: "Google 官方博客「Gemini 4 Live & Gemini 4 Live Translate」（2026-12-02）· Gemini API 定价页经 The Decoder 12 月 3 日核对"
+featured: true
+---
+
+12 月 2 日，Google 发布两个实时音频模型：Gemini 4 Live（实时对话）与 Gemini 4 Live Translate（实时同传）。先说清口径：延迟与跑分数字来自 Google 官方博客（12 月 2 日）与 Google 自跑的自动化基准，属于**厂商自测口径**；Tau Voice 的竞品排名来自 Artificial Analysis 的公开榜单转述；价格来自 Gemini API 定价页（12 月 3 日核对）。一句话结论：**这一代卖的是「开口快」，不是「便宜」——两款模型的音频单价与上一代完全相同。**
+
+<Callout type="info" title="核心结论速览">
+Gemini 4 Live 首字音频延迟 **0.39 秒**，较 Gemini 3.8 Live（1 秒以上）快 3 倍以上；高思考档 Tau Voice v2 **79.6%**（上一代 65.1%，Google 口径），但在 Artificial Analysis 的语音 Agent 榜上只排第 4，落后 Phonic 1.1（87.1%）、LingX-Live-1（80.7%）与 GPT-Live-1 Astra（80.4%）。Live Translate 启动等待 **3.20 秒 → 1.83 秒**（70+ 语言），翻译质量 S2S AutoMQM 0.54 → 0.64，但仍略输 Qwen 3.8 LiveTranslate 的 0.66，且**持续翻译延迟 4.81 秒比上一代的 4.00 秒更高**。价格不变：Live 音频输入 $3/百万 token、输出 $12/百万 token；Translate 输入 $3.50、输出 $21，Google 给出的合计约 **$0.0368/分钟**。
+</Callout>
+
+## Gemini 4 Live：0.39 秒买到的是「不冷场」
+
+实时语音 Agent 的经典两难：快模型答不了复杂问题，聪明模型查订单、核政策时让用户干等。Google 这一代的解法是两件套：
+
+1. **首字延迟 0.39 秒**：先开口应答，把沉默窗口压到人耳几乎无感的量级；
+2. **可调思考等级（thinking level）**：简单回合低思考快速回，硬任务调高思考；需要多步工具调用时，模型先口头应答稳住对话，工具在后台并行跑。
+
+跑分上要分开看两个口径。Google 自报：高思考档 Tau Voice v2 从上一代的 65.1% 升到 **79.6%**，自称位于「速度—推理质量」帕累托前沿。第三方口径则冷静得多：Artificial Analysis 的语音 Agent 榜上 Gemini 4 Live 以 79.6% 排**第 4**，前面是 Phonic 1.1（87.1%）、LingX-Live-1（80.7%）、GPT-Live-1 Astra（80.4%），后面是 Grok Voice 3.0（66.9%）。也就是说：**它赢在延迟，任务完成率还没登顶**——做客服/订票类 Agent 时，0.39 秒的首字能显著改善体感，但复杂多步任务的成功率仍要按第 4 名的成色做兜底设计。
+
+另一个新能力是 **proactive video（主动视频）**：模型盯着实时摄像头或屏幕画面，场景变化时主动开口，不用等用户提问。Google 称其在 OmniInteract 与 ProactiveVideoQA 两个「何时该开口」基准上领跑所有已报告的流式系统（厂商口径）；无障碍服务商 Aira 正在用它给盲人用户做实时画面播报原型。开发者侧该功能在 AI Studio 以开关形式提供、在 Gemini Live API 中为预览。
+
+## Live Translate：启动砍半，持续延迟却倒退
+
+同传的账要拆成两半看，这是这篇发布最容易被标题误导的地方：
+
+| 指标（Google 自测，1,500 段语音 / 12 个语言对） | Gemini 3.5 Live Translate | Gemini 4 Live Translate | 对照 |
+| :--- | :---: | :---: | :--- |
+| 启动等待 Start Offset | 3.20 秒 | **1.83 秒** | 参测模型中最快 |
+| 翻译质量 S2S AutoMQM | 0.54 | 0.64 | Qwen 3.8 LiveTranslate 为 **0.66** |
+| 声音自然度 | — | 3.08 | Qwen 3.8 LiveTranslate 为 **3.23** |
+| 持续翻译延迟 | 4.00 秒 | 4.81 秒 | OpenAI GPT-Realtime-Translate 为 4.43 秒 |
+
+读法：**开口快了近一半，但说起来之后每句话的滞后反而比上一代多了 0.8 秒**，且翻译质量与自然度仍被阿里 Qwen 3.8 LiveTranslate 小幅压住。Google 的说法是它在「质量—延迟」帕累托前沿上、启动最快、原声相似度最高、音色全程一致——这与表格并不矛盾，只是「前沿」不等于「全项第一」。新增的自动回声抑制（模型不再把自己外放的声音重新翻译一遍）对免提与眼镜场景是实打实的改进。评测语料来自 FLORAS、ACL 60/60 与 MCIF 三个公开基准的 1,500 个语音片段、12 个语言对，属 Google 自跑自动化评测，无独立复现。
+
+## 价格账：单价不变，按分钟算给你
+
+两款模型的音频单价与上一代**完全相同**（Gemini API 定价页，12 月 3 日核对）：
+
+| 项目（付费档） | Gemini 4 Live | Gemini 4 Live Translate |
+| :--- | :---: | :---: |
+| 音频输入（每百万 token） | $3.00 | $3.50 |
+| 音频输出（每百万 token） | $12.00 | $21.00 |
+| 图像/视频输入（每百万 token） | $1.00 | — |
+| Google 给出的分钟成本 | 约 $0.023/分钟（活跃音频合计，媒体转述口径） | 约 $0.0368/分钟 |
+
+把这笔账落到业务上：一个每天跑 1,000 分钟同传的客服场景，Translate 约 $36.8/天、约 $1,100/月——延迟减半但账单不减，选型时要把「启动快」折算成转化率或满意度收益，而不是指望降本。下面的脚本按你的真实通话结构测算月成本，单价直接取自定价页：
+
+```python
+# Gemini 4 Live / Live Translate 成本测算（单价取自 Gemini API 定价页，2026-12-03 核对）
+# 音频 token 换算为 Google 定价页给出的约数：Live 输入 ~$0.005/分钟、输出 ~$0.018/分钟
+PRICES = {
+    "gemini-4-live":           {"audio_in_per_min": 0.005,  "audio_out_per_min": 0.018},
+    "gemini-4-live-translate": {"audio_in_per_min": 0.0053, "audio_out_per_min": 0.0315},  # 合计约 $0.0368/分钟
+}
+
+def monthly_cost(model: str, minutes_per_day: float, speak_ratio: float = 0.5, days: int = 30) -> float:
+    """speak_ratio: 通话中模型实际发声的时间占比（其余为用户说话/静默）。"""
+    p = PRICES[model]
+    per_min = p["audio_in_per_min"] + p["audio_out_per_min"] * speak_ratio
+    return per_min * minutes_per_day * days
+
+for m in PRICES:
+    print(m, f"1000 分钟/天 → ${monthly_cost(m, 1000):,.0f}/月")
+# gemini-4-live           1000 分钟/天 → $420/月
+# gemini-4-live-translate 1000 分钟/天 → $632/月（speak_ratio=0.5；全程发声时约 $1,104/月）
+```
+
+注意 `speak_ratio` 是最大的变量：同传场景模型几乎全程发声，按 1.0 算；对话 Agent 场景一半时间在听，按 0.5 算。先拿一周真实通话日志估这个比例，再谈选型。
+
+## 可用性与落地坑
+
+- **现在能用**：Gemini 4 Live 已进 Gemini App 与 Antigravity（桌面端 + CLI 语音模式，可语音指挥多文件任务，高影响操作仍需点击确认），Search Live 未来数周内全球推送并带实时视觉响应；Live Translate 已在 Google Translate（Android/iOS，全球，任意耳机可用）与 Google Meet（符合条件的 Google AI 订阅用户）上线。
+- **开发者**：两者均已上 Google AI Studio 与 Gemini Live API（预览）；新增 2,000+ 预置音色；**自定义音色复刻仅限 Tier 3 项目**，需语音同意验证——品牌音色方案先确认自己的项目等级。
+- **硬件**：12 月 10 日上市的 Gemini 智能眼镜将搭载两者，但眼镜上的 Live Translate 首发只有美国与韩国。
+- **合规**：所有输出音频带不可感知的 SynthID 水印，AI 生成语音可被检测——做电话外呼类产品时这点要写进合规说明。
+- **企业版**：Gemini for business 均为「即将推出」，现在承诺企业客户上线时间等于给自己挖坑。
+
+<Callout type="warn" title="选型提醒">
+别把「0.39 秒」当成全面胜出：任务完成率第三方榜第 4、同传持续延迟比上一代更高、单价一分没降。这一代真正改变的是**对话体感**（首字快、可调思考、主动视频）与**同传启动速度**。做语音 Agent 的团队建议按「Live 管对话体感 + 关键任务走文本模型兜底」混合架构评估；做同传的团队先用自己的语言对实测持续延迟，再决定要不要从 Qwen 3.8 LiveTranslate 迁移。
+</Callout>
+
+## 一句话总结
+
+Gemini 4 Live 与 Live Translate 把实时语音的「开口速度」推到了新量级，价格与上一代持平：Live 的 0.39 秒首字与可调思考是实打实的工程进步，但任务完成率与同传持续延迟两项短板都写在自家图表里——按账选型，别按标题选型。
