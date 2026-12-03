@@ -1,0 +1,103 @@
+---
+title: "阶跃 Step 5 Pro 预训练收官：基座在 13 项世界知识基准全胜、AA-Omniscience Public 准确率 67.67%——先别急着喊国模第一，这组数字有三层口径要拆"
+description: "阶跃星辰 12 月 3 日官宣下一代旗舰 Step 5 Pro 已完成预训练、进入后训练收尾：基座模型在厂商对比的 13 项世界知识基准上全部领先，AA-Omniscience Public 准确率 67.67%，较 Step 5 Base 的 45.42% 大幅提升，CTO 称 10 万余次迭代零回滚。本文按官方发布口径拆三笔账：基座分与成品分差多远、67.67% 与 Step 5 正式版的 Omniscience 32 分为何不能直接比、以及参数与价格未公布时该盯什么。"
+date: "2026-12-04"
+category: "基础模型"
+tags: ["阶跃星辰", "StepFun", "Step 5 Pro", "预训练", "AA-Omniscience", "国产模型", "MoE"]
+readingTime: "7 分钟"
+sourceUrl: "https://huggingnews.com/ai/stepfun-step-5-pro-leads-13-world-knowledge-benchmarks-after-finishing-p-a0bbdc27"
+sourceName: "阶跃星辰官方 X 发布（@stepfun_ai，2026-12-03：Step 5 Pro 预训练完成、13 项世界知识基准领先、AA-Omniscience Public 67.67%）· 阶跃研究员 Xiuyu Li 与 CTO Yibo Zhu 同步发布（稀疏 MoE、1M 上下文、原生多模态、10 万余迭代零回滚）· 界面新闻 Step 5 正式版报道（2026-12-01）与 Artificial Analysis 12 月 1 日数据（Step 5 / Kimi K3.1 Pro / Qwen4 Max 对照）"
+featured: true
+---
+
+12 月 3 日，阶跃星辰官宣下一代旗舰 **Step 5 Pro** 已完成预训练，正在做后训练收尾。一句话结论：**这是一次「基座里程碑」发布，不是成品发布——67.67% 是基座模型在厂商自选对比中的 AA-Omniscience Public 准确率，离用户能调用的指令模型还隔着后训练、定价与第三方复测三道关；它真正的信号是阶跃把预训练规模推上去了，且训练稳定性口径（10 万余迭代零回滚）若属实，说明其基础设施已能支撑更大一轮 Scaling。**
+
+<Callout type="info" title="核心结论速览">
+官方口径（2026-12-03）：Step 5 Pro 预训练完成、后训练收尾中；稀疏 MoE 架构、原生多模态、1M token 上下文；基座模型在厂商对比的 13 项世界知识基准上全部领先，AA-Omniscience Public 准确率 67.67%，对比 Step 5 Base 的 45.42%（提升 22.25 个百分点）；CTO Yibo Zhu 称预训练 10 万余次迭代数值稳定、无一次回滚、无一次纠偏式超参调整；研究员 Xiuyu Li 称目标场景为科学研究、复杂编程、3D 建模与 CAD 设计。未公布：总参数/激活参数、发布日期、API 价格、权重开放计划。社区对参数量级的猜测（2T–4T 量级）无官方依据，本文只标注为社区猜测，不作为事实引用。
+</Callout>
+
+## 第一笔账：67.67% 到底是什么分
+
+先把三个最容易混淆的数字分开：
+
+| 数字 | 对象 | 口径 | 能否直接比 |
+| --- | --- | --- | --- |
+| 67.67% | Step 5 Pro 基座 | AA-Omniscience Public 子集准确率，厂商对比 | 只能与同口径基座比 |
+| 45.42% | Step 5 Base（基座） | 同一 Public 子集准确率 | 与上行同口径，提升 22.25 个百分点 |
+| 32 分 | Step 5 正式版（指令模型） | AA-Omniscience 完整评分（答错扣分、拒答不扣） | 与上两行不同口径，不可直接比 |
+
+AA-Omniscience 的完整评分会惩罚「答错」，奖励「知道自己不知道」：Step 5 正式版在该项得 32 分，高于 Kimi K3.1 Pro 的 30 分与 Qwen4 Max 的 28 分（Artificial Analysis 12 月 1 日数据），靠的正是较低的幻觉率而非更高的知识量。而这次公布的 67.67% 是 Public 子集的**准确率**，且测的是未经指令微调的基座。基座准确率大幅提升说明预训练阶段的知识装载更扎实，这是后训练的好起点；但基座分既不等于成品分，Public 子集准确率也不等于完整 Omniscience 分。任何把「67.67%」与竞品成品模型的 Omniscience 分数并排比较的说法，都是口径错误。
+
+「13 项世界知识基准全部领先」同样是厂商对比口径：官方未公布 13 项的清单、对手名单与逐项分数。按可复核标准，这句话目前只能记为「厂商自述」，要等后训练成品进入 Artificial Analysis 等第三方榜单后才能验收。
+
+## 第二笔账：阶跃为什么现在推 Pro
+
+把 Step 5 正式版（12 月 1 日发布）的第三方成绩单摆出来，Pro 的定位就清楚了（Artificial Analysis 12 月 1 日数据，单任务成本与耗时为指数任务平均值）：
+
+| 模型 | AA 智能指数 | AA-Omniscience | 单任务成本 | 单任务耗时 | API 价（每百万 token） |
+| --- | --- | --- | --- | --- | --- |
+| Step 5 | 40 | 32 | 2.53 美元 | 8.3 分钟 | 输入 1.00 美元 / 输出 2.70 美元（缓存读 0.10 美元） |
+| Kimi K3.1 Pro | 47 | 30 | 3.68 美元 | 34.4 分钟 | 以月之暗面官方价目为准 |
+| Qwen4 Max | 43 | 28 | 3.27 美元 | 21.0 分钟 | 以阿里云官方价目为准 |
+| GPT-6.2 Sol（max） | 57 | 40 | 1.01 美元 | 10.6 分钟 | 以 OpenAI 官方价目为准 |
+
+Step 5 的打法是「600B 总参数、27B 激活」的中体量路线：指数 40 分低于同档中位数，终端与编程分项明显落后，但单任务成本比 Preview 版降 36%、耗时只有 Kimi K3.1 Pro 的约四分之一，主打能效比。界面新闻的报道指出，阶跃过去一年把重心偏向汽车与手机等终端 AI，云端基座刻意控制在千亿级。Step 5 Pro 的官宣等于宣布这条克制路线转向：基座知识分一口气抬升 22 个百分点，目标场景直接点名科学研究、复杂编程、3D 建模与 CAD——全是 Step 5 正式版分项最弱的长链路任务。换句话说，Pro 不是 Step 5 的小修小补，而是阶跃重新回到「Scaling Up」牌桌的信号。
+
+训练稳定性是这轮官宣里最值得记的一句：10 万余次迭代零回滚、零纠偏式超参调整（CTO 口径）。大规模预训练的常见事故是损失尖峰与数值溢出导致的回滚重训，每次回滚都烧掉可观的算力预算。若该口径属实，它意味着阶跃的算法与 Infra 团队已把「数值稳定性」做成了可复用的工程能力，后续更大规模训练的边际风险下降。当然，这仍是厂商自述，外部无法复核，权重与训练细节公布前只能按「自述」记录。
+
+## 第三笔账：没公布的四件事，决定它值不值得等
+
+### 参数量级：官方沉默，社区猜测不可引用
+
+Step 5 正式版是 600B/27B。Pro 的总参数与激活参数官方未公布。社区讨论中出现「至少 2T、质量约当 3T-A80B 级」的猜测（X 平台社区热议，2026-12-03），这属于社区猜测口径，没有任何官方或第三方测量支持。参数量级直接决定推理成本与部署形态，在官方公布前，任何「国模第一」的结论都缺一块地基。
+
+### 价格与日期：后训练未完，预算先别排
+
+Pro 尚无 API 价格与发布日期。参考系只有 Step 5 正式版的 1.00/2.70 美元（每百万 token）与单任务 2.53 美元。若 Pro 体量显著放大，即便激活率控制得当，单任务成本大概率上行；能效比是否守得住，要看成品的 Artificial Analysis 单任务成本，而不是基座知识分。正在选型的团队：现网先用 Step 5 正式版或竞品落地，Pro 只进观察名单，等第三方指数与价目齐了再评估迁移。
+
+### 权重开放：Preview 有先例，Pro 未承诺
+
+Step 5 Preview 的权重已上架 Hugging Face（StepFun Model License 1.0，含商业条款限制），Step 5 正式版发布时称「Open weights are coming」。Pro 的权重计划本次未提及。需要私有化部署的团队，不要把 Pro 的开源当作既定前提排期。
+
+### 验收清单：成品出来后查这五项
+
+1. Artificial Analysis 智能指数与分项（尤其 Terminal-Bench 类长链路任务，Step 5 正式版在此落后 36 个百分点以上）；
+2. AA-Omniscience 完整评分与幻觉率，验证基座知识优势能否传导到成品；
+3. 单任务成本与耗时，验证能效比是否守住；
+4. 官方价目（输入/输出/缓存读）与推理强度档位设置；
+5. 权重开放与许可证条款。
+
+## 可复用的验收脚本：成品发布后自己算分
+
+基座准确率与成品 Omniscience 分不可混比，但团队可以自备一套「知识问答 + 拒答」小测，在 Pro API 开放后第一时间复核厂商口径。下面这段脚本按 Omniscience 的核心思想计分：答对得分、答错扣分、拒答不扣分，并输出准确率与幻觉率两个可与官方口径对照的指标：
+
+```python
+# 自备知识问答集验收：区分「答对 / 答错 / 拒答」，避免把准确率误读为成品分
+def score_omniscience_style(results):
+    # results: list of {"verdict": "correct" | "wrong" | "abstain"}
+    n = len(results)
+    correct = sum(r["verdict"] == "correct" for r in results)
+    wrong = sum(r["verdict"] == "wrong" for r in results)
+    abstain = n - correct - wrong
+    accuracy = correct / n if n else 0
+    hallucination_rate = wrong / (correct + wrong) if (correct + wrong) else 0
+    # Omniscience 风格：答错扣分、拒答不扣分（示意权重，非官方公式）
+    style_score = (correct - wrong) / n if n else 0
+    return {
+        "n": n, "correct": correct, "wrong": wrong, "abstain": abstain,
+        "accuracy": round(accuracy, 4),
+        "hallucination_rate": round(hallucination_rate, 4),
+        "style_score": round(style_score, 4),
+    }
+
+# 官方基座口径对照：Step 5 Pro Base 67.67% vs Step 5 Base 45.42%（Public 子集准确率）
+print("基座准确率提升（百分点）:", round(67.67 - 45.42, 2))
+```
+
+## 来源与口径
+
+- 阶跃星辰官方 X 发布（@stepfun_ai，2026-12-03）：Step 5 Pro 预训练完成、后训练收尾；基座在厂商对比的 13 项世界知识基准全部领先；AA-Omniscience Public 准确率 67.67% 对 Step 5 Base 45.42%。经 HuggingNews 聚合页转引核对（X 原站本环境不可直达，数字在两家独立聚合中一致）。
+- 阶跃研究员 Xiuyu Li 同步发布：稀疏 MoE、1M 上下文、原生多模态；目标场景为科学研究、复杂编程、3D 建模与 CAD 设计。
+- 阶跃 CTO Yibo Zhu：预训练 10 万余次迭代数值稳定、无回滚、无纠偏式超参调整（厂商自述）。
+- 界面新闻（2026-12-01）与 Artificial Analysis（12 月 1 日数据）：Step 5 正式版 600B/27B、智能指数 40、单任务成本 2.53 美元、耗时 8.3 分钟、API 价 1.00/2.70 美元（缓存读 0.10 美元）；Kimi K3.1 Pro 指数 47、Qwen4 Max 43、GPT-6.2 Sol（max）57 等对照行同源。
+- 社区参数量级猜测（2T–4T）来自 X 平台社区讨论（2026-12-03），标注为社区猜测，未经官方确认，不作为事实依据。

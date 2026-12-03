@@ -1,0 +1,109 @@
+---
+title: "微软 MAI-Transcribe-2.5 公开预览：1 小时音频 6 秒转完、只收 0.10 美元，FLEURS 词错误率 4.5% 登顶——但榜单第一和会议实测之间还隔着三笔账"
+description: "微软 12 月 3 日把语音转写模型 MAI-Transcribe-2.5 推入公开预览：65 种语言、每请求最多 1 万个偏置关键词、1 小时音频不到 6 秒转完、每音频小时 0.10 美元。本文按微软官方公告与 OpenAI 官方价目算三笔账：4.5% 的 FLEURS 错误率到底赢了谁、0.10 美元比 OpenAI 现行转写便宜多少、以及预览期定价与合成基准这两个不能吞掉的坑。"
+date: "2026-12-04"
+category: "基础模型"
+tags: ["Microsoft AI", "MAI-Transcribe-2.5", "语音转写", "ASR", "FLEURS", "Azure Speech", "Vercel AI Gateway"]
+readingTime: "7 分钟"
+sourceUrl: "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mai-transcribe-2-5-1-on-multilingual-accuracy-and-speed-at-0-10-per-hour-of-audi/4578746"
+sourceName: "Microsoft 官方公告「MAI-Transcribe-2.5: #1 on multilingual accuracy and speed, at $0.10 per hour of audio」（2026-12-03）· Vercel AI Gateway 上架说明（2026-12-03）· OpenAI 官方模型页与转写指南（gpt-transcribe / gpt-live-transcribe 定价与 2027-02-26 关停通知）"
+featured: true
+---
+
+12 月 3 日，微软把自研转写模型 **MAI-Transcribe-2.5** 推入公开预览（public preview）。一句话结论：**这是目前公开价目里最便宜的「文件转写」之一——每音频小时 0.10 美元，只有 OpenAI 现行文件转写 gpt-transcribe 的约 37%——同时微软拿出了 FLEURS 多语言榜第一、中文会议说话人归属第一两张牌；但 0.10 美元是否只是预览期价格、合成基准 WildASR 的「最低错误率」能外推多远，官方都没说清，采购前要按下面三笔账自己验。**
+
+<Callout type="info" title="核心结论速览">
+MAI-Transcribe-2.5：65 种语言、每请求最多 10,000 个偏置关键词（bias keywords）、1 小时音频不到 6 秒转完、0.10 美元/音频小时；渠道为 Azure Speech（Microsoft Foundry）、OpenRouter 与 Vercel AI Gateway（Vercel 称不加价）。官方榜单口径：FLEURS 64 种语言平均词错误率（WER）4.5% 排名第一（塞尔维亚语因文字系统差异未计入平均）；DavidAI 多语言榜第一（21 种语言真实对话）、说话人分离榜第三；带说话人归属的 cpWER 在中文会议第一、英文会议第二（仅次于 NVIDIA Nemotron）；复杂会议的词级说话人归属错误率较上一代 MAI-Transcribe-2 下降 66%。速度口径：比上一代快 2 倍；按 Artificial Analysis 速度因子，比 Gemini-3.5-Transcribe 快 4 倍、Scribe v3 快 7.6 倍、GPT-Transcribe 快近 9 倍（吞吐与延迟为微软内部测量，见文末口径说明）。
+</Callout>
+
+## 第一笔账：4.5% 的错误率赢了谁、输在哪
+
+先把榜单拆开看，因为「第一」在不同榜上含金量完全不同：
+
+| 基准 | 测什么 | MAI-Transcribe-2.5 成绩 | 口径提醒 |
+| --- | --- | --- | --- |
+| FLEURS | 朗读式多语言语音识别 | 64 种语言平均 WER 4.5%，第 1 | 标准朗读集，离真实会议噪声较远；塞尔维亚语未计入平均 |
+| DavidAI 多语言榜 | 母语者真实非脚本对话（21 种语言） | 第 1 | 独立榜单，与 FLEURS 互为印证 |
+| DavidAI 说话人分离榜 | 「谁说了什么」 | 第 3 | 不是第一，选型时别只看标题 |
+| cpWER（中文会议） | 转写 + 说话人归属联合计分 | 第 1 | 对中文会议纪要场景最直接 |
+| cpWER（英文会议） | 同上 | 第 2（仅次于 NVIDIA Nemotron） | 英文会议仍有更强选项 |
+| WildASR | 噪声、口音、人群与语言多样性压力测试 | 所测模型中错误率最低 | 合成数据集，官方原文已注明 synthetic |
+
+微软称 FLEURS 上它击败了 ElevenLabs Scribe v3、Gemini-3.5-Transcribe、GPT-Transcribe 与 Whisper v3 Large，但公告没有给出这四家的逐项 WER 数字，只给了名次与自家 4.5%。也就是说，**「赢了多少」目前无法从公告复核**，只能等 Artificial Analysis 或 DavidAI 的公开明细。另一个常被吞掉的细节：中文场景官方只给了 cpWER 名次（第一），没有给中文 WER 绝对值；做中文客服质检选型的团队，应把「中文 WER 绝对值」列入自测清单，而不是直接采信名次。
+
+速度账同理：1 小时音频不到 6 秒，折算实时率超过 600 倍，这是文件转写的吞吐口径，不是流式首字延迟。需要边说边出字的实时场景，微软的对应产品是 MAI-Transcribe-2 Streaming（60 种语言，Vercel 网关同日可调用），不要拿 2.5 的文件吞吐去承诺实时体验。
+
+## 第二笔账：0.10 美元到底便宜多少
+
+把 OpenAI 官方现行价目拉到同一张表（OpenAI 模型页与转写指南，2026 年 12 月查阅）：
+
+| 模型 | 场景 | 官方价 | 折合每音频小时 | 状态 |
+| --- | --- | --- | --- | --- |
+| MAI-Transcribe-2.5 | 文件转写 | 0.10 美元/音频小时 | 0.10 美元 | 公开预览（2026-12-03） |
+| OpenAI gpt-transcribe | 文件转写 | 0.0045 美元/分钟 | 0.27 美元 | 现行推荐 |
+| OpenAI gpt-live-transcribe | 实时转写 | 0.017 美元/分钟 | 1.02 美元 | 现行推荐（实时，与文件不可直接比） |
+| OpenAI whisper-1 等旧转写模型 | 文件/实时 | 约 0.003–0.006 美元/分钟（旧口径） | 约 0.18–0.36 美元 | 已弃用，2027-02-26 关停 |
+
+按每月 100 小时录音的客服/会议归档场景算（纯算术，不含税费与重试）：MAI-Transcribe-2.5 为 10 美元，gpt-transcribe 为 27 美元，前者便宜约 63%。每月 1,000 小时则为 100 美元对 270 美元。注意两条边界：其一，gpt-live-transcribe 是实时流式产品，与文件转写不是同一赛道，1.02 美元不能拿来衬托 0.10 美元；其二，OpenAI 已公告 whisper-1、gpt-4o-transcribe 系列与翻译端点将于 2027 年 2 月 26 日关停，仍在用旧模型做中文会议转写的团队本来就要迁移，MAI-2.5 的中文 cpWER 第一正好卡在这个迁移窗口上——但前提是预览期服务等级能满足生产要求，这正是第三笔账。
+
+偏置关键词是这代最实用的工程点：每请求最多 10,000 个自定义词（产品名、药名、股票代码、案号、零件号），对客服质检与医疗/法律转写，这比零点几个百分点的 WER 更值钱。Vercel 网关侧的调用方式是现成的 AI SDK `transcribe` 接口，模型名为 `microsoft/mai-transcribe-2.5`。
+
+## 第三笔账：预览期与合成基准，两个坑先说清
+
+### 坑一：0.10 美元是不是预览价，官方没写
+
+上一代 MAI-Transcribe-2 的 0.10 美元在 2026 年 10 月的文档里被标为 introductory pricing（入门价），且微软未公布入门期结束后的价格。本次 2.5 公告只写了 0.10 美元/音频小时，未说明是否沿用入门价、预览转正式后是否调价。预算做到 2027 年的团队，应把转写单价当作「预览期已知、正式期未知」处理，合同里预留调价与迁移条款。
+
+### 坑二：WildASR 是合成集，「最低错误率」不可直接外推
+
+WildASR 用合成方式分别注入环境噪声、说话人特征与口音、语言多样性，适合暴露幻听与鲁棒性短板，但合成噪声与真实呼叫中心的线路噪声、抢话、远场拾音不是一回事。微软原文已注明该数据集为 synthetic，引用「最低错误率」时必须带上这个限定。真实选型仍应使用自家录音做 A/B：同一批中文会议录音，比较 WER、cpWER 与关键词命中率，再决定是否替换现网。
+
+### 坑三：公开预览 ≠ 生产承诺
+
+公告未给出预览期的速率限制、文件大小上限、区域可用性与 SLA。Vercel 网关提供统一计费、重试与故障转移，能缓解单点问题，但网关不改变上游预览状态。建议路径：先在网关或 OpenRouter 上以影子流量跑 1–2 周真实录音，达标后再切主流量；Azure 侧则等正式版（GA）再签企业协议。
+
+## 可直接复用的调用与成本测算
+
+下面这段用 Vercel AI SDK 调用 MAI-Transcribe-2.5（模型名与接口形态来自 Vercel 官方上架说明），并附带一个按官方价目测算月成本的最小脚本：
+
+```ts
+import { experimental_transcribe as transcribe } from 'ai';
+import { readFile } from 'node:fs/promises';
+
+const { text, segments } = await transcribe({
+  model: 'microsoft/mai-transcribe-2.5',
+  audio: await readFile('meeting.mp3'),
+});
+
+console.log(text);
+console.log(segments); // 带说话人分离的片段，用于会议纪要归属
+```
+
+```python
+# 按官方价目测算文件转写月成本（美元）；价格口径见正文第二笔账
+PRICES_PER_HOUR = {
+    "mai-transcribe-2.5": 0.10,   # Microsoft 公开预览价，正式价未公布
+    "gpt-transcribe": 0.0045 * 60,  # OpenAI 官方 0.0045 美元/分钟
+}
+
+def monthly_cost(hours: float) -> dict:
+    return {name: round(hours * price, 2) for name, price in PRICES_PER_HOUR.items()}
+
+for h in (100, 1000, 10000):
+    print(h, "小时/月 ->", monthly_cost(h))
+# 100 小时/月 -> {'mai-transcribe-2.5': 10.0, 'gpt-transcribe': 27.0}
+```
+
+## 选型结论
+
+- **中文会议纪要、客服质检、媒体字幕归档**：MAI-Transcribe-2.5 值得进 A/B 名单，理由是中文 cpWER 第一、1 万词偏置与 0.10 美元的预览价；但要用自家录音复核中文 WER 绝对值。
+- **英文会议且说话人归属优先**：注意英文 cpWER 官方口径为第二（NVIDIA Nemotron 在前），把 Nemotron 一并纳入对比。
+- **实时字幕/语音 Agent 听觉层**：文件转写的 600 倍吞吐不等于低延迟，实时场景看 MAI-Transcribe-2 Streaming 或 OpenAI gpt-live-transcribe，别混用指标。
+- **预算敏感且能接受预览风险**：先走 Vercel/OpenRouter 影子流量，正式价公布后再定年度预算。
+
+## 来源与口径
+
+- Microsoft 官方公告（2026-12-03）：MAI-Transcribe-2.5 公开预览、65 种语言、10,000 偏置关键词、1 小时音频不到 6 秒、0.10 美元/音频小时；FLEURS 64 种语言平均 WER 4.5%（塞尔维亚语未计入）；DavidAI 多语言榜第一（21 种语言）、分离榜第三；cpWER 中文第一、英文第二；复杂会议词级分离错误率较上一代下降 66%；速度倍数基于 Artificial Analysis 速度因子，吞吐与延迟为内部测量；WildASR 为合成数据集。
+- Vercel AI Gateway 上架说明（2026-12-03）：模型名 `microsoft/mai-transcribe-2.5`、AI SDK 调用示例、网关不加价、流式兄弟模型 MAI-Transcribe-2 Streaming（60 种语言）。
+- OpenAI 官方模型页与转写指南（2026 年 12 月查阅）：gpt-transcribe 0.0045 美元/分钟、gpt-live-transcribe 0.017 美元/分钟；whisper-1 与 gpt-4o 转写系列及翻译端点将于 2027-02-26 关停。
+- 本文成本对比为按上述官方价目的算术折算，不含税费、重试与网关外费用；竞品逐项 WER 未在微软公告中给出，名次结论为厂商转引榜单口径。
