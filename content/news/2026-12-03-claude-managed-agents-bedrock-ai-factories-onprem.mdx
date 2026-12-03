@@ -1,0 +1,133 @@
+---
+title: "Claude Managed Agents 上 Bedrock 公开预览、AI Factories 首次把 Claude 搬进客户机房：平台费为零、14 个区域——但预览版没有预算闸、没有网页工具，bash 还是无沙箱裸跑"
+description: "Anthropic 与 AWS 12 月 2 日在 re:Invent 宣布两条新路线：Claude Managed Agents for Amazon Bedrock 进入公开预览（AWS 运营、14 个区域、无额外平台费），Claude via AWS AI Factories 首次把 Claude 推理搬进客户自有数据中心。本文按 Anthropic 官方发布文与 AWS 官方文档拆清三笔账：四种部署形态的数据边界、预览版缺失的十余项功能与替代办法、以及工具运行器无沙箱带来的真实爆炸半径，并给出可直接运行的会话成本与预算熔断代码。"
+date: "2026-12-03"
+category: "AI 基础设施"
+tags: ["Anthropic", "Claude Managed Agents", "Amazon Bedrock", "AWS AI Factories", "企业 Agent", "数据主权"]
+readingTime: "8 分钟"
+sourceUrl: "https://claude.com/resources/articles/claude-managed-agents-for-amazon-bedrock"
+sourceName: "Anthropic 官方发布文「Claude Managed Agents for Amazon Bedrock」（2026-12-02 发布）· AWS 官方文档「Claude Managed Agents for Amazon Bedrock (preview)」与预览限制页核对（12 月 3 日）"
+featured: true
+---
+
+12 月 2 日，Anthropic 与 AWS 在 re:Invent 同步宣布两条 Claude 上云的新路线。第一条是 **Claude Managed Agents for Amazon Bedrock** 进入公开预览：Agent 的运行循环、会话状态与模型调用由 AWS 在 Bedrock 内运营，工具执行留在客户自己的 AWS 账户里，覆盖 14 个区域，且不收额外平台费——只按现有 Bedrock 模型价与所用 AWS 资源计费。第二条是 **Claude via AWS AI Factories**：AWS 把整套 AI 基础设施部署进客户自有数据中心并负责运营，Claude 推理首次可以在客户机房内完成，提示与输出默认不出机房。先说清口径：本文全部功能、区域与限制来自 Anthropic 官方发布文与 AWS 官方文档（12 月 3 日核对），价格口径为官方「无额外平台费」的表述，Bedrock 模型单价因区域与模型而异、本文不引用未核实的单价数字，成本测算代码留作参数化模板。一句话结论：**这两条路线卖的不是新模型，是数据边界的选择权——谁运营服务、谁处理数据、推理发生在哪，第一次可以在 AWS 体系内逐项选；但预览版的账单与安全都要自己兜底：没有会话预算闸、没有网页工具与文件 API、工具运行器的 bash 命令在操作系统用户权限下无沙箱裸跑，会话角色的 IAM 权限就是 Agent 的爆炸半径。**
+
+<Callout type="info" title="核心结论速览">
+Managed Agents for Bedrock：公开预览，14 个区域（美东/美西、加拿大、圣保罗、法兰克福、爱尔兰、伦敦、斯德哥尔摩、孟买、首尔、新加坡、悉尼、东京），API 与 Anthropic 原生 Managed Agents 同路径 `/anthropic/v1/`，但用 IAM 角色 SigV4 签名、无需 Anthropic API Key，且仅 IAM 角色凭证可调用（用户/根凭证返回 403）。计费：**无额外平台费**，付 Bedrock 模型用量 + Agent 所用 AWS 资源。架构：Agent 循环与会话历史在 Bedrock（AWS 运营），bash 与文件工具在客户账户的 AgentCore Runtime 沙箱（每会话一个容器）或自托管机器上运行，MCP 工具经客户自己的 AgentCore Gateway 调用。AI Factories：Opus、Sonnet、Haiku 可用，Fable 按地域而定，推理全程在客户数据中心。预览缺口：无 `web_search`/`web_fetch`、无 Files API、无 Vaults、无会话预算（`budget` 被拒）、无 Environments API、无定时部署、无 Webhooks、无 Outcomes；项目内无用户隔离；创建请求非幂等；预览期无审计权。早期客户：Above Security、Ripple、野村综合研究所、KnowBe4。
+</Callout>
+
+## 边界账：四种部署形态，差的是谁碰你的数据
+
+这次发布把「在 AWS 上用 Claude」扩成四条可组合的路线，官方口径下差异只有两个变量：谁运营服务、谁处理数据。
+
+| 路线 | 运营方 / 数据处理方 | 推理发生地 | 适合谁 |
+| --- | --- | --- | --- |
+| Claude Managed Agents for Bedrock（新，公开预览） | AWS 运营服务并处理数据 | Bedrock 区域内，工具在客户账户 | 需要 AWS 作数据处理方、要推理留在指定地理区域的企业 |
+| Claude Managed Agents on Claude Platform on AWS | Anthropic 运营并处理数据，计费走 AWS 账户、计入 AWS 承诺量 | Anthropic 运营的 Claude Platform | 要全量 Claude Platform、新功能上线当天可用的团队 |
+| 原生 Claude Platform | Anthropic 运营基础设施 | Anthropic 侧 | 不在 AWS 体系内的团队 |
+| 自托管 Managed Agents（私有 beta） | 客户在自有环境运行 | 客户环境 | 工具与文件只能存在于特定机器的场景 |
+| Claude via AI Factories（新） | AWS 部署并运营客户机房内的基础设施 | 客户自有数据中心 | 受监管/主权要求、数据不得离开自有机房的组织 |
+
+数据边界的细节在 AWS 文档里写得很具体，逐项对：
+
+- **会话历史留在 Bedrock 直到你删。** 提示、输出、Agent 记忆与会话历史在 AWS 内，会话记录与记忆库保留到客户主动删除；删会话不会删 Agent 写进你 S3 桶、代码仓库或机器上的文件——清理责任在客户侧。
+- **工具结果是唯一回流的数据。** bash 与文件工具在客户环境执行，服务只收到对话、工具调用与工具结果（包括工具读过的任何文件内容）。服务访问客户账户的唯一通道是会话角色（以及可选的客户自管 KMS 密钥角色）；工具运行器向外连 TLS、不接受入站连接。
+- **EFS 与零数据保留可叠加，但暂时不覆盖 Managed Agents 会话。** Enterprise Frontier Safeguards 与 100 多家客户及 AWS 等云伙伴共同开发，兼容零数据保留（ZDR）：客户接自己的 S3 桶后，提示与回复留在客户控制的存储里、检测结论只回客户团队，Anthropic 与 AWS 都不保留数据。EFS 处于公开 beta、将进入 AI Factories；但官方明示 EFS 目前不覆盖 Claude Managed Agents 会话——用 Managed Agents 的团队暂时没有这层误用检测。
+- **AI Factories 的主权账最干净。** 推理全程在客户数据中心，提示与输出默认不出机房；可用模型为 Opus、Sonnet、Haiku，Fable 按地域而定。官方举的例子是受法规约束、账户记录不得离开自有机房的银行做欺诈与反洗钱调查——这类负载此前根本用不了 Claude。
+
+## 功能账：预览版缺什么，官方给的替代是什么
+
+AWS 预览限制页把缺口列得很全。逐项看，每一项都对应一个要自己补的工程决定：
+
+| 缺失功能 | 预览行为 | 官方替代路线 |
+| --- | --- | --- |
+| 会话预算 | `budget` 字段被拒 | 自己累加每条 `span.model_request_end` 事件的 token 用量，达限后发 `user.interrupt`；账户级告警用 AWS Budgets |
+| 网页工具 | `web_fetch`/`web_search` 不可用，写进 configs 被拒 | 经 AgentCore Gateway 用 Web Search Tool |
+| Files API | 不可用，引用文件 ID 的 document 块被拒 | 文件放 S3，用 `s3_object` 拷入会话或 S3 Files 挂载，或打进运行器镜像 |
+| Vaults（凭证库） | `vault_ids` 被拒 | 凭证放 AWS Secrets Manager，工具取短期令牌；MCP 凭证由 Gateway 持有 |
+| Environments API | 不可用 | 会话的 `environment_id` 直接填 AgentCore Runtime 的 ARN 或自托管 ID |
+| Skills API（预置/自定义） | 不可用 | Skills 以文件夹形式放在运行器镜像或 S3 挂载里 |
+| MCP 按 URL 直连 | 不可用 | 把 MCP 服务器加为 AgentCore Gateway 的 target |
+| 定时部署 | 不可用 | Amazon EventBridge Scheduler 定时起会话 |
+| Webhooks / Outcomes | 不可用，`user.define_outcome` 被拒 | 流式或轮询会话事件；在 user.message 里写目标与判定标准、应用侧自查 |
+| 多 Agent | 仅支持 coordinator 调子 Agent 类型 | Anthropic 更新的多 Agent 类型暂不可用 |
+| 用户隔离 | 项目内无隔离，项目 IAM 决定可见范围 | 每会话一个 S3 文件夹做数据隔离；注意挂载存储对该运行时所有会话可见 |
+| 幂等 | 创建非幂等 | 重试创建前先列 agents/sessions 确认是否已建 |
+| 模型命名 | 只认推理配置文件 ID（如 `us.anthropic.claude-sonnet-5-5`），裸名被拒；`inference_geo` 不可设 | 用 ID 前缀（us./eu./global.）选地理；Fable 需 `aws_review` 数据保留模式 |
+
+另外三条容易被忽略的预览条款：API、IAM 动作名与端点在 GA 前可变；预览期客户审计权不适用，GA 后才生效；JWT/代表用户身份只在私有预览，常规调用一律以会话角色行事、不是终端用户身份。换句话说，这版适合内部试点与受控上线，把它当 GA 契约写进合规承诺是误读。
+
+还有一个行为细节值得写进运行手册：coordinator 会话在子 Agent 执行已批准的工具时可能短暂进入 `requires_action` 的 idle 态并点名该工具调用，随后自行恢复；应用侧在应答或中断前应先检查被点名调用的 `evaluated_permission` 是否全为 allow，是则继续读事件、不要误杀会话。
+
+## 安全账：bash 无沙箱，会话角色就是爆炸半径
+
+AWS 文档用一段 Important 把最危险的事实说透了：**工具运行器以其操作系统用户的身份执行每条 bash 命令，命令周围没有沙箱**——模型发出的命令能读运行器的文件、触达它的网络、使用它的凭证；在 AgentCore Runtime 上，这包括工具运行器角色的凭证，以及公共网络模式下对任意互联网主机的连接。每会话一个容器隔离的是会话之间，不是命令与运行器之间。
+
+这意味着权限设计要按「Agent 能执行任意 shell」来做：
+
+1. **会话角色最小化。** 服务以会话角色调模型、调 Gateway、启停沙箱；工具命令能触达的一切都以运行器凭证为准。给 Agent 的 IAM 权限就是它被提示注入后能动用的全部权限，按这个标准收紧，而不是按「正常任务需要什么」放宽。
+2. **网络默认收紧。** AgentCore 公共网络模式等于命令可直连互联网；不需要出网的任务用私有网络，需要出网的走受控出口。MCP 工具一律经 Gateway、由 Gateway 持凭证并执行 IAM 角色，不要把长期凭证塞进运行器环境。
+3. **数据隔离靠文件夹纪律。** 项目内无用户隔离、挂载存储对运行时全部会话可见，多用户产品必须每会话独立 S3 文件夹，并把「工具读过的文件内容会回流到服务」计入数据分级——敏感文件不要让工具整段读出。
+
+成本侧同样没有现成闸门：平台费为零是真的，但长运行 Agent 的模型用量是敞口的，官方把预算熔断推给应用侧实现。下面两段代码分别做成本估算与预算熔断，都是官方替代路线的直接实现。
+
+```python
+def session_cost(input_tokens, output_tokens, cache_read_tokens,
+                 price_in, price_out, price_cache,
+                 runtime_hours=0.0, runtime_hourly=0.0):
+    """估算一个 Managed Agents 会话的成本。
+
+    价格填你所在区域 Bedrock 的 Claude 模型单价 (美元/百万 token),
+    runtime_hourly 填 AgentCore Runtime 等资源的等效小时成本。
+    平台费为零: 总成本 = 模型用量 + 所用 AWS 资源。
+    """
+    model = (input_tokens * price_in + output_tokens * price_out
+             + cache_read_tokens * price_cache) / 1_000_000
+    infra = runtime_hours * runtime_hourly
+    return model + infra
+
+# 示例: 一次长程代码迁移会话的用量结构 (价格为占位, 替换为你的区域定价)
+cost = session_cost(input_tokens=8_500_000, output_tokens=620_000,
+                    cache_read_tokens=5_100_000,
+                    price_in=3.0, price_out=15.0, price_cache=0.3,
+                    runtime_hours=3.5, runtime_hourly=0.10)
+print(f"会话估算成本: ${cost:.2f} (其中模型用量占大头, 缓存命中率决定输入侧账单)")
+```
+
+```python
+# 预算熔断: 预览版 budget 字段被拒, 按官方替代路线自己累加用量
+# 每条 span.model_request_end 事件报告一次模型请求的 token 用量
+
+class BudgetGuard:
+    def __init__(self, max_cost_usd, price_in, price_out):
+        self.max_cost = max_cost_usd
+        self.price_in, self.price_out = price_in, price_out
+        self.spent = 0.0
+        self.tripped = False
+
+    def on_model_request_end(self, event):
+        usage = event["usage"]
+        self.spent += (usage["input_tokens"] * self.price_in
+                       + usage["output_tokens"] * self.price_out) / 1_000_000
+        if self.spent >= self.max_cost and not self.tripped:
+            self.tripped = True
+            return "user.interrupt"   # 达限: 向会话发送中断事件
+        return None
+
+guard = BudgetGuard(max_cost_usd=50.0, price_in=3.0, price_out=15.0)
+# 在事件流循环里: action = guard.on_model_request_end(event); 若 action 则发送该事件
+```
+
+## 接入账：从 Anthropic API 迁移的三处改动
+
+已有 Anthropic Managed Agents 代码的团队，迁移面很小，AWS 文档列了三处：
+
+1. **签名换 IAM。** 路径与请求头不变（`/anthropic/v1/`、`anthropic-version: 2023-06-01`、`anthropic-beta: managed-agents-2026-04-01`），但签名从 Anthropic API Key 换成 SigV4 + IAM 角色凭证，Anthropic 的 SDK 会代为签名。注意只有 IAM 角色凭证能调，用户与根凭证一律 403。
+2. **环境改填 ARN。** 没有 Environments API：先建好 AgentCore Runtime（或自托管工具运行器），会话的 `environment_id` 填运行时 ARN 或项目自托管 ID。AgentCore 侧每会话一个新容器，首条消息时启动，模板里空闲超时 15 分钟可被回收，删会话时停止；自托管侧一个运行器只服务一个会话、启停自理。
+3. **模型改填推理配置文件 ID。** `claude-sonnet-5-5` 这类裸名会被拒，必须写 `us.anthropic.claude-sonnet-5-5` 形式的 ID，地理由前缀决定；用 Fable 还要先把数据保留模式切到 `aws_review`。
+
+区域端点是标准 Bedrock 域名加路径，例如美东（弗吉尼亚）`https://bedrock.us-east-1.amazonaws.com/anthropic/v1`，签名服务名为 `bedrock`。起步路径官方给了三条：控制台无代码建 Agent、AgentCore Runtime 上跑第一个 Agent、或自托管运行器；示例包里有定时 Agent、私有 GitHub 仓库改造、网页搜索等现成例子，分别对应上面缺口表的替代路线。
+
+## 选型结论
+
+已经在 AWS 上跑 Bedrock 的企业，这次发布把 Agent 层补齐了：不用自建运行循环与状态存储，治理直接复用 IAM 与 CloudTrail，平台费为零让试点成本只剩模型与资源用量。选型顺序建议是：先定数据边界（AWS 处理、Anthropic 处理、还是不出机房），再定工具运行环境（AgentCore 托管沙箱还是自托管），最后把预览缺口逐项落成工程任务——预算熔断、网页工具、文件通道、幂等重试、会话级数据隔离，五项做完再谈上线。数据主权是硬约束的组织直接看 AI Factories，它是 Claude 第一次能进客户机房；其余团队用 Bedrock 预览版试点长程任务（代码迁移、审计取证、事件处置都是官方点名的适配场景），但把 GA 前的接口可变性写进排期风险，别把预览当契约。

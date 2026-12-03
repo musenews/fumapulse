@@ -1,0 +1,158 @@
+---
+title: "SGLang 合入 Paged Experts：16GB 显卡把 48GB 的 Qwen3-Next 跑到 116 tok/s、167GB 的 DeepSeek-V4-Flash 跑到 13 tok/s——但并发与预填充是另外两本账"
+description: "LMSYS 12 月 2 日发布 Paged Experts 并已合入 SGLang 主干：只把一部分 MoE 专家留在显存、其余放主机内存，缺失的专家在解码步内经 PCIe 拷入，计算仍全在 GPU。本文按 LMSYS 官方博客与 SGLang 文档拆清三笔账：16GB 卡上六个模型的实测速度与驻留专家数、0.8% 未命中率背后的 PCIe 字节账、以及 KV 缓存换专家数的显存交易，并给出可直接运行的启动命令与未命中成本测算代码。"
+date: "2026-12-03"
+category: "AI 基础设施"
+tags: ["SGLang", "Paged Experts", "MoE", "本地推理", "Qwen3-Next", "DeepSeek-V4-Flash", "显存优化"]
+readingTime: "8 分钟"
+sourceUrl: "https://www.lmsys.org/blog/2026-12-02-paged-experts/"
+sourceName: "LMSYS Org 官方博客「Paged Experts: Serving MoE Models Larger Than Your GPU in SGLang」（2026-12-02 发布）· SGLang 官方文档 Paged Experts 页核对（12 月 3 日）"
+featured: true
+---
+
+12 月 2 日，LMSYS 发布 **Paged Experts** 并宣布已合入 SGLang 主干，一个开关 `--enable-paged-experts` 启用。它解决的是 MoE 本地部署最别扭的那个矛盾：专家权重占了模型绝大部分参数，但每个 token 每层只读其中 `top_k` 个——Qwen3-30B-A3B 的 GPTQ-Int4 权重 17GB、FP8 版 31GB、Qwen3-Next-80B-A3B 的 NVFP4 约 48GB，全都塞不进一张 16GB 消费卡的显存。Paged Experts 的做法是把显存当专家的缓存：每层只驻留 K 个专家，其余全部放在锁页主机内存里，路由选中的专家若不在显存，就在同一步内经 PCIe 拷进来替换最久未用的那个，计算始终由 GPU 上原有的 fused-MoE 内核完成。先说清口径：本文全部速度与未命中率来自 LMSYS 官方博客在两台机器上的实测（桌面 RTX 5070 Ti 16GB + PCIe 5.0 x16 + 62GB RAM，笔记本 RTX 4070 Laptop 8GB + PCIe 4.0 x8 + WSL2 下 54GB RAM；单请求解码、预热后、K 自动选取），博客明确说明未实测 CPU offload 对照组。一句话结论：**Paged Experts 把「显存装不下」从硬约束变成了可交易的预算——48GB 的模型在 16GB 卡上跑出 116 tok/s，167GB 的模型靠 NVMe 三级缓存跑出 13 tok/s 且结果与不分页时逐比特一致；代价集中在两个地方：并发请求越多每步要拷的专家并集越大，预填充则要把整个专家层读一遍，TTFT 直接按磁盘速度计费。**
+
+<Callout type="info" title="核心结论速览">
+实测（16GB 桌面卡、单请求、10240 token KV 缓存）：Qwen3-30B-A3B GPTQ-Int4（17GB）驻留 91/128 个专家，解码 **241.5 tok/s**，短提示 TTFT 43ms；Qwen3-Next-80B-A3B NVFP4（48GB）驻留 99/512，**116.2 tok/s**；Qwen3-30B-A3B FP8（31GB）驻留 44/128，**113.0 tok/s**；gpt-oss-20b（14GB）驻留 28/32，**173.5 tok/s**。加 NVMe 三级缓存后，DeepSeek-V4-Flash（167GB、专家 137.1GiB）驻留仅 8/256，仍有 **13.0 tok/s**，但约 1.5k token 提示的 TTFT 涨到 **8.88 秒**。为什么成立：K=91 时路由专家未命中率只有 **0.8%**，均匀路由假设下应是 28.9%——相邻 token 反复用同一批专家，集中度 36 倍。显存交易：同一模型把 KV 缓存从 10240 涨到 40960 token，K 从 91 降到 62，速度 241.5→218.3 tok/s。限制：仅单卡、无推测解码、无张量/专家并行；磁盘层要求 x86-64 + safetensors 每专家单张量。
+</Callout>
+
+## 速度账：装不下的模型跑多快，驻留几个专家
+
+博客的实测表（桌面卡行，K 自动选取，RAM 层行保留 10240 token KV 缓存；解码为预热后单请求）：
+
+| 模型（体积） | GPU | 驻留专家 K/E | 主机内存（专家） | 解码 tok/s | TTFT p50（短提示） | TTFT p50（约 1.5k 提示） |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen3-30B-A3B GPTQ-Int4（17GB） | 16GB 桌面 | 91/128 | 13.9GiB | **241.5** | 43ms | 259ms |
+| gpt-oss-20b MXFP4（14GB） | 16GB 桌面 | 28/32 | 10.3GiB | **173.5** | 38ms | 200ms |
+| Qwen3-Next-80B-A3B NVFP4（48GB） | 16GB 桌面 | 99/512 | 40.5GiB | **116.2** | 191ms | 687ms |
+| Qwen3-30B-A3B FP8（31GB） | 16GB 桌面 | 44/128 | 27.0GiB | **113.0** | 191ms | 398ms |
+| DeepSeek-V4-Flash-0731（167GB） | 16GB 桌面 | 8/256 | 45GiB + NVMe | **13.0** | — | 8.88s |
+| Qwen3.8-Flash-Next-FP8（186GB） | 16GB 桌面 | 10/512 | 36GiB + NVMe | **14.9** | — | 7.40s |
+| Qwen3-Next-80B-A3B NVFP4（48GB） | 8GB 笔记本 | 17/512 | 18GiB + NVMe | **16.2** | 1.35s | 4.56s |
+
+读这张表要注意四点：
+
+1. **分页不改计算结果。** 博客用逐比特对照验证：bf16、FP8、INT8 专家在开启确定性推理时，分页层与不分页层输出逐比特一致；Marlin 内核本身在 SM90 及更新架构上不可复现，团队改为逐字节核对槽位与主机存储，83,850 次检查零不匹配。GSM8K  sanity 校验（关闭思考）：Qwen3-30B GPTQ 0.938、FP8 0.951、Qwen3-Next 0.954、gpt-oss-20b 0.950。这不是近似推理，是同一计算换了个存放位置。
+2. **分页的固定税很小。** gpt-oss-20b 是唯一能全驻留的模型：全驻留解码 179.4 tok/s，分页（驻留 31/32）176.8 tok/s，只慢 1.5%。也就是说模型装得下时开分页几乎不亏，换来的是把显存让给 KV 缓存的自由。
+3. **磁盘层买的是「能跑」，不是「好用」。** 167GB 的 DeepSeek-V4-Flash 在 62GB 内存的机器上，专家有 137.1GiB 只能放 NVMe，驻留仅 8/256，解码 13.0 tok/s 对单人离线任务可用；但预填充要读近乎整个专家层（博客口径约 93GB），按约 11GB/s 的盘速，1.5k token 提示的 TTFT 是 8.88 秒。分块预填充会让每块重读一遍专家层，官方配方因此要求每提示单块。长提示交互场景先算 TTFT，再看解码速度。
+4. **笔记本行是链路带宽的警示。** 同一个 Qwen3-Next-80B，桌面 PCIe 5.0 x16 跑 116.2 tok/s，笔记本 PCIe 4.0 x8 + WSL2 只剩 16.2 tok/s（且走了磁盘层）。分页的命门是主机到 GPU 的链路，链路减半、层级加深，速度按倍数掉。
+
+## 字节账：为什么 0.8% 的未命中率让 PCIe 够用
+
+分页每步只多付一个成本：把缺失的专家拷进来。每 token 拷贝字节数 = 未命中率 × top_k × MoE 层数 × 单专家字节数。博客用 CUPTI 追踪了 256 个解码步逐内核计时（关预拷贝口径）：Qwen3-30B GPTQ 在 K=91 时每 token 拷 3.06 个专家（7.4MB），占 4.376ms 步长的 0.195ms（4.5%）；FP8 版 K=44 时拷 38.0 个（179MB），占 9.824ms 步长的 3.525ms（36%）。主干上还有预拷贝（在上一层期间预取下一层预测专家），再快 2.4%（GPTQ）到 12.4%（Qwen3-Next）。
+
+未命中率为什么这么低，是整件事成立的前提：
+
+| 模型，K/E | 实测未命中率 | 均匀路由 1−K/E | 集中度 |
+| --- | --- | --- | --- |
+| Qwen3-30B GPTQ，91/128 | 0.80% | 28.9% | 36x |
+| Qwen3-30B FP8，44/128 | 9.9% | 65.6% | 6.6x |
+| Qwen3-Next-80B NVFP4，99/512（top-10） | 12.4% | 80.7% | 6.5x |
+
+两个推论：
+
+- **链路与显存差 16 倍，所以只有「没被读到的权重」能离卡。** 博客实测该卡显存读速 843GB/s、PCIe 5.0 为 52.8GB/s。每个 token 都读的权重只要 6% 被卸载，步长就翻倍——这正是 `--cpu-offload-gb`（每步流式搬运全部卸载权重）跑不动的原因，也是分页只搬缺失专家能成立的原因。与「在 CPU 上算卸载专家」的路线相比，博客给出判据：集中度（6.5–36）大于 CPU 专家带宽与链路带宽之比时分页赢；PCIe 5.0 x16 接近双通道 DDR5 速度时分页占优。注意博客明确未实测 CPU offload，这条是公式推论不是对照数据。
+- **热门专家集合随负载漂移，缓存必须自适应。** 三个散文提示只触及 Qwen3-Next 每层 512 个专家中的 169 个，冻结热门集与自适应缓存打平；十二个混合提示（散文、代码、数学、JSON、德语、法语）触及 450 个，冻结集在拟合数据上就丢 28 个百分点命中率、换数据丢 53 个。专家复访间隔中位数 22 次访问、99 分位 4,723 次——话题一转，旧热门全冷。这也是为什么实现用 LRU 缓存而非静态钉住热门集：博客模拟显示 LRU-2、衰减 LFU、路由分数平均等替换策略与普通 LRU 的拷贝量差都在 5% 以内，而多 32 个槽位能少拷 25%——槽位数比替换算法重要得多。
+
+把字节账算到你自己的模型上：若每个路由都未命中，Qwen3-30B 每 token 要搬 384 条路由 × 约 2.43MB ≈ 0.93GB，按 52.8GB/s 是 17.6ms、即约 57 tok/s 的硬上限；0.8% 未命中率把这项压到可忽略。选型前先用下面代码按你的 K 与链路算上限，再决定要不要上分页。
+
+## 显存账：专家数与上下文是一笔可交易的预算
+
+分页后驻留专家数 K 由「KV 缓存分完之后剩多少显存」决定，SGLang 自动选 K 并在日志里报出。Qwen3-30B GPTQ 在 16GB 卡上的交易曲线：
+
+| KV 缓存（token） | 驻留专家 K | 解码 tok/s |
+| --- | --- | --- |
+| 10,240 | 91 | 241.5 |
+| 16,384 | 84 | 238.3 |
+| 40,960（模型全上下文） | 62 | 218.3 |
+| 65,536（4 请求 × 16,384） | 44 | 183.1 |
+
+这笔交易的正确读法：上下文翻四倍只慢约 10%，因为 K=62 时拷贝仍不是瓶颈；真正的悬崖在并发——博客明确警告本文数据是单流口径，批处理每步要付的是所有请求专家并集的拷贝，解码图只覆盖 `K // top_k` 个并发请求以内，超出走 CPU 规划的 waves 分波执行。把单流 tok/s 直接外推到多并发服务，是这套方案最容易踩的坑。另一个实操细节：Qwen3-Next 上关掉 radix 前缀缓存能把状态内存让给专家，K 从 85 回到 99（113→116 tok/s 量级）；`--attention-backend triton` 在 Qwen3-30B GPTQ 上值 3.6%。
+
+与另外两条「装不下」路线的对照：
+
+| 路线 | 每步跨链路的字节 | 计算在哪 | 适合场景 |
+| --- | --- | --- | --- |
+| Paged Experts | 仅缺失专家（未命中率 × 路由字节） | GPU | 单流/低并发、链路快、要结果不变 |
+| `--cpu-offload-gb` 流式卸载 | 全部卸载权重，每步全搬 | GPU | 权重每 token 都被读的稠密模型（博客口径下不适合 MoE） |
+| CPU 专家计算（如 llama.cpp `--n-cpu-moe`） | 仅激活值 | CPU（卸载部分） | 预填充重、链路慢、能接受 CPU 算速 |
+
+## 接入账：三条命令与四个坑
+
+### 路线一：最小启动（RAM 层）
+
+```bash
+python -m sglang.launch_server \
+  --model-path Qwen/Qwen3-30B-A3B-GPTQ-Int4 \
+  --enable-paged-experts
+```
+
+默认保留单请求全上下文（40,960 token）的 KV 缓存，16GB 卡上 K=62、约 218 tok/s；日志会报出实际 K。
+
+### 路线二：拿上下文换速度（博客实测配置）
+
+```bash
+# Qwen3-30B-A3B GPTQ-Int4：K=91，241 tok/s
+python -m sglang.launch_server --model-path Qwen/Qwen3-30B-A3B-GPTQ-Int4 \
+  --enable-paged-experts --paged-experts-num-resident auto \
+  --context-length 4096 --max-running-requests 4 --max-total-tokens 10240 \
+  --mem-fraction-static 0.88 --attention-backend triton --disable-radix-cache
+
+# Qwen3-Next-80B-A3B NVFP4（48GB）：K=99/512，116 tok/s
+python -m sglang.launch_server --model-path nvidia/Qwen3-Next-80B-A3B-Instruct-NVFP4 \
+  --enable-paged-experts --moe-runner-backend marlin --disable-shared-experts-fusion \
+  --kv-cache-dtype bf16 --disable-radix-cache \
+  --context-length 4096 --max-running-requests 4 --max-total-tokens 10240 \
+  --mem-fraction-static 0.88 --attention-backend triton
+```
+
+### 路线三：磁盘层（专家超过主机内存）
+
+```bash
+SGLANG_OPT_FP8_WO_A_GEMM=1 python -m sglang.launch_server \
+  --model-path deepseek-ai/DeepSeek-V4-Flash-0731 \
+  --enable-paged-experts --paged-experts-enable-disk --paged-experts-host-memory-gb 45 \
+  --moe-runner-backend marlin --mem-fraction-static 0.92 --max-running-requests 1 \
+  --context-length 4096 --json-model-override-args '{"max_position_embeddings":4096}' \
+  --chunked-prefill-size 4096 --swa-full-tokens-ratio 0.5 --cuda-graph-max-bs-decode 1 \
+  --cuda-graph-backend-prefill disabled --disable-radix-cache
+```
+
+四个坑，接入前逐条对：
+
+1. **单卡限定。** 当前不支持推测解码、不支持张量/专家/流水线并行；磁盘层还要求 x86-64 主机与 safetensors 每专家单张量。多卡服务集群暂时用不上，这是消费卡与单卡工作站的方案。
+2. **主机内存是硬门槛。** RAM 层要求每个专家一份锁页内存副本（Qwen3-30B GPTQ 13.9GiB、Qwen3-Next-80B NVFP4 40.5GiB）；不够就上磁盘层，但 TTFT 按盘速计费。WSL2 下锁页内存约只有系统内存一半，笔记本行的数据已经示范了后果。
+3. **预填充与解码是两本账。** 预填充几乎路由到每个专家，分页要把非驻留专家各拷一次，CPU 专家计算路线在短提示 TTFT 上反而占优。提示长、生成短的负载（如分类、抽取）先测 TTFT 再选型。
+4. **测量口径要复现。** 博客的四条测量纪律值得照抄：首尾复测同一配置、清页缓存并丢弃预热（冷专家池低 5–11%、满页缓存曾让吞吐虚高 2.6 倍且不报错）、长提示用自然文本不用拼接文本（拼接文本路由专家更少，2k TTFT 从 327ms 虚低到 261–265ms）、不用两个工具的比值当测量。自己复测时违反任何一条，数字都对不上。
+
+下面这段代码把字节账参数化：输入你的模型层数、top_k、单专家字节数、K 与链路带宽，输出全未命中上限与给定未命中率下的拷贝耗时占比。
+
+```python
+def paged_experts_budget(layers, top_k, expert_mb, miss_rate, link_gbps, step_ms=None):
+    """估算 Paged Experts 每 token 的拷贝成本。
+
+    layers: MoE 层数; top_k: 每层每 token 路由专家数
+    expert_mb: 单个专家权重大小 (MB); miss_rate: 路由专家未命中率 (0-1)
+    link_gbps: 主机到 GPU 实测带宽 (GB/s), PCIe 5.0 x16 约 52.8
+    """
+    routes = layers * top_k
+    worst_gb = routes * expert_mb / 1000          # 全部未命中时每 token 搬运量
+    worst_ms = worst_gb / link_gbps * 1000
+    copy_gb = worst_gb * miss_rate
+    copy_ms = copy_gb / link_gbps * 1000
+    print(f"每 token 路由数: {routes}, 全未命中搬运 {worst_gb:.2f} GB -> {worst_ms:.1f} ms (上限 {1000/worst_ms:.0f} tok/s)")
+    print(f"未命中率 {miss_rate:.1%}: 拷贝 {copy_gb*1000:.1f} MB/token, {copy_ms:.3f} ms/token")
+    if step_ms:
+        print(f"拷贝占步长 {copy_ms/step_ms:.1%} (步长 {step_ms} ms)")
+
+# Qwen3-30B-A3B GPTQ-Int4: 48 层, top-8, 单专家约 2.43MB, K=91 未命中率 0.8%
+paged_experts_budget(layers=48, top_k=8, expert_mb=2.43, miss_rate=0.008,
+                     link_gbps=52.8, step_ms=4.376)
+# 同模型 FP8: 单专家约 4.72MB, K=44 未命中率 9.9%
+paged_experts_budget(layers=48, top_k=8, expert_mb=4.72, miss_rate=0.099,
+                     link_gbps=52.8, step_ms=9.824)
+```
+
+## 选型结论
+
+本地跑 MoE 的人现在有三个档位可选：显存装得下就全驻留（分页税仅 1.5%，开不开差别不大）；装不下但主机内存够，上 RAM 层分页，单流速度损失主要由未命中率决定，先用日志报出的 K 与上面的字节账验证你的链路够不够快；连主机内存都不够，磁盘层能让你在 16GB 卡上摸到 167GB 模型，但 TTFT 按秒计费，只适合离线批处理。服务型多并发场景要单独测 waves 分波后的吞吐，博客的单流数字不能直接搬。Paged Experts 真正的贡献是把 MoE 的稀疏性从计算红利扩展成了存储红利——专家权重第一次可以像虚拟内存页一样被调度，而调度质量只取决于一件事：你的负载的专家复用有多集中。
