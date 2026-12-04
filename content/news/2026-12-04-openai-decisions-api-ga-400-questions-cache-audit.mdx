@@ -1,0 +1,76 @@
+---
+title: "OpenAI Decisions API 转正：单请求问题上限翻倍到 400、缓存输入降到 0.01 美元——分类型调用别再走生成式接口"
+description: "OpenAI 宣布 Decisions API 正式可用（GA）：基于 GPT-6 Luna 的类型化判定端点，相对公开测试新增提示缓存、原生 JSON 输入、问题内图片与 GPT-Live 集成，单请求上限从 200 增至 400。本文拆三笔账：GA 相对 beta 改了什么、成本账怎么算、哪些调用该迁过来。"
+date: "2026-12-04"
+category: "AI 基础设施"
+tags: ["OpenAI", "Decisions API", "GPT-6 Luna", "分类", "Agent 路由", "API 定价"]
+readingTime: "6 分钟"
+sourceUrl: "https://openai.com/index/decisions-api/"
+sourceName: "OpenAI 官方公告「Build more responsive apps with the Decisions API」· OpenAI API 文档 Decisions 指南（developers.openai.com）"
+featured: false
+---
+
+OpenAI 把 10 月 6 日公开测试的 Decisions API 转为正式可用（GA）。这个端点不做自由生成：你给证据（文本、图片或结构化 JSON）加一组带固定答案形状的问题，它返回类型化判定——概率、选项或量表分。官方口径是比同模型走 Responses API 快约 10 倍（厂商口径，无独立复测）。GA 不是简单摘掉 beta 标签，新增能力直接改了成本与吞吐账。
+
+## 第一笔账：GA 相对 beta 改了什么
+
+| 能力 | 公开测试（10 月） | GA（本轮） |
+| --- | --- | --- |
+| 单请求问题上限 | 200 | 400（翻倍） |
+| 提示缓存 | 无（beta 期社区确认无缓存） | 有，缓存输入 0.01 美元/百万 token |
+| 输入形态 | 文本与图片 | 新增原生 JSON（input_json）与托管图片 URL |
+| 问题级图片 | 无 | 每个问题可带自己的对照图片 |
+| 实时集成 | 无 | 原生 GPT-Live 集成（语音会话中实时判定） |
+| 推理驻留 | 美国与欧洲（beta 口径） | 美国与欧盟推理驻留 |
+| 模型 | gpt-6-luna（唯一） | 仍为 gpt-6-luna（唯一） |
+| 输入价格 | 0.10 美元/百万 token | 0.10 美元/百万 token（不变） |
+
+三类问题的形状不变：predicate 返回 0–1 概率，choice 从给定选项里选并带各选项概率与置信度，score 按量表等级返回概率加权分。GA 的实质增量在工程面：400 问题上限让「一证据多判定」的批量分拣单请求可做完；提示缓存让固定证据（政策文本、商品目录、判定标准）跨请求复用时按十分之一计价。
+
+## 第二笔账：成本账——只按输入计价，缓存把复用场景打到一折
+
+Decisions 的计价只看输入 token（beta 期口径为无输出与缓存费用；GA 引入缓存后，缓存输入单独计 0.01 美元/百万）。算一笔典型账：客服分拣场景，每请求证据约 2,000 token（工单文本加固定判定标准，其中标准部分约 1,500 token 可缓存），每天 10 万请求。
+
+| 方案 | 每请求计价输入 | 日成本（10 万请求） |
+| --- | --- | --- |
+| Decisions 无缓存 | 2,000 token × 0.10 美元/百万 | 20.00 美元 |
+| Decisions 命中缓存（标准 1,500 token 走缓存价） | 500×0.10 + 1,500×0.01（每百万折算） | 约 6.50 美元 |
+| 结构化生成（Responses 路线） | 输入加输出 token 均计价，且需解析与重试 | 视模型档位，通常数倍于上 |
+
+估算口径说明：上表为按官方单价的线性折算，未含区域处理溢价与长上下文倍率；真实账单取决于证据长度与缓存命中率。结论的方向性很稳：判定类调用（分拣、审核、路由、质检打分）用生成式接口是双重浪费——为用不上的自由文本付输出费，还要为解析失败写重试。Decisions 把这两项都删掉了。
+
+<Callout type="warn">
+迁移的坑在校准不在接口：predicate 的概率与 choice 的置信度是模型估计，不是校准过的频率。上线前用自己的标注集测一遍阈值曲线（不同阈值下的误放与误拦），给低置信区间留人工或大模型兜底通道；不要把官方示例里的阈值直接搬进生产。模型仍只有 gpt-6-luna 一档，没有「用贵模型换准确率」的旋钮——准确率不够时，正确做法是拆问题与补证据，而不是等更大模型。
+</Callout>
+
+## 第三笔账：哪些调用该迁，哪些不该
+
+该迁的：答案空间有界且高频的判定——工单分拣与优先级、内容审核初筛、Agent 下一步路由（继续/重试/澄清）、图片质检（破损判定与程度分级）、实时语音会话中的意图判定（GPT-Live 集成）。
+
+不该迁的：需要解释文本的场景（判定理由要给人看的，用生成式接口生成理由、Decisions 只做分流）；答案空间开放的抽取任务；单次低频调用（迁移收益盖不过改造与校准成本）。
+
+最小可复用请求（官方形状：model + input + questions）：
+
+```bash
+curl https://api.openai.com/v1/decisions \
+  -H "Authorization: Bearer $OPENAI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-6-luna",
+    "input": "工单：包裹外箱压扁，内件屏幕有裂纹，要求退款。",
+    "questions": [
+      {"id": "damaged", "type": "predicate",
+       "text": "商品是否明显损坏？"},
+      {"id": "route", "type": "choice",
+       "text": "下一步动作？",
+       "options": ["continue", "retry", "clarify", "refund_review"]},
+      {"id": "severity", "type": "score",
+       "text": "损坏程度？",
+       "levels": ["none", "minor", "major", "destroyed"]}
+    ]
+  }'
+# 返回每题的类型化答案（probability / choice+probabilities / score）
+# 生产用法：按自测阈值分流，低置信样本进人工或大模型兜底队列
+```
+
+一句话收尾：Decisions GA 的意义是把「判定」从生成式接口的边角用法升级成独立原语——400 题上限与一折缓存价让批量分拣的账第一次算得过来；迁不迁的决定标准只有一条：你的答案空间是否真的有界。
