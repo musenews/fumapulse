@@ -1,0 +1,90 @@
+---
+title: "Magnitude 把 249GB 的 DeepSeek 塞进单张 5090：SSD 流式专家跑出 17 tok/s，但 5080 用户实测慢 Ollama 3 倍"
+description: "开源推理引擎 Magnitude（Apache 2.0，11 月 24 日重发、12 月初登顶 GitHub 月增榜）把 MoE 专家分三层存放：显存装共享层与最热专家、内存装次热层、NVMe SSD 装其余，逐 token 预测预取。作者口径下 249GB 的 DeepSeek V4.1 Flash 2-bit 文件在 RTX 5090 上解码 17 tok/s、48GB Mac mini 14 tok/s；但 GitHub issue #269 里 RTX 5080 用户同文件实测比 Ollama 慢 1.8–3 倍。本文算清它成立的缓存命中算术、选文件的避坑规则与不适用的边界。"
+date: "2026-12-04"
+category: "开源生态"
+tags: ["Magnitude", "本地推理", "MoE", "SSD流式", "DeepSeek V4.1 Flash", "GGUF", "Ollama"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/magnitudedev/magnitude"
+sourceName: "Magnitude GitHub 仓库 README 与 magnitude.dev 基准页（作者口径）；独立核查引 Aliteq 2026-11-25 复核与 GitHub issue #269"
+featured: false
+---
+
+11 月 24 日重发的开源推理引擎 Magnitude（Rust、Apache 2.0，桌面应用 + CLI + Docker 三种形态）在 12 月初登上 GitHub 月度星增榜前列（月增约 9.4k 星，总星数约 9.6k，第三方榜单口径）。它的一句话卖点是：**把模型摊到 GPU、内存和 SSD 三层上，让日常 Mac 和 PC 跑得动大模型**。这篇按三笔账拆：它为什么在算术上成立、作者数字与独立实测为什么对不上、以及什么机器该用它、什么机器别碰。
+
+## 第一笔账：三层缓存的算术——6/384 是全部秘密
+
+Magnitude 只对 MoE（混合专家）模型做 SSD 流式，原理是把专家当缓存管：
+
+| 层 | 装什么 | 延迟量级 |
+| --- | --- | --- |
+| GPU 显存 / 统一内存 | 共享层（注意力等）+ 最热专家 + 工作区 | 最快，决定解码能否立即开始 |
+| 系统内存 | 次热专家、待用状态、可复用缓存 | 主机到设备传输，通常远低于存储 |
+| NVMe SSD | 其余冷专家 | 存储带宽与随机读延迟主导 |
+
+成立的前提在模型结构里：以作者基准用的 DeepSeek V4.1 Flash 为例，552B 总参数、16B 激活（激活占比约 2.9%），384 个专家每 token 只用 6 个（约 1.56%）。也就是说，**每个 token 真正要读的权重只有一小撮**，引擎的任务就是预测下一 token 会用哪几个专家、提前把它们从 SSD 预取到内存再到显存。作者称 SSD 侧全程只读（「零闪存磨损」），读操作确实不像写那样消耗闪存寿命，这点成立。
+
+这套算术的上限由缓存命中率决定：有独立分析按 40 tok/s 反推，至多约 2.2% 的权重读取可以等 SSD，其余至少 97.8% 必须已在更快层级；作者报告的命中率 97–99% 使这组数字自洽。换句话说，**Magnitude 不是「用 SSD 当显存」，而是「用预测把 SSD 挡在关键路径之外」**——命中率掉下来，速度立刻塌。这也解释了它与 llama.cpp 的 `--n-cpu-moe` 的区别：后者把专家从显存挪到内存，模型一旦大过内存就撞墙；Magnitude 把墙推到 SSD，但代价是把成败押在预测命中上。
+
+## 第二笔账：作者数字 vs 独立实测——同一引擎，两个世界
+
+作者基准页口径（2-bit 量化、64K 上下文、推测解码开，11 月 25 日读取的快照；项目 0.3.4 版后作者称多机型再涨 33–88%，数字随版本漂移，引用须带日期）：
+
+| 机器 | Qwen 3.8 Flash Next（66GB 文件） | DeepSeek V4.1 Flash（249GB 文件） |
+| --- | --- | --- |
+| RTX 3060 12GB + 32GB 内存，PCIe 3.0 SSD | 17 tok/s | 4 tok/s |
+| RTX 3090 24GB + 64GB 内存，PCIe 4.0 SSD | 41–54 tok/s | 9.4–10 tok/s |
+| RTX 5090 32GB + 128GB 内存，PCIe 4.0 SSD | 92 tok/s | 17 tok/s |
+| Mac mini M5 Pro，48GB 统一内存 | 54–56 tok/s | 14 tok/s |
+
+两个反直觉点值得记：其一，**内存比 SSD 规格更重要**——5090 配 128GB 内存 + PCIe 4.0 盘跑 DeepSeek 17 tok/s，配 64GB 内存 + PCIe 5.0 盘只有 10 tok/s，内存翻倍让次热层装得下更多专家，命中率直接换速度。其二，249GB 文件在「显存 32GB + 内存 128GB = 160GB」的机器上仍有约 89GB 常驻 SSD，靠的纯粹是每 token 只碰 6 个专家。
+
+独立侧的声音完全不同：GitHub issue #269 中，RTX 5080 16GB 用户用同一 GGUF 文件实测解码 25.6 tok/s，Ollama（llama.cpp）同文件 79.5 tok/s——**Magnitude 慢 3.1 倍**，该用户区间表述为慢 1.8–3 倍。作者侧则宣称平均解码比 Ollama 快约 2.2 倍（Mac 与 DGX Spark 口径）。两边都可能是真的：内核按机器自动调优的引擎，命中率与带宽利用率对显卡型号、内存容量、量化格式都极敏感。结论只能是：**作者表是「这台机器上能到多少」的上限样本，不是你这台机器的保证**；装之前先跑它自带的硬件画像（`magnitude models recommend` 会按你的机器推荐可跑模型并预测速度），装之后用自己的工作负载复测，别拿作者表做采购决策。
+
+<Callout type="warn">
+选文件是最大的坑：作者基准用的是 249GB 的 IQ2_XXS（2-bit）文件；抓 501GB 的 4-bit 文件，SSD 流式读取量翻倍（约 2.01 倍），速度可能跌到 1 tok/s 以下。2-bit 的质量代价真实存在——它换来的是「跑得动」，不是「跑得和满血一样」。先拿小模型验证你的机器命中率，再决定要不要下 249GB。
+</Callout>
+
+## 第三笔账：边界与替代——什么时候不该用它
+
+官方与复核材料共同确认的不适用清单：
+
+- **稠密模型**：只有 MoE 能流式；稠密 70B 仍须完整装进显存+内存，Magnitude 帮不上。
+- **老显卡**：CUDA 需 Ampere（RTX 30 系 / A100）及更新；AMD 与 Intel 走 Vulkan，不用 ROCm。
+- **多卡**：一个模型只跑一张 GPU，不做多卡切分。
+- **小显存硬上大模型**：README 明说显存至少要装得下激活专家——3060 12GB 跑 DeepSeek 只有 4 tok/s 就是这条边界的实证。
+- **许可未完全收尾**：仓库根许可 Apache 2.0，但 issue #270 指出一个推理 crate 标注 UNLICENSED，11 月 25 日时仍 open——商用前先盯这个 issue 的关闭状态。
+- **预填充成本**：作者数字是解码速度，不含加载与长 prompt 预填充；Agent 场景每轮重读文件，预填充成本会反复出现，体感速度低于解码表。
+
+可直接复用的起步配置：
+
+```bash
+# macOS / Linux 安装 CLI（桌面应用走 magnitude.dev/download）
+curl -fsSL https://magnitude.dev/install.sh | sh
+
+# 先让引擎画像你的机器，再决定下哪个模型
+magnitude models recommend
+
+# 服务器形态：OpenAI 兼容端点在 127.0.0.1:10100
+magnitude serve
+```
+
+```yaml
+# docker-compose 片段：NVIDIA 容器走 Container Toolkit；Mac 上容器跑在 Linux 虚拟机里摸不到 Apple GPU，Mac 请用原生应用
+services:
+  magnitude:
+    image: magnitudedev/magnitude
+    restart: unless-stopped
+    ports: ["10100:10100"]
+    volumes: ["magnitude:/data"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+```
+
+算一笔替代账：若你的机器跑出来低于 1 tok/s，租卡验证更划算——11 月 25 日 Vast 快照口径 RTX 5090 典型约 $0.73/小时（最低 $0.39），三小时约 $2.19 就能把「我的负载在 5090 上到底多少 tok/s」测清楚，再决定买内存还是放弃本地路线。注意租机要选大内存 + NVMe 的机型，Magnitude 吃的是三层总和，不是单看显卡。
+
+## 结论
+
+Magnitude 的技术命题成立且算术自洽：MoE 每 token 只激活约 1.56% 的专家，三层缓存 + 预取让 249GB 模型在 160GB 快层内存的机器上跑出两位数的解码速度。它的问题不在原理，在**方差**：作者 17 tok/s 与 5080 用户「慢 Ollama 3 倍」同时存在，版本迭代一周内数字又涨 33–88%。正确用法是把它当「值得一试的免费引擎」：用 `magnitude models recommend` 测自己的机器、用 2-bit 文件起步、用自己的 Agent 负载复测预填充与解码；测出来快，就白捡一个本地大模型，测出来慢，卸载零成本。谁要是拿作者基准表直接承诺「你的 5080 能跑 552B」，谁就是在替方差背书。
