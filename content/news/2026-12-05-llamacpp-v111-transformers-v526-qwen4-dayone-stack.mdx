@@ -1,0 +1,70 @@
+---
+title: "Qwen4 开源当天推理栈就齐了：llama.cpp v1.1.1、Transformers v5.26.0、Ollama v0.40.21 同日跟进——三条本地跑通路径的成本与坑一次对清"
+description: "阿里 12 月 4 日开源 Qwen4-35B-A3B（350 亿总参数、30 亿激活、Apache 2.0）当天，本地推理三件套同日发版：llama.cpp v1.1.1 新增 Ergo、Qwen4 与 MiniCPM5 MoE 加载器，Transformers v5.26.0 落地 Qwen4 实现，Ollama v0.40.21 上架该模型。本文按 12 月 4 日 GitHub 发布记录拆三笔账：每条路径适合谁、量化与显存怎么算、以及「当天能跑」与「跑得稳」之间还差什么。"
+date: "2026-12-05"
+category: "开源生态"
+tags: ["Qwen4", "llama.cpp", "Transformers", "Ollama", "本地推理", "开源权重", "MoE"]
+readingTime: "6 分钟"
+sourceUrl: "https://www.cihangirbozdogan.com/tools"
+sourceName: "GitHub 发布记录汇总（2026-12-04 更新：llama.cpp v1.1.1、Transformers v5.26.0、Ollama v0.40.21 及各仓库 star 数）· 千问开源报道（2026-12-04：Qwen4-35B-A3B 权重上架魔搭与 Hugging Face，Apache 2.0）"
+featured: false
+---
+
+## 发生了什么：模型与运行时同一天到齐
+
+12 月 4 日，千问开源 Qwen4 系列首款中小尺寸模型 Qwen4-35B-A3B：混合专家架构，总参数 350 亿、单 token 激活 30 亿，原生多模态、百万上下文，权重同步上架魔搭社区与 Hugging Face，采用 Apache 2.0 协议。同一天，本地推理侧三个主流入口全部发版跟进：
+
+- **llama.cpp v1.1.1**（12 月 4 日）：最新标记版新增 Amazon Ergo、Qwen4 与 MiniCPM5 MoE 模型的加载器，本地用户可用同一套服务栈试新权重；仓库 star 数 137,212。
+- **Transformers v5.26.0**（12 月 4 日）：Qwen4 实现进入正式小版本，其稀疏注意力与门控层组合可走标准模型加载流程；仓库 star 数 169,613。
+- **Ollama v0.40.21**（12 月 4 日）：Qwen4-35B-A3B 可在 Ollama 内获取，紧接上一版对 MedGemma 2 的支持；仓库 star 数 189,059。
+
+<Callout title="口径说明">
+  上述版本号、发布日期与 star 数来自 12 月 4 日的 GitHub 发布记录汇总（见来源链接），为当日快照；Qwen4-35B-A3B 的参数与协议口径来自千问开源的当日公开报道。各运行时对 Qwen4 的支持深度（多模态输入、百万上下文的实际可用长度、MoE 路由效率）以各仓库发布说明为准，本文不把「有加载器」等同于「全功能跑满」。
+</Callout>
+
+## 三条路径怎么选
+
+| 路径 | 适合谁 | 上手成本 | 主要代价 |
+| --- | --- | --- | --- |
+| Ollama v0.40.21 | 只想一条命令拉起模型试效果的人 | 最低：拉取即跑 | 量化档位与参数可调范围有限，长上下文与多模态细节要看模型包说明 |
+| llama.cpp v1.1.1 | 要在 CPU/消费级 GPU 上精细控显存与速度的人 | 中：需选 GGUF 量化档、调上下文与批大小 | MoE 模型的专家权重仍占内存，量化档选错会直接掉质量 |
+| Transformers v5.26.0 | 要微调、评测或接进 Python 流水线的人 | 最高：自己管权重格式、精度与显存 | 350 亿总参数的权重体积与加载时间都要预先算账 |
+
+### 显存账：激活 30 亿不等于只装 30 亿
+
+MoE 的「激活参数」决定单 token 计算量，但全部专家权重仍需驻留内存或显存（除非运行时支持专家卸载/分页）。以 Q4 量化粗算，350 亿参数约需 20GB 量级存储空间，单卡消费级 GPU 往往要靠 CPU 卸载或更低量化档；选档时先看权重文件实际大小，再决定上下文长度，不要反过来。
+
+## 可复用的起步配置
+
+```bash
+# 路径一：Ollama 快速试跑（先确认本地 Ollama 已升级到 v0.40.21 或更新）
+ollama --version
+ollama pull qwen4:35b-a3b   # 模型标签以 Ollama 库当日上架名为准，拉取前先在库页核对
+ollama run qwen4:35b-a3b "用三句话解释 MoE 的激活参数是什么意思"
+
+# 路径二：llama.cpp（GGUF 权重需从模型页下载对应量化档）
+./llama-cli -m qwen4-35b-a3b-Q4_K_M.gguf -c 8192 -ngl 99 -p "你好"
+# -c 先从 8192 起步验证能跑通，再逐步加大上下文；-ngl 按显存余量调整
+
+# 路径三：Transformers（Python）
+python - <<'PY'
+from transformers import AutoModelForCausalLM, AutoTokenizer
+import torch
+mid = "Qwen/Qwen4-35B-A3B"  # 以 Hugging Face 模型页实际仓库名为准
+tok = AutoTokenizer.from_pretrained(mid)
+model = AutoModelForCausalLM.from_pretrained(mid, torch_dtype=torch.bfloat16, device_map="auto")
+print(model.config)
+PY
+```
+
+## 「当天能跑」之后还差什么
+
+### 三个要现场验证的点
+
+1. **多模态是否真通**：Qwen4-35B-A3B 宣称原生多模态，但各运行时首日支持常先通文本路径；图片输入要逐个入口实测，不要默认三家一致。
+2. **百万上下文的可用长度**：架构支持与单机能跑满是两回事，KV 缓存随上下文线性增长，先用短上下文验证正确性，再阶梯加长。
+3. **MoE 路由与量化叠加的掉点**：低量化档对专家权重的损伤可能比稠密模型更明显，正式使用前用自己的任务集做一轮对照评测。
+
+<Callout title="一句话结论">
+  12 月 4 日的真正新闻不是单个模型，而是开源模型发布与主流本地运行时同日对齐已成常态：试效果走 Ollama、控成本走 llama.cpp、做工程走 Transformers，三条路径的选型账先算显存、再算功能。
+</Callout>

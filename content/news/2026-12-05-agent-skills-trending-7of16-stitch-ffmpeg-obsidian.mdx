@@ -1,0 +1,63 @@
+---
+title: "社区热议：GitHub 趋势榜被 Agent 技能包占了近一半——本周 16 个上榜仓库里 7 个是技能包，Google 与 Obsidian 都亲自下场写「说明书」"
+description: "12 月 4 日的 GitHub 周趋势榜出现结构性变化：16 个上榜仓库中 7 个不是应用、库或模型，而是给编码 Agent 用的技能包与 MCP 服务器。本文按当日榜单数据拆四笔账：stitch-skills、ffmpeg-skill、obsidian-skills、last30days 各自解决什么问题、周增 star 数多少、厂商亲自写技能包意味着什么，以及安装前必须先读哪几行。"
+date: "2026-12-05"
+category: "开源生态"
+tags: ["社区热议", "Agent Skills", "GitHub Trending", "MCP", "Claude Code", "Codex", "开源生态"]
+readingTime: "6 分钟"
+sourceUrl: "https://medium.com/@saroyan.zorayr/agent-skills-are-eating-github-trending-b275a3d43411"
+sourceName: "社区热议（GitHub Trending 周榜 2026-12-04 读数：16 个上榜仓库中 7 个为技能包/MCP 服务器，各仓库 star 与周增数据同日采集）"
+featured: false
+---
+
+## 发生了什么：榜单的物种变了
+
+打开 12 月 4 日的 GitHub 周趋势榜，16 个上榜仓库里有 7 个既不是应用、也不是库、更不是模型，而是**技能包（skill packs）与 MCP 服务器**：一堆指令文件加少量工具，塞进编码 Agent 后，它就「学会」做某件具体的事。
+
+一个技能通常就是一个目录加一份 `SKILL.md`：写明什么时候该用、一步步怎么做，有时附几个脚本。Agent 读描述判断是否适用，再加载其余内容。同一份技能可在 Claude Code、Codex、Cursor、Copilot 等多个 Agent 间通用——这种可移植性正是它传播快的原因：写一次，吃到所有 Agent 的用户。
+
+<Callout title="口径说明">
+  本文 star 数、周增数与「7/16」占比来自 2026 年 12 月 4 日对 GitHub Trending（日榜与周榜）的同日读数，属社区热度口径，非官方统计；仓库功能描述以各仓库公开说明为准。
+</Callout>
+
+## 四个代表作：各自在卖什么「手艺」
+
+| 技能包 | 维护方 | star / 周增（12 月 4 日读数） | 协议 | 它让 Agent 学会什么 |
+| --- | --- | --- | --- | --- |
+| stitch-skills | Google Labs（官方） | 16.2k / +2,852 | Apache-2.0 | 驱动 Google Stitch 生成设计、维护设计系统，导出 React / React Native / Remotion / shadcn 代码（需 Stitch API key）；共 16 个技能、3 个插件 |
+| ffmpeg-skill | 社区（kajisho5） | 14.1k / +2,577 | MIT | 41 个 FFmpeg 工具加 MCP 服务器，一条 `npx ffmpeg-skill setup` 装好（含 FFmpeg 本体）；用自然语言剪辑、转画幅、拼接、加音频、查响度 |
+| obsidian-skills | Obsidian（官方） | 56.1k / +2,175 | MIT | 7 个官方技能：Obsidian 风格 Markdown、Bases、JSON Canvas、Obsidian CLI 与无头同步，让 Agent 写出的笔记文件真正能正确渲染 |
+| last30days | 社区（mvanhorn） | 80.4k / +4,623 | MIT | 给一个话题，横扫 Reddit、X、YouTube、TikTok、Hacker News、Polymarket 等十余个来源，产出近 30 天综述；3 月曾登顶趋势榜，本周第二波回归，周增为所有 Agent 类仓库最高 |
+
+头部存量同样在涨：技能框架 obra/superpowers 约 332k star，本周单日再增约 900 个，且没有发新版——涨的是「技能」这个物种本身的势能。
+
+## 为什么是现在：三条结构性原因
+
+### 1. 写技能的成本极低
+
+一个好技能就是一页指令加一个脚本：不用做 SDK、不用托管服务器。供给侧几乎零门槛，任何人都能把自己反复查的 FFmpeg 参数、某格式的冷门语法打包发布。
+
+### 2. 一次编写、处处运行
+
+同一份 `SKILL.md` 格式被多个 Agent 认领，作者一次发布就触达所有 Agent 的用户群，分发效率远高于为单个工具写插件。
+
+### 3. 厂商开始亲自写「说明书」
+
+Google 与 Obsidian 的下场是信号：与其等社区猜自己的产品怎么用，不如官方发布「如何正确使用我」的技能包。stitch-skills 的看点不在代码导出，而在厂商把产品 know-how 以技能而非 SDK 的形式交付——预计更多产品会跟进。
+
+## 安装前的安全清单
+
+技能本质上是「Agent 会照做的指令 + 可能会运行的脚本」，安装等于授权。动手前至少过一遍：
+
+```bash
+# 1. 先读技能本体，再决定装不装
+cat SKILL.md          # 看触发条件与步骤是否与你的任务匹配
+ls scripts/           # 有脚本的，逐个打开看它要执行什么
+
+# 2. 核对来源与协议：优先官方仓库，确认 LICENSE 允许你的用途
+# 3. 先在可丢弃的项目里试跑，确认行为符合预期再进主力仓库
+```
+
+<Callout title="一句话结论">
+  趋势榜 7/16 被技能包占据说明 Agent 生态的竞争焦点正从「模型多聪明」转向「谁把手艺打包得更好」；对使用者而言，红利是现成的专家流程，风险是把未审查的指令与脚本直接喂给有文件与终端权限的 Agent——先读 SKILL.md，再谈安装。
+</Callout>
