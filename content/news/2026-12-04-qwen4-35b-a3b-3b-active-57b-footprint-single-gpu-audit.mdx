@@ -1,0 +1,62 @@
+---
+title: "Qwen4-35B-A3B 今早开源：每 token 只激活 3B、Apache 2.0——但「35B」之外还有 22B 嵌入参数，单卡部署的显存账要按 57B 算"
+description: "阿里千问 12 月 4 日上午开源 Qwen4-35B-A3B：原生多模态、原生 1,048,576 上下文、权重已上 Hugging Face 与魔搭（Apache 2.0）。本文按官方模型卡拆三笔账：35B 主干 + 20B n-gram 嵌入 + 2B MTP 的真实显存占用（BF16 约 114GB、INT4 约 28.5GB）、混合线性/稀疏注意力与 256 专家的架构账、以及 reasoning_effort 四档与采样参数这套可直接抄的部署配置。"
+date: "2026-12-04"
+category: "基础模型"
+tags: ["Qwen4-35B-A3B", "阿里千问", "开源权重", "MoE", "Apache 2.0", "端侧部署", "vLLM"]
+readingTime: "7 分钟"
+sourceUrl: "https://huggingface.co/Qwen/Qwen4-35B-A3B"
+sourceName: "Qwen/Qwen4-35B-A3B Hugging Face 官方模型卡（2026-12-04）· IT之家 2026-12-04 10:22 开源报道"
+featured: true
+---
+
+12 月 4 日上午，阿里千问开源 Qwen4-35B-A3B，权重同步上架 Hugging Face 与魔搭社区，Apache 2.0 协议（免费下载、部署、商用）。官方定位：Qwen4 新架构的开源线首发，原生多模态（带视觉编码器），原生上下文 1,048,576 token，每次推理仅激活 3B。厂商称其部分能力可媲美千亿参数级的 Qwen3.8-Flash，并在大多数评测中超过同等规模的 Inkling2 Mini 与稠密模型 Qwen3.8-27B——这组对比是厂商口径，模型卡的基准表以图片形式呈现、部分分数引自 Artificial Analysis 与 Mercor 榜单，本文未独立复测。下面三笔账全部来自模型卡的硬规格。
+
+## 第一笔账：显存——「35B」是主干，硬盘上躺的是 57B
+
+模型卡的参数构成写得很清楚：**35B 主干（激活 3B）+ 20B n-gram 嵌入 + 2B MTP**。n-gram 嵌入（1000 万个 bigram/trigram 词条、第 2 层注入）不增加每 token 的计算量——查表只碰命中的行——但它实打实占显存。按 57B 总参数算权重占用：
+
+| 精度 | 权重占用（57B） | 单卡可行性 |
+| --- | --- | --- |
+| BF16 | ≈114 GB | 双卡起步（2×80GB） |
+| INT8 / FP8 | ≈57 GB | 单张 80GB 卡，余量给 KV |
+| INT4 | ≈28.5 GB | 32GB 卡（RTX 5090）勉强，KV 需控长 |
+| INT4（仅主干 35B 口径） | ≈17.5 GB | 24GB 卡可放权重，但嵌入表仍要占位 |
+
+厂商称「量化版本可直接跑在单张显卡上」——按上表，这句话在 32GB 级显卡上成立（INT4 权重 28.5GB + 短上下文 KV），在 24GB 的 RTX 4090 上则需要把嵌入表部分卸载到内存或进一步压量化，1M 上下文的 KV 在任何单卡上都放不下，必须按实际上下文长度截断。**做端侧部署预算时按 57B 算显存、按 3B 算速度**，两个数字不能混用。速度侧的账对用户友好：每 token 只激活 3B（256 个专家中 8 个路由 + 1 个共享），解码计算量接近 3B 稠密模型，这正是它敢打「实时高并发线上服务」的原因。
+
+<Callout type="warn">
+分词器部署有个真实坑：官方 Qwen4 Tokenizer 参考实现依赖 tiktoken 且需要 trust_remote_code=True；仓库里 tokenizer-compat/ 的 Jinja 模板只是兼容层，官方明说它产生的 token ID 与参考实现可能不同。生产部署请用参考实现并锁定版本，混用两套分词会让缓存命中与计费口径全部错位。
+</Callout>
+
+## 第二笔账：架构——40 层里 30 层是线性注意力
+
+Qwen4 架构是混合注意力：40 层按「3 层 Gated DeltaNet（线性注意力）→ 1 层 Qwen Sparse Attention（稀疏注意力）」重复 10 组，每层后接 MoE。线性注意力层的 KV 占用不随序列长度线性增长，稀疏注意力层用索引器（MQA，4 个查询头 + 1 个共享键头）只 attend 512 个块 / 2048 token 的预算——这就是 1M 原生上下文在显存上可行的原因：真正按全注意力存 KV 的只有 10 层。加上 4 分支 Gated Residual（瓶颈秩 256）与 1 层多步训练的 MTP（多 token 预测），整套设计的目标在模型卡里写得很直白：长序列下缓存占用大幅下降、推理更快，且 n-gram 嵌入「不增加额外计算与显存带宽开销」地提升质量——最后这句对带宽的说法要打个问号：嵌入查表不碰全表，但命中的行仍要从显存读出，长上下文高并发下这部分带宽开销需要实测。
+
+## 第三笔账：可直接抄的部署配置
+
+模型卡给的配置足够具体，照抄即可起步：
+
+```bash
+# vLLM 起服务（官方推荐引擎：vLLM / SGLang / TokenSpeed；本地可用 llama.cpp / ollama）
+vllm serve Qwen/Qwen4-35B-A3B \
+  --max-model-len 262144 \
+  --gpu-memory-utilization 0.92
+```
+
+```python
+# 官方推荐采样参数（思考 / 非思考两套）
+THINKING = dict(temperature=1.0, top_p=0.95, top_k=20, min_p=0.0,
+                presence_penalty=0.0, repetition_penalty=1.0)
+NON_THINKING = dict(temperature=0.7, top_p=0.80, top_k=20, min_p=0.0,
+                    presence_penalty=1.5, repetition_penalty=1.0)
+
+extra = {"chat_template_kwargs": {
+    "preserve_thinking": True,       # 默认开启，保留思考内容
+    "reasoning_effort": "high",      # xhigh / high / low / off 四档
+}}
+```
+
+三个官方明示的调优要点值得直接采用：其一，**reasoning_effort 四档**（xhigh 攻质量、high 默认、low 求快、off 关思考，等价于旧 enable_thinking=False），但官方提醒多轮智能体任务里调低档位未必省总时间——失败重试会吃掉省下的 token；其二，**输出长度要给足**：1M 上下文内建议思考内容上限 262,144 token、最终回答 131,072 token，截断思考是长任务翻车的常见原因；其三，长视频理解要把 video_preprocessor_config 的 longest_edge 调到 469,762,048（约 224k 视频 token），默认保守配置会把小时级视频压得太糊。Qwen Cloud 官方 API（模型名 qwen4-35b-a3b）标注「即将上线」，不想自托管的可以等 API；自托管路线今天就能跑。
+
+选型结论：**Qwen4-35B-A3B 是今天就能下载的 Apache 2.0 权重**（与同日只有 API 的 M4 形成对照）——3B 激活量决定了它适合高并发与端侧，57B 的真实体积决定了单卡部署要从 32GB 级显卡起步算。厂商「媲美千亿级 Flash」的说法等第三方榜单复测后再下结论；现在能确认的硬事实是架构规格、1M 原生上下文与完整的官方部署配置。
