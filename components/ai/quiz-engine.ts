@@ -100,7 +100,7 @@ return (2 * hit) / (a.size + b.size);
 * 选项映射专用相似度：多重集二元组（II 与 III 可区分），
 * 精确相等优先，其次按相似度、再按长度差决胜。
 */
-function optionMatchScore(pasted: string, correct: string): number {
+export function optionMatchScore(pasted: string, correct: string): number {
 const p = normalizeText(pasted);
 const c = normalizeText(correct);
 if (!p || !c) return 0;

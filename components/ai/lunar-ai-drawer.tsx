@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { onOpenLunarAI } from './lunar-ai-bus';
-import { type BankQuestion, type QuizAnswer, QuizEngine, splitPastes } from './quiz-engine';
+import { type BankQuestion, type QuizAnswer, QuizEngine, optionMatchScore, splitPastes } from './quiz-engine';
 import { MiniMascot } from './mini-mascot';
 import { MarkdownLite } from './markdown-lite';
 import {
@@ -331,8 +331,7 @@ ${candText}
       const textMismatch =
         aiText.length > 0 &&
         local.answerText.length > 0 &&
-        aiText.replace(/[\s，。；：、？！,.!?;:()（）]/g, '') !==
-          local.answerText.replace(/[\s，。；：、？！,.!?;:()（）]/g, '');
+        optionMatchScore(aiText, local.answerText) < 0.85;
       return {
         ...local,
         uncertain: local.uncertain || textMismatch,
