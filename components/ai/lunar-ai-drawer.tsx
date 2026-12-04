@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { onOpenLunarAI } from './lunar-ai-bus';
-import { type BankQuestion, type QuizAnswer, QuizEngine } from './quiz-engine';
+import { type BankQuestion, type QuizAnswer, QuizEngine, splitPastes } from './quiz-engine';
 import { MiniMascot } from './mini-mascot';
 import { MarkdownLite } from './markdown-lite';
 import {
@@ -63,6 +63,7 @@ interface QuizChatMessage {
   role: 'user' | 'assistant';
   text?: string;
   answers?: QuizAnswer[];
+  pending?: boolean;
 }
 
 function QuizAnswerView({ result, index, total }: { result: QuizAnswer; index: number; total: number }) {
@@ -94,6 +95,11 @@ function QuizAnswerView({ result, index, total }: { result: QuizAnswer; index: n
             className="border border-lp-orange px-1 font-mono text-[10px] leading-none font-semibold text-lp-orange"
           >
             ?
+          </span>
+        )}
+        {result.viaAI && (
+          <span className="border border-lp-line px-1 font-mono text-[10px] leading-none text-lp-ink-2">
+            AI
           </span>
         )}
       </div>
@@ -200,6 +206,7 @@ export function LunarAIDrawer() {
   const [quizMessages, setQuizMessages] = useState<QuizChatMessage[]>([]);
   const [bankState, setBankState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [bankCount, setBankCount] = useState(0);
+  const [quizBusy, setQuizBusy] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const quizEngineRef = useRef<QuizEngine | null>(null);
@@ -240,23 +247,138 @@ export function LunarAIDrawer() {
     window.setTimeout(() => textareaRef.current?.focus(), 80);
   }, [loadBank]);
 
-  const sendQuiz = useCallback(() => {
+  // AI 判定：本地只做知识库检索（捞候选题），最终答案由 AI 给出
+  const aiAnswerOne = useCallback(async (part: string): Promise<QuizAnswer> => {
+    const engine = quizEngineRef.current;
+    if (!engine) {
+      return { found: false, answer: '', answerText: '', uncertain: true, matched: null, score: 0 };
+    }
+    const localFallback = () => engine.answerOne(part);
+    const cands = engine.candidates(part, 8);
+    if (cands.length === 0) return localFallback();
+
+    const candText = cands
+      .map((c, i) => {
+        const q = c.question;
+        const opts = q.o.map((o, j) => `${String.fromCharCode(65 + j)}. ${o}`).join('  ');
+        return `【候选${i + 1}】题干：${q.s}\n选项：${opts || '（判断题，无选项）'}\n题库答案：${q.a}`;
+      })
+      .join('\n\n');
+
+    const prompt = `你是题库答题助手。用户粘贴了一道考试题，粘贴文本可能带题号、st_编号、题型标记、水印、员工号、姓名，选项可能没有字母、顺序可能与题库不同、可能缺少最后一个选项，文字也可能有少量错别字或粘连。
+
+【用户粘贴】
+${part}
+
+【题库检索到的候选题】
+${candText}
+
+请找出与用户粘贴是同一道题的候选，并给出答案：
+- letter 按用户粘贴文本中选项的出现顺序定（第一个出现的选项是 A，依此类推）；粘贴里找不到正确选项时用题库答案字母；判断题 letter 填「正确」或「错误」；多选题填多个字母连写。
+- text 填正确选项的文字（判断题填空字符串）。
+- 如果没有任何候选与粘贴题目是同一道题，index 填 0。
+
+只输出一个 JSON 对象，不要输出任何其他文字：{"index":候选编号,"letter":"答案字母","text":"正确选项文字"}`;
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'gemini-3.5-flash-lite',
+          messages: [{ role: 'user', text: prompt }],
+        }),
+      });
+      if (!res.ok || !res.body) return localFallback();
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let full = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+          try {
+            const ev = JSON.parse(jsonStr) as { type: string; text?: string };
+            if (ev.type === 'delta' && ev.text) full += ev.text;
+          } catch {
+            // ignore malformed SSE chunk
+          }
+        }
+      }
+      const jsonMatch = full.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) return localFallback();
+      const parsed = JSON.parse(jsonMatch[0]) as {
+        index?: number;
+        letter?: string;
+        text?: string;
+      };
+      const idx = typeof parsed.index === 'number' ? parsed.index : 0;
+      if (idx < 1 || idx > cands.length) return localFallback();
+      const chosen = cands[idx - 1];
+      const q = chosen.question;
+      const isJudgment = q.a === '正确' || q.a === '错误';
+      const bankText = isJudgment
+        ? ''
+        : q.a
+            .replace(/[^A-J]/g, '')
+            .split('')
+            .map((ch) => q.o[ch.charCodeAt(0) - 65] ?? '')
+            .filter(Boolean)
+            .join('；');
+      const letter = (parsed.letter ?? '').trim().toUpperCase();
+      const validLetter = isJudgment
+        ? letter === '正确' || letter === '错误'
+        : /^[A-J]+$/.test(letter);
+      return {
+        found: true,
+        answer: validLetter ? letter : q.a,
+        answerText: (parsed.text ?? '').trim() || bankText,
+        uncertain: !validLetter,
+        matched: q,
+        score: chosen.score,
+        viaAI: true,
+      };
+    } catch {
+      return localFallback();
+    }
+  }, []);
+
+  const sendQuiz = useCallback(async () => {
     const text = input.trim();
-    if (!text) return;
+    if (!text || quizBusy) return;
     const engine = quizEngineRef.current;
     if (!engine) {
       void loadBank();
       flashToast('本地数据还在加载，稍等一下再发');
       return;
     }
-    const answers = engine.answerPaste(text);
+    const parts = splitPastes(text);
+    if (parts.length === 0) return;
+    const assistantId = `qa_${Date.now() + 1}`;
     setQuizMessages((prev) => [
       ...prev,
       { id: `qu_${Date.now()}`, role: 'user', text },
-      { id: `qa_${Date.now() + 1}`, role: 'assistant', answers },
+      { id: assistantId, role: 'assistant', pending: true },
     ]);
     setInput('');
-  }, [input, loadBank, flashToast]);
+    setQuizBusy(true);
+    try {
+      const answers = await Promise.all(parts.map((part) => aiAnswerOne(part)));
+      setQuizMessages((prev) =>
+        prev.map((m) => (m.id === assistantId ? { ...m, answers, pending: false } : m)),
+      );
+    } finally {
+      setQuizBusy(false);
+    }
+  }, [input, quizBusy, loadBank, flashToast, aiAnswerOne]);
 
   useEffect(() => {
     return onOpenLunarAI((payload) => {
@@ -651,7 +773,7 @@ export function LunarAIDrawer() {
             <>
               <span className="text-lp-ink-2">
                 {bankState === 'ready'
-                  ? `本地匹配 · ${bankCount.toLocaleString()} 题 · 只回答案`
+                  ? `题库检索 + AI 判定 · ${bankCount.toLocaleString()} 题`
                   : bankState === 'error'
                     ? '本地数据加载失败'
                     : '本地数据加载中...'}
@@ -697,7 +819,7 @@ export function LunarAIDrawer() {
                   <p className="mt-2 text-sm leading-relaxed text-lp-ink">
                     把题目粘贴进来，我只回答案 :D
                     <br />
-                    带题号、水印、员工号、名字都没关系，我会先清洗再匹配；选项顺序被打乱也会按选项文字换算字母。一次粘多道题也可以。
+                    带题号、编号、水印、员工号都没关系，选项没字母、顺序打乱、缺最后一个也行，我从题库里检索后用 AI 判定。一次粘多道题也可以。
                   </p>
                   <p className="mt-2 font-mono text-[11px] text-lp-ink-2">
                     {bankState === 'ready'
@@ -721,9 +843,16 @@ export function LunarAIDrawer() {
                   <div key={m.id} className="flex flex-col items-start gap-1">
                     <span className="font-mono text-[10px] text-lp-ink-2">LUNAR_MATE · 题库速查</span>
                     <div className="w-full space-y-2.5 border border-lp-line bg-lp-paper-2/75 px-3.5 py-2.5">
-                      {(m.answers ?? []).map((r, i) => (
-                        <QuizAnswerView key={i} result={r} index={i} total={m.answers?.length ?? 1} />
-                      ))}
+                      {m.pending ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-xs text-lp-ink-2">
+                          <span>AI 判定中</span>
+                          <span className="inline-block h-3.5 w-2 animate-lp-caret bg-lp-orange" />
+                        </span>
+                      ) : (
+                        (m.answers ?? []).map((r, i) => (
+                          <QuizAnswerView key={i} result={r} index={i} total={m.answers?.length ?? 1} />
+                        ))
+                      )}
                     </div>
                   </div>
                 ),
@@ -917,7 +1046,7 @@ export function LunarAIDrawer() {
               onPaste={handlePaste}
               placeholder={
                 mode === 'quiz'
-                  ? '粘贴题目，回车出答案（带题号/水印/员工号也没关系）...'
+                  ? '粘贴题目，AI 直接答（带编号/水印/员工号也没关系）...'
                   : '输入问题，点击左侧回形针传文件，或 Ctrl+V 粘贴截图...'
               }
               className="max-h-32 min-h-10 flex-1 resize-none border border-lp-line-strong bg-lp-paper px-3 py-2 text-sm text-lp-ink outline-none placeholder:text-lp-ink-2/70 focus:border-lp-orange"
@@ -926,8 +1055,8 @@ export function LunarAIDrawer() {
             {mode === 'quiz' ? (
               <button
                 type="button"
-                onClick={sendQuiz}
-                disabled={!input.trim() || bankState === 'loading'}
+                onClick={() => void sendQuiz()}
+                disabled={!input.trim() || bankState === 'loading' || quizBusy}
                 className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 border border-lp-line-strong bg-lp-yellow px-3.5 font-mono text-xs font-semibold text-lp-on-yellow transition-none hover:bg-lp-ink hover:text-lp-paper disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ListChecks className="size-3.5" />

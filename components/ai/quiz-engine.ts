@@ -1,10 +1,16 @@
 /**
 * 题库速查匹配引擎（纯本地运行）。
 *
-* 用户粘贴的题目可能带序号、水印文字、员工号、姓名、分数/题型标记，
-* 选项顺序也可能被打乱。流程：清洗 -> 解析题干/选项 -> 精确匹配 ->
-* 模糊匹配（数字与否定词差异重罚）-> 变体用选项消歧 -> 答案字母按
-* 粘贴选项顺序换算。只输出答案，不做任何生成式猜测。
+* 真实粘贴格式千奇百怪，引擎按以下顺序处理：
+* 1. 清洗干扰：题号（带或不带标点）、st_ 题目编号、题型标记、水印短语、
+* 员工号类长数字串、分数标记。
+* 2. 切分多题：按行首题号 / st_ 编号切分。
+* 3. 解析单题：支持带 A/B/C/D 字母的选项，也支持无字母选项（考试系统
+* 常见：选项只是空格/换行分隔的文字，甚至粘连在一起、缺最后一个）。
+* 4. 匹配：先归一化精确匹配题干，再模糊匹配（数字与否定词差异重罚）；
+* 变体题用选项消歧。无字母时用「题库选项在粘贴文本中的出现位置」
+* 判定选项顺序并换算答案字母。
+* 5. 把握不大时返回候选列表，供上层交给 AI 做最后判定。
 */
 
 export interface BankQuestion {
@@ -26,6 +32,13 @@ uncertain: boolean;
 /** 命中的题库原题（供「原题核对」展开） */
 matched: BankQuestion | null;
 /** 匹配分数 0-1 */
+score: number;
+/** 是否经 AI 兜底判定 */
+viaAI?: boolean;
+}
+
+export interface QuizCandidate {
+question: BankQuestion;
 score: number;
 }
 
@@ -108,8 +121,8 @@ return out;
 }
 
 /**
-* 清洗粘贴文本中的干扰：序号、水印短语、员工号类长数字串、分数/题型标记。
-* 数字清洗只动 6 位以上纯数字串与日期样式，避免误删题干里的数值。
+* 清洗粘贴文本中的干扰。数字清洗只动 6 位以上纯数字串与日期样式，
+* 避免误删题干里的数值；st_ 编号与题型标记一并去掉。
 */
 export function cleanPaste(raw: string): string {
 let s = toHalfWidth(raw);
@@ -117,9 +130,11 @@ for (const p of WATERMARK_PHRASES) {
 s = s.split(p).join(' ');
 }
 s = s
+.replace(/\bst_[A-Za-z0-9]+\b/gi, ' ')
 .replace(/20\d{2}[-/年]\d{1,2}[-/月]\d{1,2}日?/g, ' ')
 .replace(/(?<!\d)\d{6,}(?!\d)/g, ' ')
 .replace(/[\]]/g, ' ')
+.replace(/(^|\s)(单选题|多选题|判断题|单选|多选)(?=\s|$)/g, ' ')
 .replace(/[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]/g, ' ')
 .replace(/共\s*\d+\s*题/g, ' ')
 .replace(/第\s*\d+\s*页/g, ' ');
@@ -132,14 +147,35 @@ return line
 .replace(/^\s*[\]]\s*/, '')
 .replace(/^\s*\(\s*\d+\s*\)\s*/, '')
 .replace(/^\s*(?:Q|No\.?)\s*\d+\s*[.、:：]?\s*/i, '')
-.replace(/^\s*\d+\s*[.、:：]\s*/, '');
+.replace(/^\s*\d+\s*[.、:：]\s*/, '')
+.replace(/^\s*\d{1,3}\s+/, '');
 }
 
 const OPTION_MARKER = /(?:^|[\s\n])([A-J])\s*[.、)）:：]/g;
 
 interface ParsedPaste {
 stem: string;
+/** 带字母标记时解析出的选项（按粘贴顺序）；无字母时为空 */
 options: string[];
+/** 清洗后的全文（无字母时用它定位题库选项出现位置） */
+fullText: string;
+lettered: boolean;
+}
+
+/** 无字母格式下定位题干结束位置：含空的句子结束处，或第一个句号/问号。 */
+function findStemEnd(text: string): number {
+const blank = /[（(]\s*[）)]/.exec(text);
+if (blank) {
+const after = text.slice(blank.index + blank[0].length);
+const punct = /[。？?！!]/.exec(after);
+if (punct && punct.index <= 20) {
+return blank.index + blank[0].length + punct.index + 1;
+}
+return blank.index + blank[0].length;
+}
+const punct = /[。？?！!]/.exec(text);
+if (punct) return punct.index + 1;
+return text.length;
 }
 
 function parseOne(raw: string): ParsedPaste {
@@ -159,40 +195,68 @@ seq.push(mk);
 expect = String.fromCharCode(expect.charCodeAt(0) + 1);
 }
 }
-if (seq.length < 2) {
-return { stem: stripSerial(cleaned).trim(), options: []};
-}
+if (seq.length >= 2) {
 const stem = stripSerial(cleaned.slice(0, seq[0].index)).trim();
 const options = seq.map((mk, i) => {
 const from = mk.end;
 const to = i + 1 < seq.length? seq[i + 1].index: cleaned.length;
 return cleaned.slice(from, to).trim();
 });
-return { stem, options};
+return { stem, options, fullText: cleaned, lettered: true};
+}
+// 无字母选项：题干取到句末，选项靠题库选项在全文中的出现位置判定
+const noSerial = stripSerial(cleaned.replace(/^\s*\n+/, '')).trim();
+const stemEnd = findStemEnd(noSerial);
+const stem = noSerial.slice(0, stemEnd).trim();
+return { stem, options: [], fullText: noSerial, lettered: false};
 }
 
-/** 把一次粘贴拆成多道题：按行首序号切分，无序号时按空行+选项块切分。 */
+/** 把一次粘贴拆成多道题：按行首题号（可带 st_ 编号）切分。 */
 export function splitPastes(raw: string): string[] {
 const text = raw.replace(/\r\n/g, '\n').trim();
 if (!text) return [];
+const boundaryRe = /(?:^|\n)\s*\d{1,3}\s+(?:st_[A-Za-z0-9]+\s+)?(?=[^\d\s])/g;
+const starts: number[] = [];
+let m: RegExpExecArray | null;
+while ((m = boundaryRe.exec(text))) {
+starts.push(m.index + (text[m.index] === '\n'? 1: 0));
+}
+// st_ 编号本身也是可靠的切分锚点（题号可能缺失）
+const codeRe = /st_[A-Za-z0-9]+/g;
+const codeStarts: number[] = [];
+while ((m = codeRe.exec(text))) {
+const lineStart = text.lastIndexOf('\n', m.index) + 1;
+codeStarts.push(lineStart);
+}
+const allStarts = [...new Set([...starts,...codeStarts])].sort((a, b) => a - b);
+if (allStarts.length >= 2) {
+const parts: string[] = [];
+for (let i = 0; i < allStarts.length; i++) {
+const from = allStarts[i];
+const to = i + 1 < allStarts.length? allStarts[i + 1]: text.length;
+const part = text.slice(from, to).trim();
+if (part) parts.push(part);
+}
+if (parts.length >= 2) return parts;
+}
 const serialRe = /^\s*(?:第\s*\d+\s*题|\d+\s*[.、:：]|[\]]|\(\s*\d+\s*\))/;
 const lines = text.split('\n');
-const starts: number[] = [];
+const lineStarts: number[] = [];
 lines.forEach((line, i) => {
-if (serialRe.test(line)) starts.push(i);
+if (serialRe.test(line)) lineStarts.push(i);
 });
-if (starts.length >= 2) {
+if (lineStarts.length >= 2) {
 const parts: string[] = [];
-for (let i = 0; i < starts.length; i++) {
-const from = starts[i];
-const to = i + 1 < starts.length? starts[i + 1]: lines.length;
+for (let i = 0; i < lineStarts.length; i++) {
+const from = lineStarts[i];
+const to = i + 1 < lineStarts.length? lineStarts[i + 1]: lines.length;
 const part = lines.slice(from, to).join('\n').trim();
 if (part) parts.push(part);
 }
 return parts;
 }
 const blocks = text.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
-if (blocks.length >= 2 && blocks.every((b) => /[A-D]\s*[.、)）]/.test(b) || b.length > 8)) {
+if (blocks.length >= 2) {
 const withOptions = blocks.filter((b) => /[A-D]\s*[.、)）]/.test(b));
 if (withOptions.length >= 2) return blocks;
 }
@@ -226,7 +290,8 @@ get size(): number {
 return this.indexed.length;
 }
 
-private optionScore(pasted: string[], item: IndexedQuestion): number {
+/** 带字母粘贴：粘贴选项与题库选项的相似度。 */
+private letteredOptionScore(pasted: string[], item: IndexedQuestion): number {
 if (pasted.length === 0 || item.optGrams.length === 0) return 0;
 let sum = 0;
 for (const p of pasted) {
@@ -238,8 +303,33 @@ sum += best;
 return sum / pasted.length;
 }
 
+/**
+* 无字母粘贴：题库每个选项在粘贴全文中的出现位置（归一化子串或高相似）。
+* 返回每个题库选项的位置（-1 为未出现），用于选项分与字母换算。
+*/
+private optionPositions(fullNorm: string, item: IndexedQuestion): number[] {
+return item.optNorms.map((optNorm, i) => {
+if (!optNorm) return -1;
+const idx = fullNorm.indexOf(optNorm);
+if (idx >= 0) return idx;
+// 粘贴可能有错字/截断：用 bigram 覆盖率兜底
+const og = item.optGrams[i];
+if (og.size === 0) return -1;
+let hit = 0;
+for (const g of og) if (fullNorm.includes(g)) hit++;
+return hit / og.size >= 0.8? fullNorm.length: -1;
+});
+}
+
+private optionScore(parsed: ParsedPaste, item: IndexedQuestion): number {
+if (item.optGrams.length === 0) return 0;
+if (parsed.lettered) return this.letteredOptionScore(parsed.options, item);
+const positions = this.optionPositions(normalizeText(parsed.fullText), item);
+const found = positions.filter((p) => p >= 0).length;
+return found / item.optGrams.length;
+}
+
 private scoreStem(
-stemNorm: string,
 stemGrams: Set<string>,
 numbers: string[],
 negations: string[],
@@ -262,7 +352,7 @@ return score;
 
 private buildAnswer(
 item: IndexedQuestion,
-pastedOptions: string[],
+parsed: ParsedPaste,
 score: number,
 uncertain: boolean,
 ): QuizAnswer {
@@ -274,9 +364,10 @@ const letters = q.a.replace(/[^A-J]/g, '').split('');
 const correctTexts = letters
 .map((ch) => q.o[ch.charCodeAt(0) - 65]?? '')
 .filter(Boolean);
-if (pastedOptions.length >= 2) {
+
+if (parsed.lettered && parsed.options.length >= 2) {
 // 按选项文字把答案换算到粘贴文本的字母顺序
-const pastedGrams = pastedOptions.map((o) => grams(normalizeText(cleanPaste(o))));
+const pastedGrams = parsed.options.map((o) => grams(normalizeText(cleanPaste(o))));
 const mapped: string[] = [];
 let mapOk = true;
 for (const text of correctTexts) {
@@ -315,6 +406,45 @@ matched: q,
 score,
 };
 }
+
+if (!parsed.lettered) {
+// 无字母：按题库选项在粘贴中的出现顺序定字母
+const positions = this.optionPositions(normalizeText(parsed.fullText), item);
+const present = positions
+.map((pos, i) => ({ pos, i}))
+.filter((x) => x.pos >= 0)
+.sort((x, y) => x.pos - y.pos);
+if (present.length >= 2) {
+const mapped: string[] = [];
+let mapOk = true;
+for (const ch of letters) {
+const bankIdx = ch.charCodeAt(0) - 65;
+const rank = present.findIndex((x) => x.i === bankIdx);
+if (rank >= 0) mapped.push(String.fromCharCode(65 + rank));
+else mapOk = false;
+}
+if (mapOk) {
+return {
+found: true,
+answer: mapped.sort().join(''),
+answerText: correctTexts.join('；'),
+uncertain,
+matched: q,
+score,
+};
+}
+// 正确选项没出现在粘贴里（可能被截断）：给题库字母并标记不确定
+return {
+found: true,
+answer: q.a,
+answerText: correctTexts.join('；'),
+uncertain: true,
+matched: q,
+score,
+};
+}
+}
+
 return {
 found: true,
 answer: q.a,
@@ -323,6 +453,29 @@ uncertain,
 matched: q,
 score,
 };
+}
+
+/** 返回最接近的 n 道候选题（供 AI 兜底判定）。 */
+candidates(raw: string, n = 5): QuizCandidate[] {
+const parsed = parseOne(raw);
+const stemNorm = normalizeText(parsed.stem);
+if (!stemNorm) return [];
+const stemGrams = grams(stemNorm);
+const numbers = extractNumbers(parsed.stem);
+const negations = extractNegations(parsed.stem);
+const scored: { item: IndexedQuestion; score: number}[] = [];
+for (const item of this.indexed) {
+const ss = this.scoreStem(stemGrams, numbers, negations, item);
+if (ss < 0.15) continue;
+const os = this.optionScore(parsed, item);
+const hasOptions = parsed.lettered
+? parsed.options.length > 0
+: item.optGrams.length > 0;
+const combined = hasOptions? ss * 0.65 + os * 0.35: ss;
+scored.push({ item, score: combined});
+}
+scored.sort((a, b) => b.score - a.score);
+return scored.slice(0, n).map((s) => ({ question: s.item.q, score: s.score}));
 }
 
 answerOne(raw: string): QuizAnswer {
@@ -339,20 +492,20 @@ const negations = extractNegations(parsed.stem);
 const exact = this.exactMap.get(stemNorm);
 if (exact && exact.length > 0) {
 if (exact.length === 1) {
-return this.buildAnswer(exact[0], parsed.options, 1, false);
+return this.buildAnswer(exact[0], parsed, 1, false);
 }
 let best = exact[0];
 let bestOpt = -1;
 for (const item of exact) {
-const os = this.optionScore(parsed.options, item);
+const os = this.optionScore(parsed, item);
 if (os > bestOpt) {
 bestOpt = os;
 best = item;
 }
 }
 const answersDiffer = new Set(exact.map((e) => e.q.a)).size > 1;
-const uncertain = parsed.options.length === 0 && answersDiffer;
-return this.buildAnswer(best, parsed.options, 1, uncertain);
+const uncertain = bestOpt < 0.5 && answersDiffer;
+return this.buildAnswer(best, parsed, 1, uncertain);
 }
 
 // 2) 模糊匹配全库扫描
@@ -360,10 +513,13 @@ let best: IndexedQuestion | null = null;
 let bestScore = 0;
 let secondScore = 0;
 for (const item of this.indexed) {
-const ss = this.scoreStem(stemNorm, stemGrams, numbers, negations, item);
+const ss = this.scoreStem(stemGrams, numbers, negations, item);
 if (ss < 0.3) continue;
-const os = parsed.options.length > 0? this.optionScore(parsed.options, item): 0;
-const combined = parsed.options.length > 0? ss * 0.72 + os * 0.28: ss;
+const os = this.optionScore(parsed, item);
+const hasOptions = parsed.lettered
+? parsed.options.length > 0
+: item.optGrams.length > 0;
+const combined = hasOptions? ss * 0.65 + os * 0.35: ss;
 if (combined > bestScore) {
 secondScore = bestScore;
 bestScore = combined;
@@ -376,7 +532,7 @@ if (!best || bestScore < 0.3) {
 return { found: false, answer: '', answerText: '', uncertain: true, matched: null, score: bestScore};
 }
 const uncertain = bestScore < 0.62 || bestScore - secondScore < 0.04;
-return this.buildAnswer(best, parsed.options, bestScore, uncertain);
+return this.buildAnswer(best, parsed, bestScore, uncertain);
 }
 
 answerPaste(raw: string): QuizAnswer[] {
