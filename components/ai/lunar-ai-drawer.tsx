@@ -328,10 +328,13 @@ ${candText}
       const local = engine.answerWith(part, q);
       if (!local.found) return null;
       const aiText = (parsed.text ?? '').trim();
+      // AI 的文字回显不可靠（字母已由本地换算），只在文字明显对不上
+      // 且候选匹配分也低时才标低把握，避免正确答案被误报。
       const textMismatch =
         aiText.length > 0 &&
         local.answerText.length > 0 &&
-        optionMatchScore(aiText, local.answerText) < 0.85;
+        optionMatchScore(aiText, local.answerText) < 0.85 &&
+        chosen.score < 0.6;
       return {
         ...local,
         uncertain: local.uncertain || textMismatch,
