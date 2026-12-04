@@ -13,6 +13,7 @@ export const GREETINGS: readonly (readonly [string, string])[] = [
   ['嗨！欢迎来到 FumaPulse :D', '点我一下，解锁月球隐藏 AI 彩蛋！'],
   ['按 ⌘K 毫秒检索全部深度实测', '按 D 切换光影 · 按 ⌘I 召唤我 :D'],
   ['每小时全自动硬核采编', '点我可以自由聊天，传图传文件都行 :D'],
+  ['点我粘题答题 :D', '题库速查，只回答案'],
 ];
 
 const TYPE_MS = 38;

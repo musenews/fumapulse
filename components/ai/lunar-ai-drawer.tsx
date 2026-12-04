@@ -14,6 +14,7 @@ import {
   FileCode2,
   FileSpreadsheet,
   FileText,
+  ListChecks,
   Paperclip,
   Send,
   Sparkles,
@@ -22,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { onOpenLunarAI } from './lunar-ai-bus';
+import { type BankQuestion, type QuizAnswer, QuizEngine } from './quiz-engine';
 import { MiniMascot } from './mini-mascot';
 import { MarkdownLite } from './markdown-lite';
 import {
@@ -54,6 +56,85 @@ interface DetectedArticle {
   title: string;
   url: string;
   content: string;
+}
+
+interface QuizChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text?: string;
+  answers?: QuizAnswer[];
+}
+
+function QuizAnswerView({ result, index, total }: { result: QuizAnswer; index: number; total: number }) {
+  if (!result.found) {
+    return (
+      <div className="flex items-baseline gap-2">
+        {total > 1 && <span className="font-mono text-[11px] text-lp-ink-2">{index + 1}.</span>}
+        <span className="font-mono text-sm text-lp-ink-2">未找到</span>
+      </div>
+    );
+  }
+  const matched = result.matched;
+  const correctLetters = matched
+    ? matched.a.replace(/[^A-J]/g, '').split('')
+    : [];
+  return (
+    <div>
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        {total > 1 && <span className="font-mono text-[11px] text-lp-ink-2">{index + 1}.</span>}
+        <span className="font-mono text-[26px] leading-none font-bold text-lp-orange">
+          {result.answer}
+        </span>
+        {result.answerText && (
+          <span className="text-[13.5px] font-medium text-lp-ink">{result.answerText}</span>
+        )}
+        {result.uncertain && (
+          <span
+            title="匹配把握不大，请展开原题核对"
+            className="border border-lp-orange px-1 font-mono text-[10px] leading-none font-semibold text-lp-orange"
+          >
+            ?
+          </span>
+        )}
+      </div>
+      {matched && (
+        <details className="mt-1.5">
+          <summary className="cursor-pointer font-mono text-[11px] text-lp-ink-2 select-none hover:text-lp-ink">
+            原题核对
+          </summary>
+          <div className="mt-1.5 border border-lp-line bg-lp-paper px-2.5 py-2 text-xs leading-relaxed">
+            <p className="text-lp-ink">{matched.s}</p>
+            {matched.o.length > 0 && (
+              <ul className="mt-1.5 space-y-0.5">
+                {matched.o.map((opt, i) => {
+                  const letter = String.fromCharCode(65 + i);
+                  const isCorrect = correctLetters.includes(letter);
+                  return (
+                    <li
+                      key={i}
+                      className={
+                        isCorrect
+                          ? 'bg-lp-yellow/40 px-1 font-medium text-lp-ink'
+                          : 'px-1 text-lp-ink-2'
+                      }
+                    >
+                      {letter}. {opt}
+                      {isCorrect ? ' ✓' : ''}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <p className="mt-1.5 font-mono text-[10px] text-lp-ink-2">
+              题库原答案 {matched.a}
+              {result.answer !== matched.a ? '（已按粘贴选项顺序换算）' : ''}
+              {matched.c ? ` · ${matched.c}` : ''}
+            </p>
+          </div>
+        </details>
+      )}
+    </div>
+  );
 }
 
 const MODELS = [
@@ -115,8 +196,13 @@ export function LunarAIDrawer() {
   const [useArticle, setUseArticle] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [mode, setMode] = useState<'chat' | 'quiz'>('chat');
+  const [quizMessages, setQuizMessages] = useState<QuizChatMessage[]>([]);
+  const [bankState, setBankState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [bankCount, setBankCount] = useState(0);
 
   const abortRef = useRef<AbortController | null>(null);
+  const quizEngineRef = useRef<QuizEngine | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -133,16 +219,58 @@ export function LunarAIDrawer() {
     setUseArticle(Boolean(found));
   }, []);
 
+  const loadBank = useCallback(async () => {
+    if (quizEngineRef.current || bankState === 'loading') return;
+    setBankState('loading');
+    try {
+      const res = await fetch('/quiz-bank.json');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as BankQuestion[];
+      quizEngineRef.current = new QuizEngine(data);
+      setBankCount(quizEngineRef.current.size);
+      setBankState('ready');
+    } catch {
+      setBankState('error');
+    }
+  }, [bankState]);
+
+  const enterQuizMode = useCallback(() => {
+    setMode('quiz');
+    void loadBank();
+    window.setTimeout(() => textareaRef.current?.focus(), 80);
+  }, [loadBank]);
+
+  const sendQuiz = useCallback(() => {
+    const text = input.trim();
+    if (!text) return;
+    const engine = quizEngineRef.current;
+    if (!engine) {
+      void loadBank();
+      flashToast('题库还在加载，稍等一下再发');
+      return;
+    }
+    const answers = engine.answerPaste(text);
+    setQuizMessages((prev) => [
+      ...prev,
+      { id: `qu_${Date.now()}`, role: 'user', text },
+      { id: `qa_${Date.now() + 1}`, role: 'assistant', answers },
+    ]);
+    setInput('');
+  }, [input, loadBank, flashToast]);
+
   useEffect(() => {
     return onOpenLunarAI((payload) => {
       refreshArticle();
       setOpen(true);
+      if (payload.source === 'mascot') {
+        enterQuizMode();
+      }
       if (payload.prompt) {
         pendingPromptRef.current = payload.prompt;
       }
       window.setTimeout(() => textareaRef.current?.focus(), 80);
     });
-  }, [refreshArticle]);
+  }, [refreshArticle, enterQuizMode]);
 
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
@@ -168,7 +296,7 @@ export function LunarAIDrawer() {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, streaming]);
+  }, [messages, streaming, quizMessages]);
 
   const handleFiles = useCallback(
     async (files: FileList | File[] | null) => {
@@ -379,11 +507,13 @@ export function LunarAIDrawer() {
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      void sendMessage();
+      if (mode === 'quiz') sendQuiz();
+      else void sendMessage();
     }
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (mode === 'quiz') return;
     const items = e.clipboardData?.items;
     if (!items) return;
     const files: File[] = [];
@@ -448,23 +578,33 @@ export function LunarAIDrawer() {
                 </span>
               </div>
               <p className="mt-0.5 truncate font-mono text-[11px] text-lp-ink-2">
-                {streaming
-                  ? '月球信号传输中...'
-                  : parsingFile
-                    ? '正在解析上传的文件...'
-                    : '支持图片 · PDF · Word/Excel/PPT · 代码 · 音频'}
+                {mode === 'quiz'
+                  ? bankState === 'ready'
+                    ? `题库速查 · ${bankCount.toLocaleString()} 题 · 粘题即答`
+                    : bankState === 'error'
+                      ? '题库加载失败，点「题库速查」重试'
+                      : '题库加载中...'
+                  : streaming
+                    ? '月球信号传输中...'
+                    : parsingFile
+                      ? '正在解析上传的文件...'
+                      : '支持图片 · PDF · Word/Excel/PPT · 代码 · 音频'}
               </p>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {messages.length > 0 && (
+            {(mode === 'quiz' ? quizMessages.length > 0 : messages.length > 0) && (
               <button
                 type="button"
                 title="清空对话"
                 onClick={() => {
-                  stopStreaming();
-                  setMessages([]);
+                  if (mode === 'quiz') {
+                    setQuizMessages([]);
+                  } else {
+                    stopStreaming();
+                    setMessages([]);
+                  }
                 }}
                 className="inline-flex size-8 cursor-pointer items-center justify-center border border-lp-line bg-lp-paper text-lp-ink-2 transition-colors hover:border-lp-line-strong hover:text-lp-ink"
               >
@@ -482,29 +622,66 @@ export function LunarAIDrawer() {
           </div>
         </div>
 
-        {/* Sub-bar: Model Switcher */}
+        {/* Sub-bar: Mode Switcher + Model Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lp-line bg-lp-paper px-4 py-2 font-mono text-[11px]">
-          <label className="flex items-center gap-1.5 text-lp-ink-2">
-            <Sparkles className="size-3.5 text-lp-orange" />
-            <span>模型</span>
-            <select
-              value={model}
-              onChange={(e) => setModel(e.target.value as ModelId)}
-              disabled={streaming}
-              className="cursor-pointer border border-lp-line bg-lp-paper-2 px-1.5 py-0.5 font-mono text-[11px] text-lp-ink outline-none focus:border-lp-orange"
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setMode('chat')}
+              className={`inline-flex cursor-pointer items-center gap-1 border px-2 py-0.5 font-mono text-[11px] ${
+                mode === 'chat'
+                  ? 'border-lp-line-strong bg-lp-ink text-lp-paper'
+                  : 'border-lp-line bg-lp-paper-2 text-lp-ink-2 hover:border-lp-line-strong hover:text-lp-ink'
+              }`}
             >
-              {MODELS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
+              <Sparkles className="size-3.5" />
+              AI 对话
+            </button>
+            <button
+              type="button"
+              onClick={enterQuizMode}
+              className={`inline-flex cursor-pointer items-center gap-1 border px-2 py-0.5 font-mono text-[11px] ${
+                mode === 'quiz'
+                  ? 'border-lp-line-strong bg-lp-ink text-lp-paper'
+                  : 'border-lp-line bg-lp-paper-2 text-lp-ink-2 hover:border-lp-line-strong hover:text-lp-ink'
+              }`}
+            >
+              <ListChecks className="size-3.5" />
+              题库速查
+            </button>
+          </div>
 
-          <span className="text-[10px] text-lp-ink-2">⌘I 呼出 · 支持拖入文件 / 粘贴截图</span>
+          {mode === 'chat' ? (
+            <>
+              <label className="flex items-center gap-1.5 text-lp-ink-2">
+                <span>模型</span>
+                <select
+                  value={model}
+                  onChange={(e) => setModel(e.target.value as ModelId)}
+                  disabled={streaming}
+                  className="cursor-pointer border border-lp-line bg-lp-paper-2 px-1.5 py-0.5 font-mono text-[11px] text-lp-ink outline-none focus:border-lp-orange"
+                >
+                  {MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span className="text-[10px] text-lp-ink-2">⌘I 呼出 · 支持拖入文件 / 粘贴截图</span>
+            </>
+          ) : (
+            <span className="text-[10px] text-lp-ink-2">
+              {bankState === 'ready'
+                ? `本地匹配 · ${bankCount.toLocaleString()} 题 · 只回答案`
+                : bankState === 'error'
+                  ? '题库加载失败'
+                  : '题库加载中...'}
+            </span>
+          )}
         </div>
 
-        {article && (
+        {mode === 'chat' && article && (
           <div className="flex items-center justify-between gap-2 border-b border-lp-line bg-lp-paper-2/60 px-4 py-2 text-xs">
             <div className="flex min-w-0 items-center gap-1.5">
               <FileText className="size-3.5 shrink-0 text-lp-orange" />
@@ -524,7 +701,49 @@ export function LunarAIDrawer() {
 
         {/* Messages Scroll Area */}
         <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-          {messages.length === 0 ? (
+          {mode === 'quiz' ? (
+            quizMessages.length === 0 ? (
+              <div className="space-y-4">
+                <div className="border border-lp-line-strong bg-lp-paper-2 p-4">
+                  <p className="font-mono text-xs font-semibold text-lp-orange">
+                    {'>'} QUIZ_LOOKUP // 本地题库匹配
+                  </p>
+                  <p className="mt-2 text-sm leading-relaxed text-lp-ink">
+                    把题目粘贴进来，我只回答案 :D
+                    <br />
+                    带题号、水印、员工号、名字都没关系，我会先清洗再匹配；选项顺序被打乱也会按选项文字换算字母。一次粘多道题也可以。
+                  </p>
+                  <p className="mt-2 font-mono text-[11px] text-lp-ink-2">
+                    {bankState === 'ready'
+                      ? `题库已就绪：${bankCount.toLocaleString()} 题`
+                      : bankState === 'error'
+                        ? '题库加载失败，请点上方「题库速查」重试'
+                        : '题库加载中...'}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              quizMessages.map((m) =>
+                m.role === 'user' ? (
+                  <div key={m.id} className="flex flex-col items-end gap-1">
+                    <span className="font-mono text-[10px] text-lp-ink-2">YOU</span>
+                    <div className="max-w-[88%] border border-lp-line-strong bg-lp-ink px-3.5 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap text-lp-paper">
+                      {m.text}
+                    </div>
+                  </div>
+                ) : (
+                  <div key={m.id} className="flex flex-col items-start gap-1">
+                    <span className="font-mono text-[10px] text-lp-ink-2">LUNAR_MATE · 题库速查</span>
+                    <div className="w-full space-y-2.5 border border-lp-line bg-lp-paper-2/75 px-3.5 py-2.5">
+                      {(m.answers ?? []).map((r, i) => (
+                        <QuizAnswerView key={i} result={r} index={i} total={m.answers?.length ?? 1} />
+                      ))}
+                    </div>
+                  </div>
+                ),
+              )
+            )
+          ) : messages.length === 0 ? (
             <div className="space-y-4">
               <div className="border border-lp-line-strong bg-lp-paper-2 p-4">
                 <p className="font-mono text-xs font-semibold text-lp-orange">
@@ -622,7 +841,7 @@ export function LunarAIDrawer() {
         </div>
 
         {/* Drag-and-drop overlay */}
-        {dragging && (
+        {mode === 'chat' && dragging && (
           <div className="pointer-events-none absolute inset-4 z-20 flex flex-col items-center justify-center gap-1.5 border-2 border-dashed border-lp-orange bg-lp-paper/92 px-4 text-center font-mono text-sm font-medium text-lp-orange">
             <span>松手即可上传文件给月球小人</span>
             <span className="text-[11px] text-lp-ink-2">
@@ -640,7 +859,7 @@ export function LunarAIDrawer() {
 
         {/* Composer */}
         <div className="border-t border-lp-line-strong bg-lp-paper-2 p-3">
-          {attachments.length > 0 && (
+          {mode === 'chat' && attachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {attachments.map((att) => (
                 <div
@@ -691,15 +910,17 @@ export function LunarAIDrawer() {
               }}
             />
 
-            <button
-              type="button"
-              title="上传文件或图片（支持 PDF/Word/Excel/PPT/代码/音频/图片，最多 3 个）"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={streaming || parsingFile || attachments.length >= MAX_ATTACHMENTS}
-              className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center border border-lp-line-strong bg-lp-paper text-lp-ink transition-none hover:bg-lp-ink hover:text-lp-paper disabled:opacity-40"
-            >
-              <Paperclip className="size-4" />
-            </button>
+            {mode === 'chat' && (
+              <button
+                type="button"
+                title="上传文件或图片（支持 PDF/Word/Excel/PPT/代码/音频/图片，最多 3 个）"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={streaming || parsingFile || attachments.length >= MAX_ATTACHMENTS}
+                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center border border-lp-line-strong bg-lp-paper text-lp-ink transition-none hover:bg-lp-ink hover:text-lp-paper disabled:opacity-40"
+              >
+                <Paperclip className="size-4" />
+              </button>
+            )}
 
             <textarea
               ref={textareaRef}
@@ -708,11 +929,25 @@ export function LunarAIDrawer() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder="输入问题，点击左侧回形针传文件，或 Ctrl+V 粘贴截图..."
+              placeholder={
+                mode === 'quiz'
+                  ? '粘贴题目，回车出答案（带题号/水印/员工号也没关系）...'
+                  : '输入问题，点击左侧回形针传文件，或 Ctrl+V 粘贴截图...'
+              }
               className="max-h-32 min-h-10 flex-1 resize-none border border-lp-line-strong bg-lp-paper px-3 py-2 text-sm text-lp-ink outline-none placeholder:text-lp-ink-2/70 focus:border-lp-orange"
             />
 
-            {streaming ? (
+            {mode === 'quiz' ? (
+              <button
+                type="button"
+                onClick={sendQuiz}
+                disabled={!input.trim() || bankState === 'loading'}
+                className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 border border-lp-line-strong bg-lp-yellow px-3.5 font-mono text-xs font-semibold text-lp-on-yellow transition-none hover:bg-lp-ink hover:text-lp-paper disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ListChecks className="size-3.5" />
+                <span>答题</span>
+              </button>
+            ) : streaming ? (
               <button
                 type="button"
                 title="停止生成"
