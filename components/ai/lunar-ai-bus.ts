@@ -2,7 +2,7 @@
 
 export interface LunarAIOpenPayload {
   prompt?: string;
-  source?: 'mascot' | 'article' | 'shortcut';
+  source?: 'mascot' | 'mascot-quiz' | 'article' | 'shortcut';
 }
 
 const EVENT_NAME = 'fumapulse:open-lunar-ai';

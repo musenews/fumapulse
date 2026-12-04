@@ -223,7 +223,7 @@ export function LunarAIDrawer() {
     if (quizEngineRef.current || bankState === 'loading') return;
     setBankState('loading');
     try {
-      const res = await fetch('/quiz-bank.json');
+      const res = await fetch('/mate-notes.json');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as BankQuestion[];
       quizEngineRef.current = new QuizEngine(data);
@@ -246,7 +246,7 @@ export function LunarAIDrawer() {
     const engine = quizEngineRef.current;
     if (!engine) {
       void loadBank();
-      flashToast('题库还在加载，稍等一下再发');
+      flashToast('本地数据还在加载，稍等一下再发');
       return;
     }
     const answers = engine.answerPaste(text);
@@ -262,8 +262,10 @@ export function LunarAIDrawer() {
     return onOpenLunarAI((payload) => {
       refreshArticle();
       setOpen(true);
-      if (payload.source === 'mascot') {
+      if (payload.source === 'mascot-quiz') {
         enterQuizMode();
+      } else {
+        setMode('chat');
       }
       if (payload.prompt) {
         pendingPromptRef.current = payload.prompt;
@@ -279,6 +281,7 @@ export function LunarAIDrawer() {
         setOpen((prev) => {
           const next = !prev;
           if (next) {
+            setMode('chat');
             refreshArticle();
             window.setTimeout(() => textareaRef.current?.focus(), 80);
           }
@@ -582,7 +585,7 @@ export function LunarAIDrawer() {
                   ? bankState === 'ready'
                     ? `题库速查 · ${bankCount.toLocaleString()} 题 · 粘题即答`
                     : bankState === 'error'
-                      ? '题库加载失败，点「题库速查」重试'
+                      ? '本地数据加载失败，关闭后重试'
                       : '题库加载中...'
                   : streaming
                     ? '月球信号传输中...'
@@ -622,38 +625,12 @@ export function LunarAIDrawer() {
           </div>
         </div>
 
-        {/* Sub-bar: Mode Switcher + Model Switcher */}
+        {/* Sub-bar: Model Switcher (答题模式为隐藏入口，表面与原版一致) */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lp-line bg-lp-paper px-4 py-2 font-mono text-[11px]">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setMode('chat')}
-              className={`inline-flex cursor-pointer items-center gap-1 border px-2 py-0.5 font-mono text-[11px] ${
-                mode === 'chat'
-                  ? 'border-lp-line-strong bg-lp-ink text-lp-paper'
-                  : 'border-lp-line bg-lp-paper-2 text-lp-ink-2 hover:border-lp-line-strong hover:text-lp-ink'
-              }`}
-            >
-              <Sparkles className="size-3.5" />
-              AI 对话
-            </button>
-            <button
-              type="button"
-              onClick={enterQuizMode}
-              className={`inline-flex cursor-pointer items-center gap-1 border px-2 py-0.5 font-mono text-[11px] ${
-                mode === 'quiz'
-                  ? 'border-lp-line-strong bg-lp-ink text-lp-paper'
-                  : 'border-lp-line bg-lp-paper-2 text-lp-ink-2 hover:border-lp-line-strong hover:text-lp-ink'
-              }`}
-            >
-              <ListChecks className="size-3.5" />
-              题库速查
-            </button>
-          </div>
-
           {mode === 'chat' ? (
             <>
               <label className="flex items-center gap-1.5 text-lp-ink-2">
+                <Sparkles className="size-3.5 text-lp-orange" />
                 <span>模型</span>
                 <select
                   value={model}
@@ -671,13 +648,22 @@ export function LunarAIDrawer() {
               <span className="text-[10px] text-lp-ink-2">⌘I 呼出 · 支持拖入文件 / 粘贴截图</span>
             </>
           ) : (
-            <span className="text-[10px] text-lp-ink-2">
-              {bankState === 'ready'
-                ? `本地匹配 · ${bankCount.toLocaleString()} 题 · 只回答案`
-                : bankState === 'error'
-                  ? '题库加载失败'
-                  : '题库加载中...'}
-            </span>
+            <>
+              <span className="text-lp-ink-2">
+                {bankState === 'ready'
+                  ? `本地匹配 · ${bankCount.toLocaleString()} 题 · 只回答案`
+                  : bankState === 'error'
+                    ? '本地数据加载失败'
+                    : '本地数据加载中...'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMode('chat')}
+                className="cursor-pointer text-[10px] text-lp-ink-2 underline-offset-2 hover:text-lp-ink hover:underline"
+              >
+                返回对话
+              </button>
+            </>
           )}
         </div>
 
@@ -717,7 +703,7 @@ export function LunarAIDrawer() {
                     {bankState === 'ready'
                       ? `题库已就绪：${bankCount.toLocaleString()} 题`
                       : bankState === 'error'
-                        ? '题库加载失败，请点上方「题库速查」重试'
+                        ? '本地数据加载失败，关闭后重试'
                         : '题库加载中...'}
                   </p>
                 </div>

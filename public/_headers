@@ -2,6 +2,6 @@
   Content-Type: application/json; charset=utf-8
   Cache-Control: public, max-age=300
 
-/quiz-bank.json
+/mate-notes.json
   X-Robots-Tag: noindex, nofollow
   Cache-Control: public, max-age=3600

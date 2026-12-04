@@ -109,6 +109,8 @@ export function HeroStage() {
   const chipRefs = useRef<(HTMLAnchorElement | null)[]>([]);
   const talkRef = useRef<TalkController | null>(null);
   const waveUntilRef = useRef<number>(0);
+  const mascotClicksRef = useRef(0);
+  const mascotClickTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -689,7 +691,22 @@ export function HeroStage() {
     waveUntilRef.current = performance.now() + 2600;
     talkRef.current?.advance();
     setStatus('mascot://lunar-ai · easter egg unlocked :D');
-    openLunarAI({ source: 'mascot' });
+    // 连点五下进入隐藏答题模式；单点保持原行为（稍等确认不是连点后打开对话）
+    mascotClicksRef.current += 1;
+    if (mascotClickTimerRef.current !== null) {
+      window.clearTimeout(mascotClickTimerRef.current);
+      mascotClickTimerRef.current = null;
+    }
+    if (mascotClicksRef.current >= 5) {
+      mascotClicksRef.current = 0;
+      openLunarAI({ source: 'mascot-quiz' });
+      return;
+    }
+    mascotClickTimerRef.current = window.setTimeout(() => {
+      mascotClicksRef.current = 0;
+      mascotClickTimerRef.current = null;
+      openLunarAI({ source: 'mascot' });
+    }, 550);
   };
 
   return (
