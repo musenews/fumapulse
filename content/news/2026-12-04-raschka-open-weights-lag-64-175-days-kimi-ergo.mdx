@@ -1,0 +1,79 @@
+---
+title: "开源权重到底落后前沿多久？Raschka 用同一把尺子量出 64–175 天：Kimi K3.1 Pro 发布时差 64 天、到 12 月 3 日已扩到 93 天"
+description: "Sebastian Raschka 12 月 3 日用 Artificial Analysis Progress Index v1 给开源权重算了一笔落后账：Kimi K3.1 Pro（337 分）11 月 4 日权重公开时落后 64 天，到 12 月 3 日对 Claude Fable 5.2（368 分）的差距已扩到 93 天；美国开源领跑者 Amazon Ergo（323 分）落后 175–177 天。历史旗舰的发布时落后在 71–175 天之间。本文拆清这把尺子怎么量、为什么「落后天数」会自己变大、以及做自托管选型时该怎么用这组数字而不是被它误导。"
+date: "2026-12-04"
+category: "基础模型"
+tags: ["开源权重", "Sebastian Raschka", "Kimi K3.1 Pro", "Amazon Ergo", "Claude Fable", "Artificial Analysis", "模型选型"]
+readingTime: "7 分钟"
+sourceUrl: "https://sebastianraschka.com/blog/2026/how-far-behind-are-open-weight-models.html"
+sourceName: "Sebastian Raschka 官方博客「How Far Behind Are Open-Weight Models?」（2026-12-03，Hacker News 同日 374 分 / 308 评论）· 数据源 Artificial Analysis Progress Index v1"
+featured: true
+---
+
+「开源模型落后闭源多久」是每次选型会都会吵的问题，吵的原因是各说各的尺子。12 月 3 日，LLM 研究者 Sebastian Raschka 把这件事做成了一张可复算的图：用 Artificial Analysis 的 Progress Index v1（跨版本可比的统一刻度）追踪 2024 年 5 月到 2026 年 12 月的分数阶梯，逐个量出开源旗舰「发布那天落后多少天」。结论一句话：**旗舰开源权重在发布时大约落后前沿 2–6 个月**。但这组数字里有三个口径，不拆清就会用错。
+
+## 第一笔账：尺子怎么量——64 天和 93 天是同一个模型的两个数
+
+Raschka 的定义很具体：对每个开源模型，取它**权重公开的那一天**，往回找到第一个分数达到或超过它的公开闭源模型，两者日期之差就是「发布时落后」。以 Kimi K3.1 Pro 为例，11 月 4 日权重公开时，它的分数与 64 天前发布的 Claude Fable 5.1 持平，所以发布时落后 = 64 天。
+
+而图注里的 93 天是另一个口径：**截至 12 月 3 日**（权重发布 29 天后），Kimi K3.1 Pro 的 337 分是 Claude Fable 5.1 在 93 天前达到的水平。两个数都对，差的是测量时点：落后天数不是模型的固定属性，它会随着日历自己长大——前沿每往前走一天，你手里的开源权重就相对旧一天。Amazon Ergo 同理：12 月 1 日权重公开时落后 175 天，两天后（12 月 3 日口径）是 177 天，几乎没动，因为它刚发布。
+
+| 模型 | Progress Index 分数 | 发布时落后 | 截至 12 月 3 日落后 | 对照的闭源模型 |
+| --- | --- | --- | --- | --- |
+| Claude Fable 5.2（闭源前沿） | 368 | — | — | — |
+| Kimi K3.1 Pro（开源总领跑） | 337 | 64 天（11 月 4 日） | 93 天 | Claude Fable 5.1 |
+| Amazon Ergo（美国开源领跑） | 323 | 175 天（12 月 1 日） | 177 天 | Claude Fable 5 |
+| Llama 3.1 405B（历史） | — | 71 天 | — | 当时前沿 |
+| DeepSeek-R1（历史） | — | 130 天 | — | 当时前沿 |
+| Kimi K3（历史） | — | 95 天 | — | 当时前沿 |
+
+两个可直接读出的结论：其一，**中美开源领跑者之间差了约 3 个月**（93 天 vs 177 天，Raschka 原文口径）；其二，开源总领跑与前沿的分数差是 31 分（368−337），美国领跑者差 45 分（368−323）——分数差本身没有单位意义，天数差才是能换算成决策的量。
+
+<Callout type="warn">
+这把尺子有三个天花板，引用时必须带上。第一，Progress Index v1 是为了跨版本可比而构造的统一刻度，它把不同版本的评测集压到一条线上，分数持平不等于能力逐项持平——某个具体任务上开源可能更强或更弱，指数看不见。第二，Raschka 明说各实验室可能用未公开的私有模型更早达到了这些分数，所以真实落后只会比图上更大、不会更小。第三，「落后天数」量的是分数阶梯的日期差，不是训练算力差或数据差；把它当成「开源差 3 个月算力」是误读。
+</Callout>
+
+## 第二笔账：历史区间 71–175 天——落后没有收窄的证据
+
+把历史旗舰排开看：Llama 3.1 405B 发布时落后 71 天，Kimi K3 是 95 天，DeepSeek-R1 是 130 天，Amazon Ergo 是 175 天，Kimi K3.1 Pro 是 64 天。这组数不支持「开源正在追平」的叙事，也不支持「差距在拉大」——它更像一个在 2–6 个月之间摆动的带宽，每次发布落在哪取决于闭源前沿当时刚好走到了哪一级台阶。Raschka 的原结论也只到「2–6 个月」为止，没有外推趋势。
+
+对选型的实际含义是：**不要把「等下一代开源」当成追平前沿的策略**。按这条带宽，你等到的下一代开源，大概率仍然落后当时前沿 2 个月以上；等待买到的是成本下降和可控性，不是能力持平。反过来，如果你的任务分数需求低于开源领跑者的 337 分水平（绝大多数生产任务都低于前沿分数所代表的难度上限），落后天数与你无关——你该比的是单位成本、延迟和数据边界。
+
+## 第三笔账：把落后天数换算成钱——一个可复用的决策算法
+
+落后天数真正能用的地方，是给「自托管开源 vs 调闭源 API」定价时当折旧率。思路是：先用你自己的评测集量出开源候选与闭源候选的任务分数差，再用 Raschka 的带宽估算「这个差距大约值几个月的前沿进步」，最后与成本差对照。下面这段代码把本文的公开数据点固化成一个可复算的落后计算器，输入你测到的分数与日期即可：
+
+```python
+# 开源权重落后账：数据点全部来自 Raschka 2026-12-03 原文（AA Progress Index v1）
+FRONTIER = {"model": "Claude Fable 5.2", "score": 368, "as_of": "2026-12-03"}
+
+OPEN_LEADERS = [
+    # name, score, lag_at_release_days, lag_as_of_dec3_days
+    ("Kimi K3.1 Pro", 337, 64, 93),
+    ("Amazon Ergo", 323, 175, 177),
+]
+HISTORY_LAGS = {"Llama 3.1 405B": 71, "Kimi K3": 95, "DeepSeek-R1": 130}
+
+def lag_band() -> tuple[int, int]:
+    lags = [h for h in HISTORY_LAGS.values()] + [o[2] for o in OPEN_LEADERS]
+    return min(lags), max(lags)  # (64, 175) 发布时落后带宽
+
+def months_behind(lag_days: int) -> float:
+    return round(lag_days / 30.44, 1)
+
+def decision(open_score: float, task_bar: float, monthly_saving_usd: float) -> str:
+    """open_score: 你在自有评测集上测到的开源候选分（换算到同一刻度或用相对值）
+       task_bar: 任务可接受的最低分。分数够用时，落后天数不进入决策。"""
+    if open_score >= task_bar:
+        return f"分数够用：落后带宽 {lag_band()} 天与本任务无关，自托管每月省 ${monthly_saving_usd:,.0f} 直接成立"
+    return "分数不够用：等待下一代开源大概率仍落后 2 个月以上，应调闭源 API 或降任务难度"
+
+print(lag_band(), months_behind(93), months_behind(177))
+print(decision(open_score=337, task_bar=320, monthly_saving_usd=4000))
+```
+
+用这段逻辑过一遍常见场景：客服工单分类、内部文档问答、代码补全这类任务，质量门槛远低于 337 分所代表的水平，开源落后 93 天不构成任何损失，自托管省下的 API 费是净收益；而需要前沿推理上限的任务（复杂多步规划、最高难度代码修复），31 分的分数差可能直接对应成功率差，这时落后账告诉你的是「别指望下季度开源发布救场」，预算应直接给闭源 API。
+
+## 结论
+
+Raschka 这张图的最大价值不是「开源落后 3 个月」这个标题，而是把落后做成了带时点、带定义、可复算的量：发布时落后 64–175 天的带宽、截至 12 月 3 日 Kimi 93 天 / Ergo 177 天的快照、以及「私有模型只会让真实差距更大」的天花板声明。选型时先问任务分数门槛，再决定这组数字进不进你的决策——门槛之下的任务，落后天数是噪音；门槛之上的任务，它是让你别等开源的证据。
