@@ -1,0 +1,76 @@
+---
+title: "MedGemma 2 发布：26B 只激活 4B、手机 4–5GB 离线跑——但四项基准全是自家考场，与前沿模型的差距有 8–15 分"
+description: "Google 12 月 3 日发布 MedGemma 2：基于 Gemma 4 的开源医疗模型，26B MoE 每 token 激活 4B、E4B 4-bit 版 4–5GB 可在手机离线运行，原生支持 FHIR 病历查询、临床评分计算与指南引用。本文拆三笔账：官方「相对提升 6%–56%」换算成绝对分的真实水位、58GB/18GB/4–5GB 三档显存的部署账、以及 HAI-DEF 许可与「不得直接用于临床决策」免责声明划出的使用边界。"
+date: "2026-12-04"
+category: "基础模型"
+tags: ["MedGemma 2", "Google", "Gemma 4", "医疗AI", "开源权重", "FHIR", "端侧部署"]
+readingTime: "7 分钟"
+sourceUrl: "https://research.google/blog/introducing-medgemma-2-our-most-capable-open-model-for-health-ai-developers"
+sourceName: "Google Research 官方发布帖（2026-12-03）· Google 官方博客同日发布帖 · The Decoder 2026-12-03 基准表转录"
+featured: true
+---
+
+Google 12 月 3 日发布 MedGemma 2，称其为「迄今最强的开源医疗模型」。它不是给医生直接用的诊断工具，而是给开发者搭临床工具的底座：原生工具调用（思维链 + 结构化函数调用），能生成 SQL 与 FHIR 查询去查电子病历、写 Python 代码算临床评分、检索 PubMed 或院内指南并引用原文段落。前代 MedGemma 2025 年发布至今下载量超过 1000 万次、衍生模型 1000 余个、相关论文 2000 余篇（厂商口径）。MedGemma 2 有两个尺寸：26B MoE（每 token 激活 4B）和 E4B（手机/平板/笔记本端侧版），权重已上 Hugging Face，生态覆盖 Ollama、llama.cpp、MLX、Unsloth、LiteRT-LM 与 Google Cloud。下面三笔账全部来自 Google Research 官方技术帖的硬数字。
+
+## 第一笔账：基准——「相对提升」换算成绝对分后，水位没有标题那么高
+
+官方技术帖只报相对提升百分比，绝对分要从发布图表里读（The Decoder 转录了完整表格）。把两套口径对齐后是这样：
+
+| 基准 | Gemma 4 E4B | MedGemma 2 E4B | Gemma 4 26B | MedGemma 2 26B | 官方相对提升（26B / E4B） |
+| --- | --- | --- | --- | --- | --- |
+| MedAgentBench 成功率 | 48.7% | 53.3%（+4.6） | 81.3% | 86.3%（+5.0） | +6% / +9% |
+| MedCalc-Bench-Verified 准确率 | 37.9% | 59.1%（+21.2） | 66.2% | 72.8%（+6.6） | +10% / +56% |
+| AgentEHR F1 | 10.2 | 27.7（+17.5） | 23.5 | 30.7（+7.2） | +31% / 2.5 倍以上 |
+| ClinSeek-Bench F1 | 33.5 | 44.0（+10.5） | 47.2 | 49.1（+1.9） | 内部接地基准 +5% / +11% |
+
+复算验证：86.3 对 81.3 的相对提升是 6.15%，与官方 +6% 吻合；59.1 对 37.9 是 +55.9%，与官方 +56% 吻合；AgentEHR 的 E4B 是 27.7/10.2 = 2.72 倍，「2.5 倍以上」成立。相对口径没有造假，但它掩盖了绝对水位：AgentEHR 上 26B 的 F1 只有 30.7，E4B 的 MedAgentBench 成功率 53.3% 意味着近半任务失败。两个模型在全部四项基准上都赢了同尺寸 Gemma 4，这是医疗后训练的真实增益；但请注意，**这四项全是工具调用型基准（查病历、算评分、找证据），官方本次没有公布 MedQA、MedMCQA 等经典医学问答分数**，接地能力那项（+5%/+11%）还是 Google 内部基准、只给相对值不给绝对值，无法外部复核。
+
+与前沿闭源模型比（发布图表中的对照值）：MedAgentBench 上 GPT-5.6 Sol 约 94.7%，比 MedGemma 2 26B 高 8.4 分；MedCalc 上 Claude Opus 4.6 的 85.24% 比 72.8% 高 12.4 分；ClinSeek 上 Claude Opus 5 的 63.9 比 49.1 高 14.8 分。唯一赢下对照组的是 AgentEHR（30.7 对 Grok-4.1-fast 28.8、GPT-5-mini 26.1），但那两个对照模型明显弱于其他三项的对照组。结论要分开说：**MedGemma 2 的卖点从来不是「最聪明」，而是「能装进医院自己的机房和医生的手机里」**——病历数据不出院，是闭源 API 给不了的东西。
+
+## 第二笔账：显存——三档硬件，一档一个坑
+
+官方选型表给了三档推理显存，逐档复算：
+
+| 版本 | 推理显存 | 目标硬件 | 复算与避坑 |
+| --- | --- | --- | --- |
+| 26B MoE（bf16） | ≈58 GB | 单张 80GB+ GPU（H100 / A100 / RTX PRO 6000） | 26B×2 字节 = 52GB 权重，官方 58GB 含运行时开销，24GB 消费卡直接出局 |
+| E4B（bf16） | ≈18 GB | 单张 24GB GPU（L4 / RTX 4090）或 24GB+ MacBook Pro | 「E4B」的有效参数是 4B，但 18GB 显存意味着总足迹约 9B 量级（嵌入等开销），别按 4B×2=8GB 做预算 |
+| E4B（4/8-bit 混合精度 .litertlm） | ≈4–5 GB | Pixel 11 Pro / Galaxy S26 等手机、平板、桌面 CPU/GPU/TPU | 敏感层保留高精度的混合量化，官方称移动端可完全离线运行 |
+
+26B 的激活率是 4/26 ≈ 15.4%，推理计算量接近 4B 稠密模型，但显存必须按 26B 全量准备——MoE 省的是算力不是显存，这一点和所有 MoE 部署账相同。选型逻辑官方写得很直白：26B 给多步临床推理与高吞吐批处理，E4B bf16 是无量化损失的参考版（也是微调与评测的基准），4-bit 版给离线移动应用。对国内医院场景的实际含义是：病区工作站一张 24GB 卡就能跑 E4B 全精度，院级服务器一张 80GB 卡跑 26B，基层诊所用手机离线跑 4-bit 版——三档恰好对应三级医疗机构的硬件现实，这大概是这个模型设计得最聪明的地方。
+
+## 第三笔账：许可与边界——「开源」前面有 Health 两个字
+
+<Callout type="warn">
+MedGemma 2 权重适用 Google 的 HAI-DEF（Health AI Developer Foundations）条款，配套代码才是 Apache 2.0。官方免责声明明说：模型输出「不得直接用于临床诊断、患者管理决策或治疗建议」，基准分数「不意味着 MedGemma 可安全用于任何医疗应用」，所有输出视为初步结果、需独立验证。用它做产品，医疗器械注册与临床验证的责任全在开发者自己——「开源免费」省的是模型钱，不是合规钱。
+</Callout>
+
+部署路径本身是现成的：Hugging Face 权重 + vLLM/Transformers 服务端部署，或 Ollama/llama.cpp 本地跑，端侧用 LiteRT-LM 的 .litertlm 预转换权重。官方还同步开源了 HAI-DEF Cookbook（临床工具调用的代码示例集）。一个最小可用的本地验证配置：
+
+```bash
+# 本地快速验证（Ollama）
+ollama run medgemma2:e4b   # 模型名以 Ollama 库实际标签为准
+
+# 服务端部署（vLLM，26B MoE 需 80GB+ 显存）
+vllm serve google/medgemma-2-26b \
+  --gpu-memory-utilization 0.92 \
+  --enable-auto-tool-choice \
+  --tool-call-parser functiongemma
+```
+
+```python
+# 选型速算：先按显存选版本，再按任务选基准参照
+def pick(vram_gb: float, offline_phone: bool) -> str:
+    if offline_phone:
+        return "E4B 4-bit (.litertlm)，≈4-5GB，MedAgentBench 53.3%"
+    if vram_gb >= 80:
+        return "26B MoE bf16，≈58GB，MedAgentBench 86.3%"
+    if vram_gb >= 24:
+        return "E4B bf16，≈18GB，MedCalc 59.1%（vs Gemma 4 的 37.9%）"
+    return "显存不足：考虑 4-bit 量化或云端 VPC 部署"
+
+print(pick(24, False))
+# 输出: E4B bf16，≈18GB，MedCalc 59.1%（vs Gemma 4 的 37.9%）
+```
+
+最后把三笔账合起来看：MedGemma 2 的真实定位是「医疗后训练确实有效（四项工具基准全胜基座）+ 数据不出院的部署自由 + 合规责任自担」。如果你的临床工具需要查 FHIR 病历、算评分、引指南，且数据不能出院，它是目前开源里最完整的一套；如果你的场景是纯医学问答且能用闭源 API，前沿模型那 8–15 分的差距是真实存在的，先等 Google 公布 MedQA 类分数或自己拿院内数据测一遍再决定。
