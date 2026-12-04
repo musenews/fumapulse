@@ -204,6 +204,13 @@ const punct = /[。？?！!]/.exec(after);
 if (punct && punct.index <= 20) {
 return blank.index + blank[0].length + punct.index + 1;
 }
+// 题干以空开头时（如「（）不正常情况，不需要关联事件」），
+// 空后面还有题干文字：延伸到下一个句读或制表/换行边界。
+const boundary = /[。？?！!\t\n]/.exec(after);
+if (boundary && boundary.index <= 80) {
+const isPunct = /[。？?！!]/.test(boundary[0]);
+return blank.index + blank[0].length + boundary.index + (isPunct ? 1 : 0);
+}
 return blank.index + blank[0].length;
 }
 const punct = /[。？?！!]/.exec(text);
@@ -240,7 +247,12 @@ return { stem, options, fullText: cleaned, lettered: true};
 // 无字母选项：题干取到句末，选项靠题库选项在全文中的出现位置判定
 const noSerial = stripSerial(cleaned.replace(/^\s*\n+/, '')).trim();
 const stemEnd = findStemEnd(noSerial);
-const stem = noSerial.slice(0, stemEnd).trim();
+let stem = noSerial.slice(0, stemEnd).trim();
+// 题干过短（多为以空开头被截断）时，退回取到第一个句读/制表/换行边界
+if (normalizeText(stem).length < 4) {
+const boundary = /[。？?！!\t\n]/.exec(noSerial);
+stem = (boundary ? noSerial.slice(0, boundary.index + 1) : noSerial.slice(0, 80)).trim();
+}
 return { stem, options: [], fullText: noSerial, lettered: false};
 }
 
