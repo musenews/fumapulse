@@ -96,6 +96,37 @@ for (const g of a) if (b.has(g)) hit++;
 return (2 * hit) / (a.size + b.size);
 }
 
+/**
+* 选项映射专用相似度：多重集二元组（II 与 III 可区分），
+* 精确相等优先，其次按相似度、再按长度差决胜。
+*/
+function optionMatchScore(pasted: string, correct: string): number {
+const p = normalizeText(pasted);
+const c = normalizeText(correct);
+if (!p || !c) return 0;
+if (p === c) return 2;
+const count = (s: string) => {
+const m = new Map<string, number>();
+for (let i = 0; i + 2 <= s.length; i++) {
+const g = s.slice(i, i + 2);
+m.set(g, (m.get(g) ?? 0) + 1);
+}
+return m;
+};
+const pm = count(p);
+const cm = count(c);
+let inter = 0;
+let total = 0;
+for (const [g, n] of cm) {
+inter += Math.min(n, pm.get(g) ?? 0);
+total += n;
+}
+let pTotal = 0;
+for (const n of pm.values()) pTotal += n;
+const d = total + pTotal === 0 ? 0 : (2 * inter) / (total + pTotal);
+return d - Math.abs(p.length - c.length) * 0.01;
+}
+
 /** 提取带单位/小数/百分比的数字串，用于数字差异重罚。 */
 function extractNumbers(s: string): string[] {
 const out: string[] = [];
@@ -369,15 +400,13 @@ const correctTexts = letters
 
 if (parsed.lettered && parsed.options.length >= 2) {
 // 按选项文字把答案换算到粘贴文本的字母顺序
-const pastedGrams = parsed.options.map((o) => grams(normalizeText(cleanPaste(o))));
 const mapped: string[] = [];
 let mapOk = true;
 for (const text of correctTexts) {
-const tg = grams(normalizeText(cleanPaste(text)));
 let bestIdx = -1;
 let bestScore = 0;
-pastedGrams.forEach((pg, i) => {
-const s = dice(tg, pg);
+parsed.options.forEach((opt, i) => {
+const s = optionMatchScore(cleanPaste(opt), cleanPaste(text));
 if (s > bestScore) {
 bestScore = s;
 bestIdx = i;
