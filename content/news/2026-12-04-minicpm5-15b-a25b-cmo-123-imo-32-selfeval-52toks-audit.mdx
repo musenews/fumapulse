@@ -1,0 +1,72 @@
+---
+title: "社区热议：面壁 MiniCPM5-15B 拿下 CMO 金牌 123 分、AA-Index 20B 以下第一——但 IMO 的 32 分是自测，iPhone 上 52 tok/s 还藏着内存条件"
+description: "面壁智能 12 月 4 日开源端侧智能体基座 MiniCPM5-15B-A2.5B（Apache 2.0），CMO 2026 决赛 123/126 获官方金牌认定、AA-Index 11 分居 20B 以下第一、iPhone 18 Pro Max 解码 52 tok/s。本文按 Hugging Face 官方模型卡原文拆五笔账：CMO 官方认定与 IMO 自测的证据等级差、52 与 30 tok/s 的内存条件、22/36 基准第一的基线选择、vLLM/SGLang 需未发布 PR 的部署门槛、以及历史思维链不剥离的集成坑。"
+date: "2026-12-04"
+category: "基础模型"
+tags: ["MiniCPM5", "面壁智能", "端侧模型", "开源权重", "MoE", "数学推理", "Agent"]
+readingTime: "7 分钟"
+sourceUrl: "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B"
+sourceName: "Hugging Face 官方模型卡 openbmb/MiniCPM5-15B-A2.5B（2026-12-04 发布：架构参数、AA-Index 11 与 20B 以下第一、CMO 123/126 官方金牌认定与 IMO 自测 32 分、iPhone 52/30 tok/s 与约 3GB 内存条件、36 基准 22 项第一、RL+OPD 22 位教师与 +7.85 分、vLLM/SGLang 未合并 PR 号、思维链回传要求、Apache 2.0 许可）· IT之家 2026-12-04 报道（社区热议锚点：发布与开源消息、框架接入清单）"
+featured: true
+---
+
+面壁智能 12 月 4 日发布并开源 MiniCPM5-15B-A2.5B，定位「原生端侧智能体基座」，IT之家同日报道了三个最抓眼的数字：AA-Index 11 分、20B 以下模型第一；CMO 2026 决赛 123 分（满分 126）获官方金牌认定；iPhone 18 Pro Max 上解码 52 tok/s。模型卡原文把细节写得相当全，恰好适合逐项对账。
+
+先说结论：**这台 15B 总参数、2.5B 激活的 MoE 确实把端侧模型的上限往上推了一截，Apache 2.0 加一整套量化与多芯片版本也足够诚意；但三块招牌的证据等级各不相同——CMO 是官方认定，IMO 的 32 分是自测（好在评测代码公开），52 tok/s 是无内存限制条件下的数字，日常约 3GB 内存时是 30 tok/s。部署还有一道门槛：vLLM 与 SGLang 都要等未合并的 PR。**
+
+## 第一笔账：数学金牌——CMO 是官方的，IMO 是自测的
+
+模型卡的措辞值得逐字读：CMO 2026 决赛是「officially participated... earning an official gold-medal certification with a score of 123 out of 126」——与人类选手同场测试、官方金牌认定，这是硬证据。IMO 2026 则是「achieved a score of 32 in a self-evaluation」，超过金牌线 29 分——**自测**。面壁把 IMO 评测代码放在仓库的 `eval/imo-harness` 公开复现，这是自测里最体面的做法，但自测与官方同场之间仍隔着题目保密性、评分一致性、尝试次数口径三层差异。
+
+| 宣称 | 分数 | 证据等级 |
+| --- | --- | --- |
+| CMO 2026 决赛 | 123 / 126，官方金牌认定 | 官方同场测试（模型卡原文） |
+| IMO 2026 | 32（金牌线 29） | 自测，评测代码 `eval/imo-harness` 公开 |
+| AA-Index | 11，20B 以下第一 | 厂商转述榜单，超 Muse Glimmer-30B 等 |
+| 36 项基准 | 22 项居 MoE 基线第一 | 厂商自选基线集（见第三笔账） |
+
+「首个达到 IMO 金牌水准的端侧模型」这个表述，准确版本是「首个在公开自测中达到 IMO 金牌线的端侧模型」。CMO 的 123 分已经足够强，不需要借 IMO 的光——把两块牌子分开挂，反而更可信。
+
+## 第二笔账：52 tok/s——先看内存条件再看速度
+
+模型卡给了两个速度：iPhone 18 Pro Max **无内存限制**时 52 tok/s；内存占用约 3GB 时 30 tok/s。日常手机场景（后台有其他 App、系统留内存）对应的是后者，52 是实验室上限。30 tok/s 本身对端侧对话已经够用（阅读速度约 5–8 tok/s），但引用时不能把上限当日常。
+
+架构上能做到这点靠的是稀疏度：15B 总参数、每 token 只激活 2.5B，28 层中第 1–27 层为 MoE（160 个路由专家、激活 16+1 共享），上下文 524,288。预取路由训练（原生 prefetch-routing）在 LES 1.0 基础上把专家预取预测准确率平均提升约 11%——专家权重提前加载，端侧的内存带宽瓶颈才不至于卡死解码。权重体积账：BF16 约 30GB（15B×2 字节，估算），手机上实际跑的是 Q3/Q4 量化版（约 6–8GB 量级，估算），模型卡推荐 iOS 用 Q3_gud-LCO-GGUF 版。
+
+## 第三笔账：22/36 第一——基线是厂商选的
+
+「在 36 项基准中 22 项居 MoE 基线第一」「总体能力超过参数量两倍多的 Qwen3.6-35B-A3B」都是厂商口径：基线集合、每项基准的提示词与采样设置由厂商决定，模型卡未逐项公布。AA-Index 11 分相对独立一些（第三方榜单），但 11 分的绝对水平也提醒读者：20B 以下第一，离前沿闭源模型仍有量级差距，端侧定位的取舍是「隐私与离线」换「绝对智能」。
+
+训练侧倒是写得具体：预训练—中训练—大规模后训练三段，后训练用 JustRL-II 做长程强化学习训出 22 位领域教师，再用多教师在线策略蒸馏（MOPD）合并成单个模型，Agent 基准平均比 SFT 基线高 7.85 分。发布矩阵也罕见地全：Base / Midtrain / SFT / 最终版四档检查点，加上 GGUF、Q3、Q4、MLX、GPTQ、DSpark 草稿模型、LiteRT，还通过 FlagOS 提供昇腾、平头哥真武、海光、昆仑芯、沐曦、摩尔线程、天数智芯等国产芯片的 BF16 版本——端侧加国产算力，这个组合在国内开源模型里确实少见。
+
+## 第四笔账：部署门槛——两个框架都要等 PR
+
+模型卡明说：vLLM 需用包含 PR #69127 与 #69128 的最新 main 分支（或 nightly wheel），SGLang 需 PR #52071 与 #52072 的 main 分支；Transformers 需 5.25.0 以上。也就是说发版当天，稳定版框架还跑不了这个模型，要么用源码构建，要么等下一个正式版。llama.cpp 则要求 b12847 或更高版本。赶时间的生产部署先选 GGUF + llama.cpp 或等框架发版，拿 nightly 上生产前先掂量回滚成本。
+
+<Callout type="warn">
+发版当天 vLLM/SGLang 稳定版均不支持 MiniCPM5（需未合并 PR 的 main 分支或 nightly）。llama.cpp 部署时模型卡特别提醒加 --min-p 0：其默认 min_p=0.05 会丢弃低概率 token，反而容易触发重复输出。
+</Callout>
+
+## 第五笔账：集成坑——历史思维链必须回传
+
+模型卡里藏着一条对 Agent 集成最关键的说明：当前 chat_template **不剥离历史思维链**，多步工具调用时强烈建议把上一轮的 `reasoning_content` 一并传回，以保持思维连续性与 Prefix KV Cache 命中率。忘了回传不会报错，只会让多轮任务质量悄悄变差、缓存命中率掉下来——这类「不报错的坑」最难排查。思考模式默认开启，关思考要在请求里显式传 `enable_thinking: false`（不同协议字段不同：Chat Completions 用 chat_template_kwargs，Responses 用 reasoning.effort，Anthropic Messages 用 thinking.type）。
+
+本地起服务的命令模型卡给了现成的（llama.cpp 路径）：
+
+```bash
+# llama.cpp b12847+，Q4_K_M 量化版起 OpenAI 兼容服务
+./llama-server -m MiniCPM5-15B-A2.5B-Q4_K_M.gguf -a MiniCPM5-15B-A2.5B \
+  --port 8080 -ngl 99 -fa on --min-p 0 -c 8192 --jinja
+
+# 加 DSpark 草稿模型做投机解码（输出与目标模型一致，量化版接受率下降时把 n-max 降到 2）
+./llama-server -m MiniCPM5-15B-A2.5B-Q4_K_M.gguf -a MiniCPM5-15B-A2.5B \
+  --port 8080 -ngl 99 -fa on --min-p 0 -c 8192 --jinja \
+  -md MiniCPM5-15B-A2.5B-DSpark.gguf --spec-type draft-dspark \
+  --spec-draft-n-max 7 --spec-draft-p-min 0 --n-gpu-layers-draft 99
+```
+
+不想本地部署的，模型卡也给了托管 API 入口（MiniCPM 开放平台，base URL 为 api.modelbest.cn/v1，模型名 MiniCPM5-15B-A2.5B），以及经 CC Switch 接入 Claude Code、Codex、DeepSeek Harness、WorkBuddy 的验证结论。
+
+## 结论：端侧新上限，招牌分开看
+
+MiniCPM5-15B-A2.5B 的真实成就是把「能在手机上跑的模型」推到了 CMO 金牌级推理加通用 Agent 能力的水平，Apache 2.0 与全矩阵发布让它可以立刻被集成。读它的宣称时把三块招牌分开：CMO 123 分是官方认定、含金量最高；IMO 32 分是可复现的自测；52 tok/s 是无内存限制的上限，日常按 30 tok/s 规划。部署前先确认框架版本（vLLM/SGLang 等 PR 合并），集成时别忘了回传历史思维链。做到这几条，它就是目前端侧 Agent 最值得一试的开源选项之一。
