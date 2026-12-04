@@ -1,0 +1,83 @@
+---
+title: "OpenEmbed 把多模态嵌入的后训练全摊开：9B 在 MMEB-V2 拿 81.1、ViDoRe V3 压过三家 API——但权重是 CC BY-NC，商用先过许可这一关"
+description: "加州大学圣克鲁兹分校团队 12 月 1 日发布 OpenEmbed：0.8B–9B 四档多模态嵌入模型，51M 条查询-目标训练对、训练代码、教师嵌入缓存与权重全部公开，9B 在 MMEB-V2 图像 36 任务得 81.1、视觉文档 24 任务得 82.4，ViDoRe V3 的 59.7 高于 Voyage、Gemini 与 Amazon Nova 的公开分。本文拆三笔账：分数与最强开源权重还差多少、两阶段配方里蒸馏与数据各自贡献了几分、以及 CC BY-NC 4.0 权重与混合许可数据集划出的商用边界。"
+date: "2026-12-04"
+category: "开源生态"
+tags: ["OpenEmbed", "多模态嵌入", "MMEB-V2", "ViDoRe", "开源权重", "Qwen3.5", "RAG", "UCSC"]
+readingTime: "7 分钟"
+sourceUrl: "https://arxiv.org/abs/2612.02432v1"
+sourceName: "OpenEmbed 论文 arXiv:2612.02432（2026-12-01，Liu 等 6 人）· UCSC-VLAA 官方项目页（模型表、数据清单与快速上手代码）"
+featured: true
+---
+
+多模态嵌入模型——把文字、图片、文档页映射到同一个向量空间、供检索排序的那一层——长期被大厂锁在 API 后面：Google、Amazon、Voyage、字节的 Seed 只给接口，阿里、腾讯、英伟达给权重但不给后训练数据与配方。OpenEmbed 是 UC Santa Cruz 的 VLAA 团队 12 月 1 日交出的反例：基于 Qwen3.5 骨干的 0.8B、2B、4B、9B 四档模型，连同 109 个精选数据集的 51M 条查询-目标对（每条带来源溯源）、JAX 训练代码、11.9M 条缓存教师嵌入一起公开。口号是「全开放」，分数也确实打进了第一梯队。下面三笔账逐项对。
+
+## 第一笔账：分数——赢了 API，没赢最强开源权重
+
+主基准 MMEB-V2 的口径先说清：图像分是 36 个任务（10 分类、10 视觉问答、12 检索、4 定位）的 Hit@1 均值，每个查询要在 1000 个候选中排第一；视觉文档分是 24 个任务的 nDCG@5 均值。评测用的是官方 Qwen3-VL-Embedding 评测代码，基线分分自报与复现两种来源（项目页标注 * 为作者复现）。
+
+| 模型 | MMEB-V2 图像（36 任务 Hit@1） | MMEB-V2 视觉文档（24 任务 nDCG@5） | ViDoRe V3（nDCG@10） |
+| --- | --- | --- | --- |
+| OpenEmbed-9B | 81.1（定位单项 97.6） | 82.4 | 59.7 |
+| OpenEmbed-2B | 79.07 | 80.5 | — |
+| VLM2Vec-V2 2B（此前最强全开放） | 64.9 | 69.2 | — |
+| WeMM-Embedding 9B | 81.8 | 83.2 | — |
+| Ovis（图像） | 84.0 | — | — |
+| Qwen3-VL-8B / Nemotron 8B | — | — | 60.4 / 61.6 |
+| Voyage / Gemini / Amazon Nova API | — | — | 56.7 / 55.0 / 51.4 |
+
+逐项复算：「2B 超过 VLM2Vec-V2 达 14 分与 11 分」是 79.07−64.9=14.17 与 80.5−69.2=11.3，成立，这是同为「数据+代码+权重全开放」口径下的真实跃升。ViDoRe V3（8 个公开集、英文查询、含法语文档的跨语言检索）上 59.7 对 Voyage +3.0、Gemini +4.7、Nova +8.3，「压过三家 API」成立——但要注意这组 API 分数来自各家公开结果的转录与重算、不是同场重跑，且同一张表里 Qwen3-VL-8B（60.4）与 Nemotron 8B（61.6）都在它上面。MMEB-V2 上 9B 对 WeMM-Embedding 落后 0.7 与 0.8 分、图像对 Ovis 落后 2.9 分。结论要分开说：**OpenEmbed 是「全开放」类别的第一名，不是开源权重的总冠军**；它赢的是可复现性，分数上与只给权重的那几家还差一口气。作者还做了训练-评测重叠检查：25 个语料页与不同法语训练问题同现，移除后均值变动不超过 0.04 分——这一项的诚实度值得点名。
+
+还有一个对选型更实用的数字：把向量截断到 64 维（重归一化）后，OpenEmbed-2B 图像分 75.2，高于 WeMM-2B 的 74.3 与 Qwen3-VL-Embedding-2B 的 66.8（256 维以上 WeMM 反超）。向量存储账：100 万文档 × 64 维 × 4 字节 = 256MB，1024 维则是 4GB——低维不掉分对大规模文档库是真金白银。
+
+## 第二笔账：配方——蒸馏值 2.35 分，数据值 12 分，但对照组有水分
+
+训练分两阶段：阶段一对比学习（语言塔与视觉塔都挂 LoRA，视觉塔用缩小的 LoRA 规模），109 个数据集统一改写成「查询-目标」格式，图像编辑任务把参考图本身当显式负例；9B 额外采样一个 13 数据集的网络池（阶段一 7.0M 对）。阶段二加「解耦蒸馏」：学生同时学教师对正例的偏好强度和教师对负例之间的排序。嵌入向量取专用 `<embedding>` token 处 L2 归一化的最终隐藏状态。
+
+论文的对照实验是这篇发布里最有含金量的部分，三个数字值得记住：
+
+| 对照 | 图像分 | 视觉文档分 | ViDoRe V3 |
+| --- | --- | --- | --- |
+| 2B 完整配方 | 79.07 | 80.5 | — |
+| 2B 去蒸馏对照（同训练时长、同加宽适配器） | 76.72 | 78.0 | — |
+| 蒸馏净贡献 | +2.35 | +2.49 | — |
+| 2B 精选混合（26.1M 对预算） | 77.34 | 78.2 | 52.8 |
+| 2B 30 数据集基准混合（同预算） | 65.29 | 74.4 | 46.3 |
+| 数据混合净贡献 | +12.05 | +3.81 | +6.52 |
+
+蒸馏那组对照排除了「只是训得更久」的解释，四个尺寸上差值均为正——这是可信的因果证据，但它证明的是「蒸馏有用」，不证明教师到底传了什么。数据那组要打折看：基准混合只有 1.045M 条记录、为凑满 26.1M 预算平均每条被采样约 25 次，所以 +12.05 分测的是「混合设计+采样策略」整体、不是纯数据量。另外两个小项：视觉塔轻量 LoRA 比冻结高 1.24 分、全量微调反而低 0.58 分；页面负例给视觉文档 +0.41、ViDoRe +0.49；解耦蒸馏相对标准蒸馏在文档两项上 +0.60 与 +1.52。
+
+部署账很轻：BF16 权重 0.8B 约 1.6GB、2B 约 4GB、4B 约 8GB、9B 约 18GB；官方 Colab 在免费 T4 上以 float32 跑 2B 约占 10GB 显存，与 8GB 权重+运行时开销的估算吻合。模型以 Transformers / Sentence Transformers 加载、无需远程代码，vLLM 可直接服务。一个坑：必须用 transformers ≥5.15.0 与 sentence-transformers ≥5.7.0，旧版本会残留上一批图像的位置偏移、在后续无图批次上报错。
+
+## 第三笔账：许可——「全开放」不等于「可商用」
+
+<Callout type="warn">
+OpenEmbed 权重是 CC BY-NC 4.0——非商业许可。代码是 Apache 2.0，但 109 个训练数据集的许可五花八门：项目页逐集标注了 Permissive、Non-commercial、No license stated 三类（ImageNet-21k、ScaleEdit-12M、MS MARCO 等均为非商业）。也就是说：拿权重做商业产品、或用这套数据训自己的商用模型，都不在许可覆盖内。「全开放」开放的是可复现性与研究自由，不是商用授权；商用选型仍要回到 Apache 2.0 的权重（如 Qwen 系）或 API。阶段二蒸馏的两个教师本身是开源权重、其后训练数据未公开，作者公开了缓存教师嵌入（11.9M 向量 / 75 数据集）供复查。
+</Callout>
+
+能力边界同样要写清：它只处理文本、图像与文档页，不支持视频与音频（VLM2Vec-V2 覆盖视频）；MIEB 的组合性任务上明显落后。适合它的场景是：需要自托管、要改训练配方、或做可复现研究的图文/文档检索——比如把自己的文档库建成可审计的向量检索基线，再决定是否换商用权重。可直接跑的官方上手代码（指令措辞必须与训练时一致，模型卡逐任务列明）：
+
+```python
+# pip install torch torchvision "transformers>=5.15.0" "sentence-transformers>=5.7.0"
+import torch
+from PIL import Image
+from sentence_transformers import SentenceTransformer
+
+model = SentenceTransformer("UCSC-VLAA/OpenEmbed-2B", model_kwargs={"dtype": torch.bfloat16})
+
+queries = model.encode([
+    "Find me an everyday image that matches the given caption: A brown dog running on a beach.",
+    "Find a document image that matches the given query. What was the revenue in 2023?",
+])
+candidates = model.encode([
+    {"image": Image.open("dog.jpg"), "text": "Represent the given image."},
+    {"image": Image.open("annual_report_page.png")},
+])
+print(model.similarity(queries, candidates))
+
+# 显存账：BF16 权重 ≈ 参数量×2 字节 → 0.8B/2B/4B/9B ≈ 1.6/4/8/18 GB
+# 向量存储：100 万文档 × 维度 × 4 字节（float32）→ 64 维 256MB / 256 维 1GB / 1024 维 4GB
+# 64 维截断后 2B 图像分仍有 75.2，大库优先试低维
+```
+
+一句话收尾：OpenEmbed 把多模态嵌入的后训练从黑箱变成了可复现的公共基线，分数打到 API 水平、配方贡献拆得清清楚楚；唯独许可停在非商业——把它当研究与选型的标尺用，别直接搬进收费产品。
