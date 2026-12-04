@@ -10,6 +10,8 @@
 
 interface Env {
   GEMINI_API_KEY?: string;
+  DEEPSEEK_API_KEY?: string;
+  DEEPSEEK_BASE_URL?: string;
 }
 
 interface PagesContext {
@@ -53,9 +55,16 @@ const ALLOWED_MODELS = [
   'gemini-4-hydrogen',
   'gemini-3.5-flash-lite',
   'gemini-3.8-flash',
+  'deepseek-chat',
 ] as const;
 
 type AllowedModel = (typeof ALLOWED_MODELS)[number];
+
+const GEMINI_MODELS: AllowedModel[] = [
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+];
 
 const ALLOWED_INLINE_MIME_TYPES = new Set([
   // Images
@@ -193,7 +202,11 @@ function buildFallbackOrder(requested?: string): AllowedModel[] {
   const picked = ALLOWED_MODELS.includes(requested as AllowedModel)
     ? (requested as AllowedModel)
     : 'gemini-4-hydrogen';
-  return [picked, ...ALLOWED_MODELS.filter((m) => m !== picked)];
+  if (picked === 'deepseek-chat') {
+    return ['deepseek-chat', ...GEMINI_MODELS];
+  }
+  // Gemini 优先，全部失败时自动切 DeepSeek 兜底
+  return [picked, ...GEMINI_MODELS.filter((m) => m !== picked), 'deepseek-chat'];
 }
 
 export async function onRequestOptions(context: PagesContext): Promise<Response> {
@@ -208,11 +221,12 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   }
 
   const apiKey = (env.GEMINI_API_KEY ?? '').trim();
-  if (!apiKey) {
+  const deepseekKey = (env.DEEPSEEK_API_KEY ?? '').trim();
+  if (!apiKey && !deepseekKey) {
     return jsonError(
       request,
       503,
-      '月球终端尚未配置 GEMINI_API_KEY 环境变量，请先在 Cloudflare Pages 后台添加。',
+      '月球终端尚未配置 GEMINI_API_KEY / DEEPSEEK_API_KEY 环境变量，请先在 Cloudflare Pages 后台添加。',
     );
   }
 
@@ -247,6 +261,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
 
   const contents: Array<{ role: 'user' | 'model'; parts: Array<Record<string, unknown>> }> = [];
   let totalInlineBytes = 0;
+  let hasInlineAttachment = false;
 
   for (const m of rawMessages) {
     const role: 'user' | 'model' = m.role === 'assistant' ? 'model' : 'user';
@@ -280,6 +295,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
           return jsonError(request, 400, `文件「${safeName}」超过 10MB 限制，请压缩后再试`);
         }
         totalInlineBytes += att.data.length;
+        hasInlineAttachment = true;
         if (totalInlineBytes > MAX_TOTAL_INLINE_B64) {
           return jsonError(request, 400, '本次对话附带的文件总大小超过限制，请分批上传或清空对话重试');
         }
@@ -320,35 +336,74 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     },
   };
 
+  const deepseekBase = (env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com').replace(/\/+$/, '');
+  const deepseekPayload = {
+    model: 'deepseek-chat',
+    stream: true,
+    temperature: 0.7,
+    max_tokens: 3072,
+    messages: [
+      { role: 'system', content: buildSystemInstruction(body.article) },
+      ...contents.map((c) => ({
+        role: c.role === 'model' ? 'assistant' : 'user',
+        content: c.parts
+          .map((p) => (typeof p.text === 'string' ? p.text : ''))
+          .filter(Boolean)
+          .join('\n'),
+      })),
+    ],
+  };
+
   const candidates = buildFallbackOrder(body.model);
   let upstream: Response | null = null;
   let usedModel: AllowedModel = candidates[0];
+  let usedProvider: 'gemini' | 'deepseek' = 'gemini';
   let lastStatus = 502;
-  let lastErrMsg = 'Gemini 上游服务暂不可用';
+  let lastErrMsg = '上游服务暂不可用';
 
   for (const model of candidates) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+    const isDeepseek = model === 'deepseek-chat';
+    if (isDeepseek && !deepseekKey) continue;
+    if (!isDeepseek && !apiKey) continue;
+    if (isDeepseek && hasInlineAttachment) {
+      lastErrMsg = 'DeepSeek 不支持图片/PDF/音频附件，请切换 Gemini 模型';
+      continue;
+    }
+    const url = isDeepseek
+      ? `${deepseekBase}/chat/completions`
+      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
     try {
       const res = await fetch(url, {
         method: 'POST',
-        headers: {
-          'x-goog-api-key': apiKey,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(geminiPayload),
+        headers: isDeepseek
+          ? {
+              Authorization: `Bearer ${deepseekKey}`,
+              'Content-Type': 'application/json',
+            }
+          : {
+              'x-goog-api-key': apiKey,
+              'Content-Type': 'application/json',
+            },
+        body: JSON.stringify(isDeepseek ? deepseekPayload : geminiPayload),
       });
 
       if (res.ok && res.body) {
         upstream = res;
         usedModel = model;
+        usedProvider = isDeepseek ? 'deepseek' : 'gemini';
         break;
       }
 
       lastStatus = res.status;
       const errText = await res.text().catch(() => '');
       try {
-        const parsed = JSON.parse(errText) as { error?: { message?: string } };
-        lastErrMsg = parsed.error?.message || errText.slice(0, 200) || `HTTP ${res.status}`;
+        const parsed = JSON.parse(errText) as {
+          error?: { message?: string } | string;
+        };
+        lastErrMsg =
+          (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ||
+          errText.slice(0, 200) ||
+          `HTTP ${res.status}`;
       } catch {
         lastErrMsg = errText.slice(0, 200) || `HTTP ${res.status}`;
       }
@@ -403,18 +458,28 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
             if (!jsonStr || jsonStr === '[DONE]') continue;
 
             try {
-              const chunk = JSON.parse(jsonStr) as {
-                candidates?: Array<{
-                  content?: {
-                    parts?: Array<{ text?: string; thought?: boolean }>;
-                  };
-                }>;
-              };
-              const parts = chunk.candidates?.[0]?.content?.parts ?? [];
-              for (const part of parts) {
-                if (part.thought) continue;
-                if (typeof part.text === 'string' && part.text.length > 0) {
-                  emit({ type: 'delta', text: part.text });
+              if (usedProvider === 'deepseek') {
+                const chunk = JSON.parse(jsonStr) as {
+                  choices?: Array<{ delta?: { content?: string } }>;
+                };
+                const text = chunk.choices?.[0]?.delta?.content;
+                if (typeof text === 'string' && text.length > 0) {
+                  emit({ type: 'delta', text });
+                }
+              } else {
+                const chunk = JSON.parse(jsonStr) as {
+                  candidates?: Array<{
+                    content?: {
+                      parts?: Array<{ text?: string; thought?: boolean }>;
+                    };
+                  }>;
+                };
+                const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+                for (const part of parts) {
+                  if (part.thought) continue;
+                  if (typeof part.text === 'string' && part.text.length > 0) {
+                    emit({ type: 'delta', text: part.text });
+                  }
                 }
               }
             } catch {

@@ -147,6 +147,7 @@ const MODELS = [
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
   { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
   { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+  { id: 'deepseek-chat', label: 'DeepSeek Chat' },
 ] as const;
 
 type ModelId = (typeof MODELS)[number]['id'];
@@ -280,16 +281,16 @@ ${candText}
 
 只输出一个 JSON 对象，不要输出任何其他文字：{"index":候选编号,"letter":"答案字母","text":"正确选项文字"}`;
 
-    try {
+    const callModel = async (tryModel: string): Promise<QuizAnswer | null> => {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'gemini-3.5-flash-lite',
+          model: tryModel,
           messages: [{ role: 'user', text: prompt }],
         }),
       });
-      if (!res.ok || !res.body) return localFallback();
+      if (!res.ok || !res.body) return null;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -314,14 +315,14 @@ ${candText}
         }
       }
       const jsonMatch = full.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) return localFallback();
+      if (!jsonMatch) return null;
       const parsed = JSON.parse(jsonMatch[0]) as {
         index?: number;
         letter?: string;
         text?: string;
       };
       const idx = typeof parsed.index === 'number' ? parsed.index : 0;
-      if (idx < 1 || idx > cands.length) return localFallback();
+      if (idx < 1 || idx > cands.length) return null;
       const chosen = cands[idx - 1];
       const q = chosen.question;
       const isJudgment = q.a === '正确' || q.a === '错误';
@@ -346,6 +347,19 @@ ${candText}
         score: chosen.score,
         viaAI: true,
       };
+    };
+
+    try {
+      // Gemini 优先，失败或答不出时切 DeepSeek
+      for (const tryModel of ['gemini-3.5-flash-lite', 'deepseek-chat']) {
+        try {
+          const result = await callModel(tryModel);
+          if (result) return result;
+        } catch {
+          // try next model
+        }
+      }
+      return localFallback();
     } catch {
       return localFallback();
     }

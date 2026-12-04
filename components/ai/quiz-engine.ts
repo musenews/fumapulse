@@ -133,7 +133,9 @@ s = s
 .replace(/\bst_[A-Za-z0-9]+\b/gi, ' ')
 .replace(/20\d{2}[-/年]\d{1,2}[-/月]\d{1,2}日?/g, ' ')
 .replace(/(?<!\d)\d{6,}(?!\d)/g, ' ')
-.replace(/[\]]/g, ' ')
+.replace(/[【\[]\s*(单选题|多选题|判断题|单选|多选|判断)\s*[】\]]/g, ' ')
+.replace(/[（(]\s*(单选题|多选题|判断题|单选|多选|判断)\s*[）)]/g, ' ')
+.replace(/待检查/g, ' ')
 .replace(/(^|\s)(单选题|多选题|判断题|单选|多选)(?=\s|$)/g, ' ')
 .replace(/[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]/g, ' ')
 .replace(/共\s*\d+\s*题/g, ' ')
@@ -144,7 +146,7 @@ return s;
 function stripSerial(line: string): string {
 return line
 .replace(/^\s*第\s*\d+\s*题\s*[.、:：]?\s*/, '')
-.replace(/^\s*[\]]\s*/, '')
+.replace(/^\s*[【\[]\s*\d+\s*[】\]]\s*/, '')
 .replace(/^\s*\(\s*\d+\s*\)\s*/, '')
 .replace(/^\s*(?:Q|No\.?)\s*\d+\s*[.、:：]?\s*/i, '')
 .replace(/^\s*\d+\s*[.、:：]\s*/, '')
@@ -215,7 +217,7 @@ return { stem, options: [], fullText: noSerial, lettered: false};
 export function splitPastes(raw: string): string[] {
 const text = raw.replace(/\r\n/g, '\n').trim();
 if (!text) return [];
-const boundaryRe = /(?:^|\n)\s*\d{1,3}\s+(?:st_[A-Za-z0-9]+\s+)?(?=[^\d\s])/g;
+const boundaryRe = /(?:^|\n)\s*(?:[（(]\s*(?:单选题|多选题|判断题|单选|多选|判断)\s*[）)]\s*)?[1-9]\d{0,2}\s+(?:st_[A-Za-z0-9]+\s+)?(?=[^\d\s])/g;
 const starts: number[] = [];
 let m: RegExpExecArray | null;
 while ((m = boundaryRe.exec(text))) {
@@ -233,9 +235,9 @@ if (allStarts.length >= 2) {
 const parts: string[] = [];
 for (let i = 0; i < allStarts.length; i++) {
 const from = allStarts[i];
-const to = i + 1 < allStarts.length? allStarts[i + 1]: text.length;
+const to = i + 1 < allStarts.length ? allStarts[i + 1] : text.length;
 const part = text.slice(from, to).trim();
-if (part) parts.push(part);
+if (part && (/[（(]\s*[）)]/.test(part) || /[A-J]\s*[.、)）]/.test(part) || /[。？?]/.test(part))) parts.push(part);
 }
 if (parts.length >= 2) return parts;
 }
