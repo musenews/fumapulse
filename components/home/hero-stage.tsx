@@ -706,7 +706,7 @@ export function HeroStage() {
       mascotClicksRef.current = 0;
       mascotClickTimerRef.current = null;
       openLunarAI({ source: 'mascot' });
-    }, 550);
+    }, 800);
   };
 
   return (
