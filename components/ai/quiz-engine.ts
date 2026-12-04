@@ -480,6 +480,23 @@ scored.sort((a, b) => b.score - a.score);
 return scored.slice(0, n).map((s) => ({ question: s.item.q, score: s.score}));
 }
 
+/**
+* 用指定候选题生成最终答案：字母由本地按粘贴选项顺序换算，
+* 不依赖 AI 的字母判断（AI 只负责选出是哪道题）。
+*/
+answerWith(raw: string, question: BankQuestion): QuizAnswer {
+const parsed = parseOne(raw);
+const item =
+this.indexed.find((i) => i.q === question) ??
+this.indexed.find(
+(i) => i.stemNorm === normalizeText(cleanPaste(question.s)) && i.q.a === question.a,
+);
+if (!item) {
+return { found: false, answer: '', answerText: '', uncertain: true, matched: null, score: 0 };
+}
+return this.buildAnswer(item, parsed, 1, false);
+}
+
 answerOne(raw: string): QuizAnswer {
 const parsed = parseOne(raw);
 const stemNorm = normalizeText(parsed.stem);

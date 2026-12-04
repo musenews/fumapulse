@@ -274,12 +274,12 @@ ${part}
 【题库检索到的候选题】
 ${candText}
 
-请找出与用户粘贴是同一道题的候选，并给出答案：
-- letter 按用户粘贴文本中选项的出现顺序定（第一个出现的选项是 A，依此类推）；粘贴里找不到正确选项时用题库答案字母；判断题 letter 填「正确」或「错误」；多选题填多个字母连写。
-- text 填正确选项的文字（判断题填空字符串）。
+请找出与用户粘贴是同一道题的候选，并给出该候选题库答案对应的正确选项文字：
+- text 填候选题库答案字母对应的选项原文（多选题多个选项原文用「；」分隔；判断题填空字符串）。
 - 如果没有任何候选与粘贴题目是同一道题，index 填 0。
+- 不需要给出字母，字母由程序按粘贴顺序换算。
 
-只输出一个 JSON 对象，不要输出任何其他文字：{"index":候选编号,"letter":"答案字母","text":"正确选项文字"}`;
+只输出一个 JSON 对象，不要输出任何其他文字：{"index":候选编号,"text":"正确选项原文"}`;
 
     const callModel = async (tryModel: string): Promise<QuizAnswer | null> => {
       const res = await fetch('/api/chat', {
@@ -318,32 +318,24 @@ ${candText}
       if (!jsonMatch) return null;
       const parsed = JSON.parse(jsonMatch[0]) as {
         index?: number;
-        letter?: string;
         text?: string;
       };
       const idx = typeof parsed.index === 'number' ? parsed.index : 0;
       if (idx < 1 || idx > cands.length) return null;
       const chosen = cands[idx - 1];
       const q = chosen.question;
-      const isJudgment = q.a === '正确' || q.a === '错误';
-      const bankText = isJudgment
-        ? ''
-        : q.a
-            .replace(/[^A-J]/g, '')
-            .split('')
-            .map((ch) => q.o[ch.charCodeAt(0) - 65] ?? '')
-            .filter(Boolean)
-            .join('；');
-      const letter = (parsed.letter ?? '').trim().toUpperCase();
-      const validLetter = isJudgment
-        ? letter === '正确' || letter === '错误'
-        : /^[A-J]+$/.test(letter);
+      // 字母由本地按粘贴顺序换算，不用 AI 的字母判断
+      const local = engine.answerWith(part, q);
+      if (!local.found) return null;
+      const aiText = (parsed.text ?? '').trim();
+      const textMismatch =
+        aiText.length > 0 &&
+        local.answerText.length > 0 &&
+        aiText.replace(/[\s，。；：、？！,.!?;:()（）]/g, '') !==
+          local.answerText.replace(/[\s，。；：、？！,.!?;:()（）]/g, '');
       return {
-        found: true,
-        answer: validLetter ? letter : q.a,
-        answerText: (parsed.text ?? '').trim() || bankText,
-        uncertain: !validLetter,
-        matched: q,
+        ...local,
+        uncertain: local.uncertain || textMismatch,
         score: chosen.score,
         viaAI: true,
       };
