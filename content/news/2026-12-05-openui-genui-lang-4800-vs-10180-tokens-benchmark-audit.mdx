@@ -1,0 +1,69 @@
+---
+title: "OpenUI 审计账：生成式 UI 语言号称比 JSON 省 67% token——把厂商自测的 7 个场景逐项复算，总量是 4,800 对 10,180（省 52.8%），「最高 67%」只出现在一个场景"
+description: "Thesys 的 OpenUI 12 月 5 日登上 GitHub Trending 日榜（当日 +222 星，总星数 17,076，MIT 协议）：它用一种专为流式输出设计的紧凑语言 OpenUI Lang 替代 JSON 来描述模型生成的界面，README 头条宣称「最高省 67% token」。本文把仓库 benchmarks 目录的厂商自测表逐项复算：7 个 UI 场景合计 OpenUI Lang 4,800 token，对 Vercel JSON-Render 10,180（省 52.8%）、对 Thesys 自家 C1 JSON 9,948（省 51.7%）；67.1% 的峰值只出现在 contact-form 一个场景。省 token 是真账，但场景由厂商挑选、编码器用 GPT-5 的 tiktoken、且对比对象包含自家旧格式——三条口径决定了这组数字能信到哪一步。"
+date: "2026-12-05"
+category: "开源生态"
+tags: ["OpenUI", "生成式 UI", "GenUI", "token 效率", "A2UI", "开源", "Agent"]
+readingTime: "6 分钟"
+sourceUrl: "https://github.com/thesysdev/openui"
+sourceName: "GitHub 仓库 thesysdev/openui（README 全文、Token efficiency benchmarks 七场景表、与 json-render/A2UI/CopilotKit 的对比表、包清单与快速上手命令；2026-12-05 抓取，仓库当日登 GitHub Trending 日榜 +222 星、总星数 17,076、MIT 协议、1,241 次提交）"
+featured: false
+---
+
+12 月 5 日，GitHub Trending 日榜上出现了一个为「模型生成界面」而生的仓库：thesysdev/openui，当日新增 222 星，总星数 17,076，MIT 协议，160 个发布版本。它的主张很直接：模型输出不该只有文本——让模型直接生成结构化 UI，但不要用 JSON，因为 JSON 太费 token。OpenUI 的核心是一种紧凑的流式语言 OpenUI Lang：你先定义组件库，框架据此生成给模型的系统提示，模型流式输出 OpenUI Lang，前端渲染器边收边画。
+
+README 的头条数字是「最高省 67% token」。这组数字来自厂商自己的 benchmarks 目录。本文把这张表逐项复算，并把「能信的部分」和「口径问题」分开。
+
+## 第一笔账：7 个场景复算——总量省 52.8%，67% 是单场景峰值
+
+厂商用 tiktoken（GPT-5 编码器）计量，在 7 个 UI 场景上对比三种格式：Vercel 的 JSON-Render、Thesys 自家的 C1 JSON、以及 OpenUI Lang。原表如下（token 数，厂商口径）：
+
+| 场景 | Vercel JSON-Render | Thesys C1 JSON | OpenUI Lang | 对 Vercel | 对 C1 |
+| --- | --- | --- | --- | --- | --- |
+| simple-table | 340 | 357 | 148 | -56.5% | -58.5% |
+| chart-with-data | 520 | 516 | 231 | -55.6% | -55.2% |
+| contact-form | 893 | 849 | 294 | -67.1% | -65.4% |
+| dashboard | 2,247 | 2,261 | 1,226 | -45.4% | -45.8% |
+| pricing-page | 2,487 | 2,379 | 1,195 | -52.0% | -49.8% |
+| settings-panel | 1,244 | 1,205 | 540 | -56.6% | -55.2% |
+| e-commerce-product | 2,449 | 2,381 | 1,166 | -52.4% | -51.0% |
+| **合计** | **10,180** | **9,948** | **4,800** | **-52.8%** | **-51.7%** |
+
+复算无误：4,800 / 10,180 = 47.2%，即省 52.8%。「最高 67%」来自 contact-form 一个场景（294 对 893，省 67.1%）——表单类场景字段多、结构重复，正是紧凑语法占便宜最大的地方；dashboard 这种数据密集场景只省 45.4%。换算成钱：以每百万输出 token 10 美元的中档模型价粗算，同样一万次 dashboard 生成，JSON 格式约 22.5 美元、OpenUI Lang 约 12.3 美元；省下的不只是钱，还有流式首屏时间——README 对比表给出 60 tok/s 下 4.9 秒对 14.2 秒的延迟对比（厂商口径，基于其 token 比 1x 对 3x 的自述）。
+
+<Callout type="info">
+  口径提醒：7 个场景由厂商挑选、编码器用 GPT-5 的 tiktoken（换 Claude/Gemini 分词器比例会漂移）、对比对象之一是自家旧格式 C1 JSON。仓库 benchmarks/ 目录公开了方法与复现步骤，这是加分项；但在独立复现出现之前，52.8% 应读作「厂商自测上限附近的量级」，不是承诺值。真正决定你省多少的，是你的 UI 结构重复度——表单、列表、卡片墙越密集，省得越多。
+</Callout>
+
+## 第二笔账：它到底省在哪——语法紧凑只是其一，组件白名单才是安全账
+
+OpenUI Lang 省 token 的原理不神秘：JSON 的键名、引号、括号在每个组件上重复出现，紧凑语法把这些结构性开销砍掉。但对生产系统更值钱的是另外两条设计：
+
+- **组件白名单渲染**：模型只能生成你注册过的组件，props 用 Zod schema 预先定义类型契约。模型输出被限制在组件库内，渲染器不执行任意代码——这是生成式 UI 落地时最关键的安全边界，JSON 方案同样能做，但 OpenUI 把它做成了语言层约束。
+- **流式增量解析**：语言为流式输出设计，渲染器随 token 到达逐步画界面，而不是等整段 JSON 闭合。dashboard 场景 1,226 token 在 60 tok/s 下约 20 秒才出全量，流式渲染能把首屏提前到几秒内（具体收益取决于模型速度与组件粒度，厂商未给首屏实测）。
+
+与竞品的对比表（README 自述口径）：token 量 1x 对 Vercel json-render 3x、Google A2UI 3x、CopilotKit OpenGenUI 4x；流式支持 OpenUI 与前两者同为 Yes、CopilotKit 为 Partial；多平台 OpenUI 覆盖 Web/移动/邮件，A2UI 覆盖 Web/iOS/Android；内置数据获取仅 OpenUI 自称 Yes。这张表是厂商单方口径，A2UI 作为 Google 的协议层方案定位不同（协议而非语言+运行时全栈），直接比 token 量并不完全对位——OpenUI 仓库里甚至有 @openuidev/a2ui 包做 A2UI v1.0 协议客户端，说明两者更像互补而非替代。
+
+## 第三笔账：上手成本——包矩阵很全，但「标准」二字要打折
+
+仓库的包清单显示这不是一个玩具：lang-core（框架无关的解析/提示生成/运行时评估）、react-lang / vue-lang / svelte-lang / angular-lang 四个框架运行时、react-ui（预制聊天布局与两套组件库）、langchain（经 AG-UI 流式接入 LangChain/LangGraph）、browser-bundle（CDN 免构建嵌入）、cli（脚手架与提示生成），外加一个 Agent Skill（npx skills add thesysdev/skills --skill openui）让编码 Agent 帮忙搭应用。快速上手一条命令：
+
+```bash
+# 脚手架一个带流式渲染与 OpenUI Lang 支持的聊天应用
+npx @openuidev/cli@latest create --name genui-chat-app
+
+# 或按需装包：React 渲染 + 预制组件库
+npm install @openuidev/react-lang @openuidev/react-ui
+
+# 框架无关后端 / Edge 提示生成
+npm install @openuidev/lang-core
+
+# LangChain / LangGraph Agent 集成（经 AG-UI 流式）
+npm install @openuidev/langchain @langchain/langgraph
+```
+
+「The Open Standard for Generative UI」是仓库的自我定位，需要打折看：它有 spec/ 目录与 ADOPTERS.md，但标准地位取决于采用者而非自称；仓库 2024 年 12 月创建、1,241 次提交、160 个版本，迭代密度是真实的。另一个风险点在提示侧：组件库生成的系统提示本身占输入 token，组件越多提示越长——benchmark 只量了输出侧的 UI 描述，没量输入侧的组件库提示成本。组件库规模大时，输入侧开销会吃掉一部分输出侧节省，这是采用前应该自己测的数。
+
+## 账算到最后
+
+OpenUI 的核心账是成立的：用紧凑语言替代 JSON 描述模型生成的 UI，厂商自测总量省 52.8% 输出 token，表单类场景峰值 67.1%，复现材料公开在仓库里。口径折扣也清楚：场景自选、编码器单一、输入侧提示成本未计、对比表为单方口径。对正在做 Agent 界面的团队，合理的动作是拿自己的三五个真实界面（一个表单、一个列表、一个 dashboard）跑一遍仓库的 benchmark 方法，量出自己的比例再决定——省 token 的方向没悬念，省多少只能自己量。
