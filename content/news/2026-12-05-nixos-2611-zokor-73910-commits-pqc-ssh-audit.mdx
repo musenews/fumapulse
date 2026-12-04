@@ -1,0 +1,86 @@
+---
+title: "NixOS 26.11「Zokor」发布账：73910 次提交、新增 135 个模块——真正值得升级的是默认生成的后量子 SSH 主机密钥，但升级上来的机器不会自动有"
+description: "NixOS 官方 12 月 3 日发布 26.11「Zokor」：3348 名贡献者、73910 次提交，Nixpkgs 新增 8486 个包、更新 23965 个，NixOS 新增 135 个模块与 2276 个配置选项，GNOME 51、GCC 16、PostgreSQL 18 成为新装默认。支持期到 2027 年 6 月 30 日，而旧版 26.05 将在 2026 年 12 月 31 日停止安全更新——留给在役机器的升级窗口只有约四周。本文拆四笔账：数字背后的净增减、OpenSSH 混合 ML-DSA-44/Ed25519 主机密钥「新装才有」的坑、Podman 6 与防火墙默认值两处迁移税、以及可直接执行的升级与自检命令。"
+date: "2026-12-05"
+category: "开源生态"
+tags: ["NixOS 26.11", "Zokor", "Nixpkgs", "后量子密码", "OpenSSH", "ML-DSA-44", "PostgreSQL 18", "GCC 16", "声明式配置"]
+readingTime: "7 分钟"
+sourceUrl: "https://nixos.org/blog/announcements/2026/nixos-2611/"
+sourceName: "NixOS 官方发布公告「NixOS 26.11 released」（2026-12-03，发布经理 Scrumplex 与 yayayayaka：支持期至 2027-06-30、26.05 于 2026-12-31 后停止安全更新、3348 名贡献者与 73910 次提交、Nixpkgs 与模块增减、GNOME 51、GCC 16 与 LLVM 保持 21）· NixOS 26.11 发布说明亮点（经 Linuxiac 与多家独立报道交叉核对：KDE Plasma 6.8、PostgreSQL 18 为新装默认、OpenSSH 默认生成混合 ML-DSA-44/Ed25519 主机密钥、Portmaster/Atlantis/OpenBao Agent 等新模块）· 升级期迁移项（Podman 6、防火墙 checkReversePath 默认值、systemd-boot 引导计数）为发布说明报道口径，升级前应以官方发布说明的 Backward Incompatibilities 一节为准"
+featured: false
+---
+
+12 月 3 日，NixOS 官方发布 26.11「Zokor」。对一个以声明式配置与可回滚著称的发行版，半年一次的稳定版通常只是例行升级；这一版有两个理由值得单独算账：一是时间窗口被压得很紧——26.11 支持到 2027 年 6 月 30 日，而上一版 26.05「Yarara」已正式弃用、2026 年 12 月 31 日后停止安全更新，从发布日算起，在役机器只剩约 28 天决定升不升；二是这一版把后量子密码做进了默认路径——OpenSSH 在新装时默认生成混合 ML-DSA-44/Ed25519 主机密钥。在 Chrome 同周宣布 2027 年 3 月停信 P-256 CA 的背景下，NixOS 把「认证层后量子化」先落在了 SSH 上。
+
+## 第一笔账：73910 次提交的净增减——包集在做减法手术
+
+官方公告给出的总量是 3348 名贡献者、73910 次提交。把增减对开看，这一版的性格很清楚：
+
+| 项目 | 新增 | 更新 | 移除 | 净变化 |
+| --- | --- | --- | --- | --- |
+| Nixpkgs 包 | 8486 | 23965 | 3098 | +5388 |
+| NixOS 模块 | 135 | — | 36 | +99 |
+| 配置选项 | 2276 | — | 759 | +1517 |
+
+移除 3098 个包与 759 个选项不是缩水，而是官方明说的维护性清理——「为保持包集可维护且安全」。对自托管 AI 基础设施的人，新增的 135 个模块里有几件可直接用：Portmaster（应用级防火墙）、Atlantis（Terraform 拉取请求自动化）、OpenBao Agent（开源 Vault 分支的密钥管理）、Zerobyte（自动备份）。过去这类服务要在 NixOS 上跑，往往要自己写 derivation 或套一层容器；现在它们是声明式模块，写进 configuration.nix 即可纳入世代回滚。
+
+桌面与工具链的定版数字：GNOME 51「A Coruña」、KDE Plasma 6.8（各有图形安装镜像）、GCC 16、LLVM 保持 21（以官方公告为准；个别二手报道写 22，与官方不符，引用时以官方为据）、PostgreSQL 18 成为新装默认（system.stateVersion ≥ 26.11 时）、Nix 2.35 带来免守护进程模式。图形 ISO 仍用长期支持的 Linux 6.18 系列保证安装稳定性，7.3 内核已打包供需要新硬件支持的机器选用。
+
+<Callout title="口径说明">
+  本文的包与模块增减、支持期、GNOME 51、GCC 16、LLVM 21 来自 NixOS 官方公告原文；KDE Plasma 6.8、PostgreSQL 18 新装默认、OpenSSH 混合主机密钥与新模块清单来自官方发布说明并经多家独立报道交叉一致；Podman 6、防火墙默认值与 systemd-boot 引导计数为发布说明报道口径。所有迁移项的最终依据是官方发布说明的 Backward Incompatibilities（向后不兼容）一节，升级前务必逐条对照自己启用的服务。
+</Callout>
+
+## 第二笔账：后量子 SSH 主机密钥默认生成——但只给新装的机器
+
+这一版最值得升级的安全变化发生在安装时、且只发生一次：OpenSSH 现在默认生成**混合 ML-DSA-44/Ed25519 主机密钥**，存放在 /etc/ssh/ssh_host_mldsa44_ed25519_key。ML-DSA-44 是 NIST 标准化的后量子签名算法（原 Dilithium）的最小参数集；混合的含义是主机同时持有经典 Ed25519 与后量子 ML-DSA-44 两套身份，攻击者要伪造主机密钥需同时攻破两套。代价是密钥与签名体积大于纯 Ed25519——NixOS 的判断是现在就值得默认付出。
+
+坑在「新装」二字：混合密钥只在新安装生成主机密钥时产生；从旧版原地升级、stateVersion 仍钉在旧版本的机器，**不会自动重新生成主机密钥**。也就是说，升到 26.11 的存量服务器若不手动处理，SSH 身份仍是纯经典密钥，升级了版本却没拿到这一版的头号安全收益。自检只需两条命令：
+
+```bash
+# 看主机密钥文件是否包含混合后量子密钥
+ls -la /etc/ssh/ssh_host_*_key.pub
+# 有 ssh_host_mldsa44_ed25519_key.pub 即为混合密钥；再核指纹
+ssh-keygen -lf /etc/ssh/ssh_host_mldsa44_ed25519_key.pub
+```
+
+若文件缺失，说明该机是升级上来的或 stateVersion 钉在旧版，需要按发布说明手动生成混合主机密钥并分发新指纹给客户端——注意换主机密钥会触发所有客户端的 known_hosts 警告，应走带外分发新指纹的正常流程，而不是让用户无脑删 known_hosts。这正是声明式系统的好处：密钥生成写进配置、随世代回滚，但指纹分发仍是人的流程，26.11 不会替你完成。
+
+与本周的另一条主线对照看：TLS 侧 Chrome 给 P-256 CA 定了 2027 年 3 月的死线、后量子认证要等 Merkle Tree Certificates；SSH 侧 NixOS 已经把混合后量子签名做成了默认。两条线防的都是同一件事——认证密钥被攻破后冒充服务器——只是 SSH 的迁移单元是单机主机密钥，动作小得多，所以先落地。
+
+## 第三笔账：迁移税清单——三处默认值变化先查再升
+
+半年版的代价集中在向后不兼容项。结合发布说明报道口径，本版最容易咬人的三处：
+
+| 变化 | 影响面 | 升级前动作 |
+| --- | --- | --- |
+| Podman 升至 6.x：存储从 BoltDB 迁 SQLite、iptables 移除改 nftables、配置按 UAPI 规范重写 | 所有跑容器的主机 | 逐项核对 Podman 配置与防火墙规则，预留容器重建窗口 |
+| networking.firewall.checkReversePath 默认由 strict 变 loose | 多网卡、策略路由、VPN 网关类主机 | 显式写回所需值，不要依赖默认；loose 放宽反向路径过滤是为兼容非对称路由，安全取向的主机应主动设 strict |
+| PostgreSQL 18 仅为新装默认；GitLab 19 要求 PostgreSQL ≥17、Kafka 转 KRaft-only | 数据库与自托管服务主机 | 存量库不会被自动大版本升级（这是好事），但规划 GitLab/Kafka 升级时要连带排数据库迁移 |
+
+另有一处是纯收益：systemd-boot 新增引导计数（Automatic Boot Assessment），新世代若引导失败可自动回退到上一世代——对远程升级的机器，这是把「升坏了要去机房」降级为「自动回滚」的保险，升级后建议确认 boot.loader.systemd-boot.bootCounting 已启用。
+
+## 第四笔账：升级路径与 28 天窗口怎么排
+
+通道式升级的标准动作不变，关键是先构建后切换、并用世代回滚兜底：
+
+```bash
+# 1. 切换通道到 26.11（root 或 sudo）
+sudo nix-channel --add https://channels.nixos.org/nixos-26.11 nixos
+sudo nix-channel --update
+
+# 2. 先只构建不切换，暴露求值与构建错误
+sudo nixos-rebuild dry-build
+
+# 3. 构建通过后切换；新世代引导失败可从引导菜单选上一世代回滚
+sudo nixos-rebuild switch
+
+# 4. 升级后自检：版本、SSH 混合密钥、防火墙默认值
+nixos-version
+ls /etc/ssh/ssh_host_mldsa44_ed25519_key.pub
+```
+
+使用 flakes 的机器把 nixpkgs 输入指向 nixos-26.11 分支后 `nix flake update` 再 rebuild，原理相同。两条纪律不要省：其一，不要为了「拿到新默认」随手把 system.stateVersion 改成 26.11——stateVersion 是状态兼容锚点不是版本号，改它会让一批「仅新装生效」的默认（包括 PostgreSQL 大版本）突然作用于存量数据，应逐项按发布说明迁移而不是一键改锚；其二，先在 dry-build 与虚拟机（nixos-rebuild build-vm）里过一遍再动生产机，26.05 的安全更新到 12 月 31 日为止，窗口够用但不宽裕，排期顺序建议：先升测试机与桌面，验证 Podman 与防火墙两项后，再升服务器，最后处理 SSH 混合密钥的指纹分发。
+
+## 结论：升的理由是时间表，升的收益要手动领取
+
+26.11 不是一次「追新」升级，而是一次被时间表推着走的升级：26.05 在 12 月 31 日后无安全更新，26.11 支持到 2027 年 6 月 30 日，28 天窗口内完成通道切换是所有在役 NixOS 机器的共同作业。收益侧，135 个新模块把一批自托管服务变成声明式配置，systemd-boot 引导计数给远程升级加了自动回滚保险；头号安全收益——混合 ML-DSA-44/Ed25519 SSH 主机密钥——只对新装自动生效，存量机器升级后必须手动生成并分发指纹，否则升了版本、没拿到后量子身份。把 Podman 6、checkReversePath 默认值、数据库连带迁移三项在 dry-build 阶段查清，这次升级就是一次可回滚的例行动作；跳过检查直接 switch，则要准备为迁移税买单。

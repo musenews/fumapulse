@@ -1,0 +1,92 @@
+---
+title: "Chrome 给 P-256 CA 定了死线：2027 年 3 月 15 日起不再信任——11 月新签证书里 27.5% 由 P-256 CA 签发，12 月 15 日后签的 90 天证书会「未过期先失效」"
+description: "Google Chrome 安全团队 12 月 3 日宣布：2027 年 3 月 15 日起，Chrome 停止信任使用 ECDSA P-256（secp256r1）密钥的 CA，链到这类 CA 的站点将被全屏警告拦截。ctlogs.dev 对 2026 年 11 月公开证书日志的统计显示，64 家 P-256 签发 CA 当月签出 1.732 亿张证书、占全部新签的 27.5%，其中 Google Trust Services 的 WE1 一家占约四分之三。本文拆四笔账：死线到底卡的是 CA 密钥还是站点密钥、为什么 12 月 15 日是事实上的停签线、你的链上有没有 P-256 怎么五分钟查清、以及换到 P-384 的可直接执行命令。"
+date: "2026-12-05"
+category: "AI 基础设施"
+tags: ["Chrome", "P-256", "后量子密码", "TLS", "证书颁发机构", "X25519MLKEM768", "Merkle Tree Certificates"]
+readingTime: "7 分钟"
+sourceUrl: "https://blog.google/security/keeping-https-connections-safe-in-chrome/"
+sourceName: "Google Chrome 安全团队官方博客「Keeping HTTPS Connections Safe in Chrome」（2026-12-03 发布）· ctlogs.dev 2026 年 11 月公开证书日志统计（6.293 亿张新签证书的密钥与签发 CA 分布、64 家 P-256 签发 CA 清单、Certbot/acme.sh/Caddy 迁移命令）· Mozilla 官方博客「Accelerating our post-quantum transition」（2026-12-03，经 ctlogs.dev 引述）· i10X News 2026-12-04 对 40 个大型 AI 与 Web 服务证书链的 openssl 抽查（单地点样本，链可随地区与 CDN 边缘变化）"
+featured: true
+---
+
+12 月 3 日，Chrome 安全团队在一篇只有三段正文的官方博客里定下了一个日期：**2027 年 3 月 15 日起，Chrome 停止信任使用 ECDSA P-256（secp256r1）密钥的证书颁发机构（CA）**。届时，任何 TLS 证书链中包含 P-256 CA 密钥的网站，访问者看到的将不是页面，而是一张全屏警告。替换证书必须由不使用 P-256 密钥的 CA 签发，Google 建议优先选择符合美国 CNSA 1.0 套件的 CA——即 P-384，或 RSA 3072 位及以上。
+
+这不是又一次「建议迁移」。Chrome 表示已与所有受影响密钥的 CA 沟通过，并且给出了明确的执法形态：全屏拦截页（full-page interstitial）。本文把这条死线拆成四笔可核查的账。
+
+## 第一笔账：卡的是 CA 的密钥，不是你的密钥——但你仍可能中招
+
+TLS 里公钥密码学用两次：密钥交换决定流量如何加密，证书链证明服务器是谁。Chrome 这次的规则针对的是**证书链上 CA 的密钥**，不是站点自己的叶子证书密钥。区别决定了谁需要动手：
+
+| 对象 | 2027-03-15 规则 | 现在该做什么 |
+| --- | --- | --- |
+| 签发 CA 用 P-256 密钥（如 Google Trust Services WE1、ZeroSSL ECC DV SSL CA 2） | 链到它的站点证书被 Chrome 不再信任，哪怕证书未过期 | 换到无 P-256 CA 密钥的签发链（P-384 或 RSA ≥3072） |
+| 站点自己的叶子密钥是 P-256 | 本规则不直接封禁 | Chrome 仍「强烈鼓励」迁走：Mozilla 已把 P-256 与 RSA-2048 归为较弱密钥 |
+| 密钥交换（X25519MLKEM768 混合 ML-KEM） | 不在此规则内 | 启用混合后量子密钥交换，保护流量免于「先存后解」 |
+
+关键陷阱在第一行：**服务器选择自己的密钥，但不选择 CA 的密钥**。ctlogs.dev 指出，在 Let's Encrypt，用 ECDSA 叶子密钥会配 P-384 中间 CA；但在 Google Trust Services，证书由 RSA 2048 与 P-256 中间 CA 签发——你把叶子密钥换成 P-384，链上仍可能压着一枚 P-256 的 CA 密钥。换句话说，查链不能只看自己的证书，要看整条链每一级 CA 的 Key 行。
+
+<Callout type="warn">
+  一张由 P-256 CA 签发的 90 天证书，若在 2026 年 12 月 15 日之后签发，到 2027 年 3 月 15 日时仍然「有效」——但 Chrome 会在它过期之前先不信任它。12 月 15 日因此是事实上的停签线：CA 在此后继续用 P-256 中间 CA 签发，等于签出注定提前失效的证书。站点运营方若在 12 月中旬后拿到一张新证书，先查签发 CA，不要只看有效期。
+</Callout>
+
+## 第二笔账：27.5% 的新签证书压在 64 家 CA 上，四分之三来自一家
+
+ctlogs.dev 统计了 2026 年 11 月 CCADB 体系内全部 629,300,970 张新签 TLS 证书。先看叶子密钥的分布：ECDSA P-256 占 50.8%（3.195 亿张）、RSA 2048 占 39.4%（2.477 亿张），Mozilla 归为「较弱」的两类合计 90.1%、约 5.67 亿张；P-384、RSA 4096 及更大密钥只占 9.5%；后量子密钥为 0。再看签发 CA 的密钥——这才是 Chrome 规则命中的那一层：
+
+| 签发 CA 密钥 | CA 数量 | 11 月签发证书 | 份额 | Chrome 态度 |
+| --- | --- | --- | --- | --- |
+| RSA 2048 | 111 | 224,976,132 | 35.8% | 仍信任（Mozilla 归为较弱） |
+| ECDSA P-384 | 151 | 185,175,945 | 29.4% | CNSA 1.0，推荐方向 |
+| ECDSA P-256 | 64 | 173,230,918 | 27.5% | 2027-03-15 起不信任 |
+| RSA 4096 | 208 | 42,052,418 | 6.7% | CNSA 1.0 |
+| RSA 3072 | 128 | 3,862,107 | 0.6% | CNSA 1.0 |
+
+64 家 P-256 签发 CA 里，集中度极高：Google Trust Services 的 WE1 一家签了 128,396,133 张，占全部 P-256 CA 签发量的约 74%；其后是 ZeroSSL ECC DV SSL CA 2（19,216,549）、Cloudflare TLS Issuing ECC CA 4（12,949,764）、Sectigo Public Server Authentication CA DV E36（7,302,609）。按 CA 家数算，「多数中间与根证书已用更强算法」成立（662 家签发 CA 中 359 家用 P-384 或 RSA 4096）；按证书量算则不成立——用较弱密钥的 CA 签了当月 63.3% 的证书，因为它们是最忙的几家中间 CA。这组对照是整件事的规模感：死线不是边缘清理，而是要搬动全网四分之一以上的新签流量。
+
+i10X News 12 月 4 日用 openssl 抽查了 40 个大型 AI 与 Web 服务的证书链（单地点样本，链可能随地区、CDN 边缘与客户端变化）：19 个链到 P-256 CA，其中 18 个经 Google Trust Services 的 WE1/WE2，包括 chatgpt.com、gemini.google.com、github.com、openrouter.ai 等在样本内出现的服务；claude.ai 与 anthropic.com 的链则走 Let's Encrypt 的 P-384 中间 CA、不受此规则影响。样本只作量级参考，但结论方向明确：**AI 服务是这条死线的高暴露区**，因为它们大量使用 Google Trust Services 签发。
+
+## 第三笔账：密钥交换已经搬完大半，证书认证还没开始
+
+为什么 Chrome 现在加速？背景是 12 月 2 日八家科技公司（Amazon、Anthropic、Apple、Cloudflare、Google、Microsoft、OpenAI、Oracle）签署后量子迁移联合声明、美国 ONCD/NSA/CISA 同日发文称最新「超级智能」模型在数学上取得突破、且美国 SI 公司披露了影响现行密码学安全的发现——但未点名算法，并判断不构成「即时且广泛的威胁」。Mozilla 12 月 3 日的表态更直白：其理解是至少一种广泛部署的公钥密码系统在经典密码分析上出现重大进展，可能已进入「资源充足的国家级攻击者可及」的范围；Mozilla 称这是即时但狭窄的威胁、针对高价值目标，对 Web PKI 只说在评估退出 P-256 等较弱系统的临时措施、尚未给出日期。Chrome 同日给出了日期。
+
+两半迁移的进度差值得看清：
+
+- **密钥交换（保密性）**：混合 X25519MLKEM768 已大面积落地——Mozilla 统计 Firefox 的 TLS 握手中 52% 受其保护，Cloudflare 2026 年 9 月报告约 70% 的浏览器流量已走混合交换。这一半防的是「先存后解」：今天录下的密文，未来也解不开。
+- **证书认证（身份）**：11 月新签证书里后量子密钥为 0。认证的后量子化要等 Merkle Tree Certificates（MTC）：Chrome 表示将支持 MTC、正与 CA 合作确保其在 2027 年初可用、互操作测试已在进行，其他主要浏览器也已宣布支持。在 MTC 到位之前，P-256 CA 死线是过渡期的止血动作——把最弱的签名密钥先抬到 P-384 / RSA-3072 这一档。
+
+一枚被攻破的叶子密钥只能冒充一个站点；一枚被攻破的 CA 密钥能冒充任何站点。这正是 Chrome 先动 CA 层、且把执法点设在「链上任意一级 CA 用 P-256」的原因。
+
+## 第四笔账：五分钟查清你的链，五分钟换到 P-384
+
+先查链。核心动作是拉出服务器实际出示的整条链，逐级看 CA 证书的公钥算法；出现 `prime256v1`（即 P-256/secp256r1）且该证书是 CA 证书（`CA:TRUE`），就命中 2027 年规则：
+
+```bash
+# 拉取站点出示的完整证书链并逐级打印算法与 CA 标志
+echo | openssl s_client -connect example.com:443 -servername example.com -showcerts 2>/dev/null \
+  | awk '/BEGIN CERTIFICATE/{n++} {print > ("/tmp/chain-" n ".pem")}'
+for f in /tmp/chain-*.pem; do
+  echo "== $f"
+  openssl x509 -in "$f" -noout -subject -issuer
+  openssl x509 -in "$f" -noout -text | grep -E "Public Key Algorithm|NIST CURVE|CA:TRUE|CA:FALSE"
+done
+```
+
+判断标准只有一条：任意一级 CA 证书的曲线是 P-256，就要在 2027 年 3 月 15 日前换链。叶子证书是 P-256 不触发本规则，但按 Chrome 与 Mozilla 的口径应一并迁走。
+
+再换密钥。ctlogs.dev 给出的可执行命令（源自 Let's Encrypt 12 月 3 日建议：ACME 客户端默认请求 ECDSA P-384，RSA 则 3072 位）：
+
+```bash
+# Certbot：已有证书一次性换到 P-384，之后续期自动保持
+certbot renew --cert-name example.com --key-type ecdsa --elliptic-curve secp384r1 --force-renewal
+# 若证书配置为复用旧密钥，再加 --new-key
+# 新证书：certbot certonly 时加 --key-type ecdsa --elliptic-curve secp384r1
+# RSA 路线：--key-type rsa --rsa-key-size 3072
+# acme.sh：--keylength ec-384    Caddy 全局：key_type p384
+```
+
+注意 Certbot 默认仍生成 P-256 密钥，不加参数续期不会自动变强。托管在 CDN 或云厂商的站点（证书由平台代管）则要向平台确认两件事：当前链的签发 CA 是否在 64 家清单内（WE1、ZeroSSL ECC DV SSL CA 2、Cloudflare TLS Issuing ECC CA 3/4、Sectigo DV E36、Amazon ECDSA 256 系列是最常见的几家）、以及平台计划在何时把签发切换到无 P-256 的链——Cloudflare 的 ECC 签发中间 CA 本身就在清单上，其客户尤其要问清时间表。
+
+## 结论：这是一条给 CA 的死线，也是给每个站点的检查作业
+
+三句话收束：其一，2027 年 3 月 15 日的执法对象是链上的 P-256 CA 密钥，执法形态是全屏拦截，且追溯适用于未过期证书——12 月 15 日后签发的 90 天 P-256 CA 证书会「未过期先失效」。其二，规模不是尾部问题：11 月 27.5% 的新签证书、64 家 CA、且约四分之三集中在 Google 自家的 WE1，AI 服务因大量使用 GTS 而高暴露。其三，迁移路径已经齐备且不需要等后量子证书：查链（openssl 五分钟）、换 P-384 或 RSA-3072（一条 certbot 命令）、启用 X25519MLKEM768 混合交换；真正的后量子认证要等 2027 年初的 MTC。把这三件事排进 12 月的日程，比等 CA 通知更稳妥——Chrome 已通知 CA，但你的链是否命中，只有你自己的检查能回答。
