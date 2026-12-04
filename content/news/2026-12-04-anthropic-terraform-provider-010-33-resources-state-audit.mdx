@@ -1,0 +1,125 @@
+---
+title: "Anthropic 官方 Terraform provider 上线：33 个资源把 Agent、Workspace 与联邦规则全变成代码——但 state 明文存系统提示这条，官方自己写在文档里"
+description: "Anthropic 12 月 4 日在 Terraform Registry 发布官方 provider anthropics/anthropic v0.1.0（公开 beta），33 个资源、69 个数据源，覆盖组织级 workspace/服务账号/联邦规则与 Claude Managed Agents 的 agent/environment/vault。本文按 Registry 文档原文拆五笔账：beta 前缀与破坏性变更的版本风险、state/plan 明文含系统提示的安全账、删除保护默认开启与不可变字段的运维账、一套 provider 两种凭据的认证账、以及 Bedrock 只剩 3 个资源的平台子集账。"
+date: "2026-12-04"
+category: "AI 基础设施"
+tags: ["Anthropic", "Terraform", "Claude Managed Agents", "IaC", "DevOps", "Agent基础设施", "Bedrock"]
+readingTime: "7 分钟"
+sourceUrl: "https://registry.terraform.io/providers/anthropics/anthropic/latest/docs"
+sourceName: "Terraform Registry anthropics/anthropic v0.1.0 官方文档（2026-12-04 发布：33 资源与 69 数据源清单、platform 四取值、凭据优先级与按资源凭据表、state 明文与 _wo write-only 说明、workspace 与 beta_agent 资源页参数原文）· @claudedevs 2026-12-04 公告（经 AI Hub 简报转述）· 社区 provider modus-agendi/anthropic-claude-managed-agents 文档（非官方对照，MPL 2.0）"
+featured: true
+---
+
+Anthropic 12 月 4 日在 Terraform Registry 发布了官方 provider `anthropics/anthropic`，首个版本 v0.1.0，标注 Public beta，@claudedevs 同日公告。Registry 页面显示发布者为 anthropics、累计下载 225 次（12 月 4 日查阅时）。它把两类东西变成声明式代码：一类是组织级资源——workspace、workspace 成员、服务账号、Workload Identity Federation 的 issuer 与 rule、外部加密密钥（CMEK）、RBAC 组；另一类是 Claude Managed Agents 的运行资源——agent、environment、vault 及其凭据、skill、memory store、deployment、spend limit、MCP tunnel。外加 Claude Tag 的 Slack 资源与 Amazon Bedrock 的三个专用资源。
+
+此前社区已有非官方 provider（modus-agendi 维护，MPL 2.0，作者自称仅供学习与原型、非生产用途）覆盖 Managed Agents 的一部分。官方 provider 的意义在于：组织治理层（谁能建 workspace、谁能发联邦规则、额度上限设在哪）第一次和 Agent 定义层进入同一份 plan，可以用同一套 code review 流程审。
+
+先说结论：**覆盖面是真的广（33 资源、69 数据源），但 v0.1.0 的 beta 属性也写在明面上——文档自称后续可能有破坏性变更；state 与 plan 以明文保存配置（含系统提示）；删除保护默认开启；workspace 的地理与 CMEK 绑定一次选定不可改。** 能用，但要按 beta 基础设施的规矩用。
+
+## 第一笔账：覆盖面——33 个资源分三层
+
+| 层 | 代表资源 | 管什么 |
+| --- | --- | --- |
+| 组织治理（无 beta 前缀） | `anthropic_workspace`、`anthropic_workspace_member`、`anthropic_service_account`、`anthropic_federation_issuer`、`anthropic_federation_rule`、`anthropic_external_key`、`anthropic_compliance_settings` | 谁在哪个 workspace、服务账号如何用联邦身份换令牌、客户自有加密密钥、合规设置 |
+| Managed Agents（beta_ 前缀） | `anthropic_beta_agent`、`anthropic_beta_environment`、`anthropic_beta_vault`、`anthropic_beta_vault_credential`、`anthropic_beta_skill`、`anthropic_beta_memory_store`、`anthropic_beta_deployment`、`anthropic_beta_spend_limit`、`anthropic_beta_tunnel` | Agent 定义、沙箱环境、密钥保险库、技能、记忆、部署与花费上限、MCP 隧道 |
+| 平台子集 | `anthropic_beta_bedrock_agent`、`anthropic_beta_bedrock_memory_store`、`anthropic_beta_bedrock_memory`；`anthropic_beta_claude_tag_*` | Bedrock 专用三件套；Claude Tag 的 Slack 频道/workspace/包目标 |
+
+69 个数据源里有几个对成本治理直接有用：`anthropic_rate_limits`、`anthropic_workspace_rate_limits`、`anthropic_effective_spend_limits` 与 `anthropic_models`，可以在 plan 阶段把「当前生效的限额」读进来做断言，而不是等账单出来再发现。`anthropic_beta_agent` 的参数上限也写死了：MCP server 至多 20 个且名称须唯一并被 tools 中的 mcp_toolset 引用；所有 toolset 的工具总数至多 256；metadata 至多 16 对（键 ≤64 字符、值 ≤512 字符）；model 的 effort 可选 low/medium/high/xhigh/max，speed 可选 standard/fast；资源带 version 号，起始为 1、每次修改递增——这让「Agent 定义变更」在 plan 里有可审计的版本号。
+
+## 第二笔账：beta 属性——v0.1.0 加满屏 beta_ 前缀
+
+文档第一页就写明这是 beta pre-release software，后续可能有 breaking changes。Managed Agents 相关资源全部带 `beta_` 前缀，请求恒定携带 `managed-agents-2026-04-01` beta 头（`betas` 参数只能在其之上追加）。这意味着两层 beta 叠加：provider 本身 0.1.0，底层 API 也是 beta。
+
+工程上的正确姿势：
+
+- **锁版本**：`version = "0.1.0"` 写死，不要用 `~>` 浮动；升级走单独 PR，看 changelog 的 schema 变更再 apply。
+- **state 备份**：beta provider 的 state 迁移路径未必平滑，远程 backend 开版本控制，升级前留快照。
+- **Terraform 版本**：需要 1.0+；要用 write-only 密钥参数（见下一笔账）需要 1.11+。
+
+## 第三笔账：安全——state 明文存系统提示，官方写在文档里
+
+这是整份文档最重要的一段，官方没有藏：**state 与 plan 以明文包含配置，包括系统提示（system prompts）等内容。** 对策有两条，文档都给了：以 `_wo` 结尾的参数是 write-only，不写入 state（密钥类字段走这条路）；本地凭据位于环境变量与 `~/.config/anthropic`。
+
+但要注意 `_wo` 只覆盖密钥参数。Agent 的 `system` 系统提示、工具配置、MCP server 列表仍会明文进 state。系统提示对很多团队是核心资产甚至含内部流程信息，所以：
+
+- state 必须放加密的远程 backend（S3+KMS、GCS、Terraform Cloud 等），并按「含生产密钥」的等级做访问控制与审计；
+- plan 文件同样明文，CI 里 plan 产物不要进公开 artifact，PR 评论里贴 plan 输出前先想清楚里面有什么；
+- 凭据优先级共六级（块内 api_key/auth_token/profile → `ANTHROPIC_API_KEY` → `ANTHROPIC_AUTH_TOKEN` → `ANTHROPIC_PROFILE` → WIF 环境变量 → ant CLI 当前 profile），CI 里建议用 federation profile 而不是长期 API key，文档也明确这样建议。`organization_id` 可设为 `"unchecked"` 跳过组织归属校验——这是排障用的逃生门，生产配置里出现它应当触发评审警报。
+
+<Callout type="warn">
+官方文档明说 state/plan 明文包含配置与系统提示，_wo 参数只让密钥字段不落 state。把 state 当生产密钥管理：加密远程 backend、最小权限、plan 产物不外泄。organization_id = "unchecked" 只应出现在排障场景。
+</Callout>
+
+## 第四笔账：运维——删除保护默认开，不可变字段先想清楚
+
+`anthropic_workspace` 与 `anthropic_beta_agent` 的 `deletion_protection` 默认都是 true：为 true 时拒绝 destroy/replace，销毁前必须先改成 false 并 apply 一次，再执行销毁。CI 里的临时环境清理流水线第一次跑大概率会在这里失败——这是设计意图（防误删生产 Agent），但要在流水线里预置两段式销毁。
+
+不可变项更需要提前规划：
+
+- workspace 的 `data_residency.workspace_geo` 目前只有 `"us"` 一个取值且创建后不可改；`default_inference_geo` 可选 global/us。数据驻留要求若与 us 不符，这个资源现在建不了，硬建了也改不了。
+- `external_key_id`（CMEK 绑定）是 write-once：绑定后不可解绑、不可更换。密钥轮换策略要在绑定前与安全团队对齐。
+- 资源不能跨 platform、云账户、项目、region 或 workspace 移动；搬家等于重建，或 `terraform state rm` 后重新 import。
+
+可直接抄的最小骨架（参数均出自官方文档）：
+
+```hcl
+terraform {
+  required_providers {
+    anthropic = {
+      source  = "anthropics/anthropic"
+      version = "0.1.0"   # beta 阶段锁死版本
+    }
+  }
+}
+
+provider "anthropic" {
+  # platform 默认 "anthropic"；凭据优先用 federation profile（CI）或 ANTHROPIC_API_KEY
+  organization_id = "00000000-0000-0000-0000-000000000000"  # 换成你的组织 UUID
+}
+
+resource "anthropic_workspace" "prod" {
+  name = "prod-agents"
+  # deletion_protection 默认 true：销毁前先改 false 并 apply
+  tags = { env = "prod", team = "platform" }
+}
+
+resource "anthropic_beta_agent" "reviewer" {
+  name = "pr-reviewer"
+  model = {
+    id     = "claude-opus-5-5"
+    effort = "high"        # low / medium / high / xhigh / max
+    speed  = "standard"    # standard / fast
+  }
+  system = "你是代码评审助手……"  # 注意：明文进 state
+  metadata = { owner = "platform", tier = "prod" }
+}
+```
+
+## 第五笔账：认证分层与平台子集
+
+一套 provider 块不等于一套凭据。文档的按资源凭据表写得很清楚：workspace、成员、external key、telemetry destination、组织 webhook 需要 Admin API key 或具 `org:admin` scope 的 profile；服务账号与 federation 需要 `org:admin` profile；RBAC、plugin marketplace、Claude Tag 需要对应 feature scope 的 Enterprise Admin API key；Managed Agents 资源需要该 workspace 的 API key 或 profile；MCP tunnel 需要 `workspace:manage_tunnels` 或 `org:admin` 的 federation profile。实务上这意味着至少两套凭据（组织级 + workspace 级），用 provider alias 分开，或统一走 federation profile 体系。
+
+`platform` 有四个取值：`anthropic`（默认）、`aws`（Claude Platform on AWS）、`google_cloud`（Claude Models on Google Cloud，Anthropic 托管）、`bedrock`（Amazon Bedrock）。子集规则很硬：
+
+- `bedrock` 时只有三个 bedrock 资源及其数据源可用，且它们在其他平台不可用；凭据走 AWS 默认链或 `aws_profile`；必须 unset `AWS_BEARER_TOKEN_BEDROCK`；若环境里设了 `ANTHROPIC_BEDROCK_BASE_URL`，provider 直接停止——CI 环境变量污染是这类故障的头号来源。
+- `aws`/`google_cloud` 需要已有 workspace 的 `workspace_id`（`wrkspc_...`）并使用云凭据；`bedrock` 的 `workspace_id` 则变成 Bedrock 项目 ID（`proj_...` 或 default）。
+- `organization_id` 仅 `anthropic` 平台必填、其他平台不允许；`api_key` 在 google_cloud/bedrock 下不可用。
+
+成本上 provider 本身免费，账在 Managed Agents 的会话计费：Anthropic 文档口径为 token 费率加每运行小时 $0.08（经 11 月下旬报道转述，以官方定价页为准）。一个每天跑 8 小时、每月 22 天的 Agent，会话费约 $14.08/月，token 费另计——`anthropic_beta_spend_limit` 与 effective spend limits 数据源正是为把这笔账钉在 plan 里而设的。
+
+## 与社区 provider 的对照
+
+| 维度 | 官方 anthropics/anthropic v0.1.0 | 社区 modus-agendi provider |
+| --- | --- | --- |
+| 维护方 | Anthropic 官方，Registry 官方来源地址 | 社区项目，作者声明非官方、未获 Anthropic 背书 |
+| 覆盖 | 组织治理 + Managed Agents + Claude Tag + Bedrock 子集（33 资源） | Managed Agents 子集（agent/environment/vault/skill/memory store） |
+| 状态 | Public beta，声明可能有破坏性变更 | 作者自称仅供学习与原型、非生产用途（MPL 2.0） |
+| 密钥处理 | _wo write-only 参数不落 state | vault 凭据走 Terraform 1.11 write-only 属性 |
+
+结论：新项目直接用官方；已在社区 provider 上跑的原型，迁移前先对表资源覆盖与 state 结构，不要原地换 source 碰运气。
+
+## 结论：治理层进代码，是这条新闻的真正分量
+
+单看 Agent 定义，声明式文件 + reconcile 的路线 Anthropic 的 ant CLI 之前已经有了。官方 Terraform provider 的增量在于把组织治理——workspace、联邦规则、花费上限、CMEK——拉进同一份可评审的 plan，让「谁能让 Agent 花多少钱、用什么身份、花在哪」第一次成为代码审查对象。代价也明码标价：0.1.0 的 beta 变更风险、明文 state、不可变字段、双凭据分层。
+
+把版本锁死、state 按密钥等级保管、不可变项在第一次 apply 前评审完，这个 provider 现在就值得进生产平台团队的工具箱；指望它像成熟云 provider 一样无痛升级，则要等它走出 0.1.x。
