@@ -1,0 +1,66 @@
+---
+title: "Databricks「Try Again」审计账：只说一句「不对，再试」——五次尝试让 GPT-6 多解 55–67%，Sonnet 与 Sol 的排名当场翻转"
+description: "Databricks 于 12 月 3 日发布「Try Again」评测法：编程 Agent 失败后只告知通过了几项检查、不说哪项失败，最多重试五次。本文按其官方研究帖对账 SWE-bench-Live 97 题与内部 Bench V2 100 题的翻转排名、55–67% 增益与污染脚注，并给出可复用的重试评测配置。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["Databricks", "编程Agent", "评测", "SWE-bench", "Codex", "Claude Code"]
+readingTime: "7 分钟"
+sourceUrl: "https://www.databricks.com/blog/one-attempt-isnt-enough-letting-coding-agents-try-again-changes-leaderboard"
+sourceName: "Databricks 官方博客（研究帖，2026-12-03）"
+featured: false
+---
+
+## 发生了什么：把「再试一次」写进评测协议
+
+Databricks 研究团队（Krista Opsahl-Ong、Ivan Zhou、Erich Elsen）于 12 月 3 日发布「Try Again」评测法，针对的是编程 Agent 榜单的默认假设：大多数评测只给 Agent 一次机会，交卷即打分。但真实开发里，人发现结果不对会直接让 Agent 改——哪怕说不清错在哪。团队拒绝了「再雇一个 Agent 扮演人类批评家」的模拟路线，理由是模拟器必须在不泄漏标准答案、不引入偏差的前提下给反馈，复杂度与新失效模式都随之增加；他们改用最简反馈：**失败时只告诉 Agent 通过了几项检查，不说哪项失败、更不说为什么**，让它在同一工作区里接着改，最多五次尝试，指标改为「前 N 次内累计解出率」。官方口径称，仅此一项改动就能让通过率提升 50% 以上。
+
+<Callout type="warn" title="先说清：55–67% 是相对增益，不是百分点">
+SWE-bench-Live 上「第五次比第一次多解 55–67% 的题」是相对增益；内部 Bench V2 的 8–23% 同理。读到「重试让 Agent 强了六成」时，先确认分母是第一次的解出数，而不是整套题。
+</Callout>
+
+## 对账一：两套题、六个 Agent 的实验账
+
+| 项目 | SWE-bench-Live | Databricks Bench V2（内部） |
+| --- | --- | --- |
+| 题量 | 97 题（人工筛选：标准补丁在三次独立运行中均通过，剔除不稳定与不可判题） | 100 题（源自内部编程 Agent 使用记录，量规评分） |
+| 任务形态 | 解真实 GitHub issue，以标准 PR 的测试判分 | 给定任务提示、仓库提交与工作区文件，按量规判分 |
+| 被测 Agent | Codex（OpenAI 模型）与 Claude Code（Anthropic 模型），均高推理强度 | 同左，共六个配置 |
+| 协议 | 最多五次尝试、同一工作区续改、反馈仅「通过检查数」 | 同左 |
+
+一个脚注必须单独拎出来：团队在 SWE-bench-Live 上发现部分最新前沿模型存在污染迹象，因此公开题集改用「最后未检出污染的版本」；内部 Bench V2 才用全部最新模型。也就是说，公开榜的翻转结论是在降级模型上测的，拿它和各厂商最新版的单次成绩直接拼表，会拼错。
+
+## 对账二：排名翻转与饱和收敛
+
+| 现象 | 数据（官方口径） | 审计解读 |
+| --- | --- | --- |
+| SWE-bench-Live 排名翻转 | Sonnet 5 第一次领先 GPT-6 Sol 近 10 个百分点；五次后 Sol 反超 5 个百分点 | 「一次答对率」与「迭代修复力」是两种能力，单次榜测的是前者 |
+| GPT-6 配置增益 | 第五次比第一次多解约 55–67% 的题 | 增益集中在公开题集；起点越低，重试红利越大 |
+| Bench V2 增益 | 六个 Agent 第五次比第一次多解 8–23% | 内部题起点更高，红利被天花板压缩 |
+| Bench V2 收敛 | GPT-6 Astra 开局领先 Sonnet 5.5 与 Sol 9–11 个百分点，五次后三者同落 95–97% | 迭代把差距抹平：选型时「谁开局强」不如「谁的五次曲线更陡」 |
+
+失败模式同样被写进帖子：一道格式检测题里，Agent 五次尝试全在改进 CSV 识别，而真正失败的检查测的是非法输入处理——它在错误的假设上越改越精。Try Again 能暴露这种「钻牛角尖」，但治不了它；反馈只有计数、没有定位信息时，自我诊断错方向的 Agent 只会把错误修得更光滑。
+
+## 对账三：这份账里缺的一列——成本
+
+官方帖没有给出重试的 token 与时延成本，这是采购视角下最该补的一列：五次尝试意味着最坏情况下五倍的推理开销，而累计解出率曲线不带成本曲线时，「多解 55%」无法换算成「每多解一题多花多少钱」。Databricks 自述把该方法用于其 Genie Code 与 Unity AI Gateway 的 Smart Routing 迭代（按任务选模型以平衡性能与成本），说明他们内部必然在算这笔账，只是帖子没公开。复用这套协议时，建议把指标从单个 solve@5 扩成 solve@N 与 cost@N 双曲线，并给每次重试设 token 上限，避免「钻牛角尖」型失败把预算烧在同一错误假设上。
+
+## 可直接复用的重试评测配置
+
+```yaml
+# Try Again 协议的最小复用配置（按 Databricks 官方帖复刻，成本列为审计补充）
+try_again_eval:
+  max_attempts: 5            # 含首次尝试
+  feedback: pass_count_only  # 只告知通过的检查数，不泄漏哪项失败及原因
+  workspace: same            # 在同一工作区续改，保留上一版解法
+  stop_when: all_checks_pass
+  metric: cumulative_solve_rate  # 前 N 次内累计解出占比
+  # 审计补充：官方帖未公开成本曲线，复用时请同步记录
+  log_per_attempt: [solved, input_tokens, output_tokens, wall_seconds]
+  guardrails:
+    per_task_token_budget: 200000   # 防止错误假设无限重试，按团队预算调整
+    report: [solve_at_1, solve_at_3, solve_at_5, cost_per_solved_task]
+```
+
+## 结论
+
+Try Again 的价值不在「重试有效」这个常识，而在它用最低成本的协议改动证明了单次榜单的结论不可靠：同一批模型、同一套题，只加一句「不对，再试」，公开题集的胜负就翻了面，内部题集的差距就被抹平。适合立刻采用的场景是内部选型与路由调优——你真正要买的是「和人来回改五轮之后能交付多少」，不是「第一稿对多少」；不适合的用法是把 solve@5 当成新单次榜去和别家 solve@1 拼表，或在不记录成本的情况下把五次重试直接搬进生产流水线。先按双曲线（解出率 + 单题成本）复刻这套协议，再谈换模型，是这篇研究帖最值得抄走的一课。
