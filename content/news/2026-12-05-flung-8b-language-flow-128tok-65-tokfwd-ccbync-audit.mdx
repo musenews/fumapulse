@@ -1,0 +1,106 @@
+---
+title: "FLUNG 8B 审计账：黑森林实验室首个语言模型一次草拟 128 个 token、最高 6.5 token/前向——但对 OLMo 3 的 MATH 还差 36.8 分，且 1T token 的训练算力要按约两倍算"
+description: "Black Forest Labs 12 月 4 日在 Hugging Face 放出首个语言模型 FLUNG 8B（7.9B 参数、含嵌入 9.0B），用变分流匹配在约 1T 开源 token 上从零训练：它把 128 个 token 当噪声整块草拟再并行精修，默认采样 4.8 token/前向、32 步早停档 6.5 token/前向。本文按模型卡与 arXiv:2612.06003 论文逐项对账：并行解码的分数保持有多真、与 OLMo 3 7B 的差距集中在哪、1T token 背后约两倍的训练算力账、以及 CC BY-NC 与 trust_remote_code 两条商用与安全边界。"
+date: "2026-12-05"
+category: "基础模型"
+tags: ["FLUNG 8B", "Black Forest Labs", "语言流模型", "并行解码", "变分流匹配", "CC BY-NC"]
+readingTime: "7 分钟"
+sourceUrl: "https://huggingface.co/black-forest-labs/flung-8b"
+sourceName: "Black Forest Labs 官方 Hugging Face 模型卡 black-forest-labs/flung-8b（2026-12-04 发布：7.9B/含嵌入 9.0B、约 1T 开源 token、默认 4.8 与 32 步早停 6.5 token/前向、四档采样基准表、CC BY-NC 4.0）· 论文《Towards Training Your Language Flow Model from Scratch》arXiv:2612.06003（Table 2 对照表、RL 阶段增益、半自回归双倍算力限制）"
+featured: true
+---
+
+## 发生了什么：做图像的实验室把流匹配搬到了文本
+
+12 月 4 日，FLUX 图像模型背后的 Black Forest Labs（BFL）在 Hugging Face 发布了它的第一个语言模型 **FLUNG 8B**，配套论文《Towards Training Your Language Flow Model from Scratch》（arXiv:2612.06003）同日公开。它的生成方式与主流自回归模型完全不同：不是逐个 token 往外蹦，而是把 **128 个 token 当作一整块噪声先草拟出来，再用 32–64 步并行精修整块**——与 FLUX 清理图像的思路同源，只是对象换成了离散文本。技术上它用变分流匹配（VFM）：把 token 嵌入连续空间加噪，模型在每个噪声水平上用交叉熵预测干净 token，因此最终采样步之前每个位置都还能改，这与掩码扩散「提交了就不能改」不同。
+
+先钉口径：本文全部数字来自 BFL 模型卡与论文自报（厂商口径，零样本生成式基准，3 个采样种子均值，MT-Bench 由 GPT-4.1 裁判），未经独立复现。论文自己的定位很克制——图 1 图注直接写明 FLUNG「在多数基准上仍落后于 OLMo 3 7B 这类强自回归模型」。这句话是理解全部数字的钥匙：**FLUNG 证明的是「流模型能从零训成一个可用的通用语言模型」，不是「并行解码已经追平自回归」。**
+
+<Callout title="一句话结论">
+  FLUNG 8B 的真实成绩是：在同尺寸开源离散扩散模型里站到第一梯队（对 LLaDA 1.5 全面领先、对 Dream 7B 多数领先），且把采样压到 6.5 token/前向时分数几乎不掉；但对同尺寸强自回归模型 OLMo 3 7B，MATH 差 36.8 分、MT-Bench 差 2.46 分——并行解码的账算平了，模型能力的账还没算平。加上 CC BY-NC 4.0 研究许可，它今天的身份是「可复现的研究配方」，不是可商用的产品模型。
+</Callout>
+
+## 第一笔账：6.5 token/前向到底省了什么、没省什么
+
+模型卡给出四档采样配置，复算后三条结论成立：
+
+| 采样档 | token/前向 | GSM8K | MATH | HumanEval | MBPP | IFEval | MT-Bench |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 64 步（无早停） | 2.0 | 88.9 | 51.0 | 71.7 | 57.7 | 76.3 | 5.78 |
+| 64 步 + 早停（默认） | 4.8 | 87.9 | 50.5 | 70.7 | 56.5 | 76.0 | 5.68 |
+| 32 步（无早停） | 4.0 | 89.1 | 50.3 | 70.5 | 56.8 | 76.1 | 5.64 |
+| 32 步 + 早停 | 6.5 | 88.5 | 49.7 | 70.3 | 56.1 | 75.6 | 5.71 |
+
+第一，**早停是免费的午餐**：早停规则是「整块 argmax 读出连续 4 步不变就停」，从 64 步无早停到默认档，前向效率从 2.0 提到 4.8（2.4 倍），八项基准最大回落只有 HumanEval 的 1.0 分、MT-Bench 的 0.10 分。第二，**32 步早停档（6.5 token/前向）与全量 64 步的差距在噪声内**：GSM8K 只差 0.4、MATH 差 1.3、IFEval 差 0.7，MT-Bench 甚至高 0.03——模型卡「与 64 步全去噪相差 2 分以内」的宣称逐项成立。第三，也是最容易被误读的一条：**token/前向不等于 token/秒**。自回归模型一次前向只算 1 个新 token（其余走 KV 缓存），FLUNG 一次前向要对整块 128 个位置做双向计算。生成 512 个 token，自回归需要 512 次「便宜」前向；FLUNG 32 步早停档按 6.5 token/前向约需 79 次「整块」前向（4 块 × 32 步上限 128 次，早停后约 79 次）。79 次整块前向与 512 次单 token 前向谁快，取决于硬件与批大小，论文没有给出墙钟吞吐对比——引用「6.5 倍加速」时必须注明这是前向次数口径，不是实测延迟口径。论文另称蒸馏后相对未蒸馏完整模型最高 13 倍加速，那是与自家未蒸馏采样的对比，同样不是与自回归的对比。
+
+## 第二笔账：对扩散同行赢在哪、对自回归输在哪
+
+论文 Table 2 把 FLUNG 放进同尺寸对照表，差距结构很清晰：
+
+| 模型 | 训练 token | tok/前向 | GSM8K | MATH | HumanEval | IFEval | MT-Bench |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| OLMo 3 7B（自回归） | 6.1T | 1 | 92.6 | 87.3 | 83.5 | 85.6 | 8.14 |
+| LLaMA 3 8B（自回归） | 15T | 1 | 67.5 | 29.6 | 57.9 | 49.7 | 7.02 |
+| Dream 7B（离散扩散） | 18.6T | 1 | 81.0 | 39.2 | 58.5 | 62.5 | 5.84 |
+| LLaDA 1.5 8B（离散扩散） | 2.3T | 1 | 79.9 | 42.6 | 41.5 | 66.2 | 6.01 |
+| iLLaDA 8B-thinking | 12T | 1 | 89.0 | 56.7 | 65.9 | 55.3 | 6.69 |
+| **FLUNG 8B（默认档）** | **1T** | **4.8** | **87.9** | **50.5** | **70.7** | **76.0** | **5.68** |
+
+对扩散同行：FLUNG 用 1T token（LLaDA 的 2.3T、Dream 的 18.6T 都比它多）打出了扩散组最高的 HumanEval（70.7）与 IFEval（76.0），GSM8K 87.9 只输给用 12T 的 iLLaDA-thinking 1.1 分；对 LLaDA 1.5 是八项全胜（HumanEval +29.2、IFEval +9.8）。论文还做了 1B 规模同数据、同预算的受控对比，结论是流模型在并行解码下保质能力远好于掩码与均匀噪声离散扩散——这是它相对扩散路线的方法论主张，有受控实验支撑。
+
+对自回归：差距集中在**深度推理与对话质量**。与 OLMo 3 7B 相比，GSM8K 只差 4.7 分（浅层数学接近），但 MATH 差 36.8 分、HumanEval 差 12.8 分、IFEval 差 9.6 分、MT-Bench 差 2.46 分（5.68 对 8.14）。OLMo 3 用了 6.1T token、FLUNG 只有 1T，数据量差 6 倍是部分解释，但论文没有做同预算的自回归对照，所以「差距多少来自范式、多少来自数据」目前无解——这正是它标题里 Towards（走向）一词的含义。值得注意的是后训练增益：离线 DPO 把七项代码/数学均分从 41.4 抬到 50.8，在线 GRPO 再抬到 56.8（内部少样本口径，与 Table 2 不可直接混用），且「学会弃答」让 SimpleQA 错误率从 97% 降到 34%、虚构实体编造从 100% 降到 10%——流模型做 RL 的可行性（用流映射的交叉熵能量冒充对数似然）是这篇论文对生态的实际贡献之一。
+
+## 第三笔账：1T token 的算力账与部署账
+
+三条容易被标题吞掉的成本项：
+
+1. **训练算力约翻倍**：论文限制一节明说，半自回归训练把每篇文档打包两次（一份干净副本作上下文、一份加噪副本作监督），「每个监督 token 处理的 token 数翻倍，相对同数据的自回归训练算力约翻倍」。所以 1T 监督 token 的真实算力账约等于 2T 自回归口径，与 OLMo 3 的 6.1T 对比时应按 3 倍而非 6 倍理解数据差距。
+2. **显存按 9.0B 算**：7.9B 是不含嵌入层的口径，部署要按含嵌入的 9.0B 算——BF16 权重本身约 18GB，加上 128 块双向计算的激活与运行时开销，24GB 级单卡（3090/4090）是现实门槛，16GB 卡需要量化或卸载，而官方未提供量化权重。「runs on a single GPU」成立，但指的是大显存单卡。
+3. **许可与代码两条红线**：权重与代码 CC BY-NC 4.0（仅分词器是 Qwen3 的 Apache 2.0），模型卡明说不用于商用与生产部署；推理代码需要 `trust_remote_code=True`，意味着加载权重即执行仓库代码——研究环境可以，生产环境必须先审计远程代码或等官方进 transformers 主线。另外模型主要在英文文本与代码上训练，其他语言未经评测，中文场景没有分数可引。
+
+### 可直接运行的核查与测算代码
+
+```python
+# FLUNG 8B 本地核查：权重显存账 + 前向次数账（数字来自模型卡与论文 Table 2）
+params_incl_emb = 9.0e9          # 含嵌入 9.0B，部署口径
+print(f"BF16 权重约 {params_incl_emb * 2 / 1e9:.1f} GB（未含激活与运行时开销）")
+
+def forwards(n_tokens, tok_per_fwd):
+    return n_tokens / tok_per_fwd
+
+for name, tpf in [("自回归(1 tok/前向)", 1), ("FLUNG 64步", 2.0),
+                  ("FLUNG 默认 64+ES", 4.8), ("FLUNG 32+ES", 6.5)]:
+    print(f"{name}: 生成 512 token 约需 {forwards(512, tpf):.0f} 次前向")
+
+# 差距复算：FLUNG 默认档 vs OLMo 3 7B（论文 Table 2）
+flung = {"GSM8K": 87.9, "MATH": 50.5, "HE": 70.7, "IFEval": 76.0, "MT": 5.68}
+olmo  = {"GSM8K": 92.6, "MATH": 87.3, "HE": 83.5, "IFEval": 85.6, "MT": 8.14}
+for k in flung:
+    print(k, f"差 {olmo[k] - flung[k]:+.1f}")
+```
+
+```python
+import torch
+from transformers import AutoModel, AutoTokenizer
+
+repo = "black-forest-labs/flung-8b"
+tokenizer = AutoTokenizer.from_pretrained(repo, trust_remote_code=True)  # 需审计远程代码
+model = AutoModel.from_pretrained(repo, trust_remote_code=True,
+                                  dtype=torch.bfloat16).to("cuda").eval()
+
+messages = [{"role": "user", "content": "A train leaves at 9:40 and arrives at 13:15. How long is the trip in minutes?"}]
+out = model.generate_chat(messages, tokenizer)  # 默认：64 步/128-token 块，早停 n=4
+print(out["text"])
+
+fast = model.generate_chat(messages, tokenizer, steps=32, stable_stop=0,
+                           max_new_tokens=512, seed=1973)  # 6.5 tok/前向档
+print(fast["text"])
+```
+
+<Callout type="warn" title="避坑提醒：引用 FLUNG 数字的四条纪律">
+  ① 6.5 是 token/前向（整块双向计算），不是 6.5 倍实测加速——论文未给墙钟吞吐。② 1T token 的训练算力约等于 2T 自回归口径（文档双打包），跨范式比数据量先乘 2。③ 显存按含嵌入 9.0B 算（BF16 约 18GB），7.9B 是论文口径。④ CC BY-NC 4.0 禁商用、推理需 trust_remote_code，中文能力未经评测——三条任何一条不满足，都不要把 FLUNG 写进产品方案。
+</Callout>
+
+把三笔账合起来：FLUNG 8B 是流式语言模型第一次在 8B 规模、用全开源数据从零训出「能写代码、能做数学、能跟指令」的通用模型，且把并行解码的保质问题推进到 6.5 token/前向几乎不掉分；它与自回归的差距（MATH −36.8、MT-Bench −2.46）则划清了研究前沿的真实位置。对生态而言，真正的交付物是那份可复现的配方——小半径嵌入加 t* 对齐噪声日程、蒸馏到 32 步、能量代理做 RL——权重本身因 NC 许可只能当研究样本。下一个值得看的信号，是 BFL 或他人用同一配方把训练预算推到 6T 量级时，MATH 那条 36.8 分的沟能填平多少。
+
+**信源说明：** 参数量、1T token 构成（预训练约 0.82T、中训 200B、SFT 4.7B）、四档采样表、早停规则、CC BY-NC 4.0 与 tokenizer 许可、trust_remote_code 用法均引自 BFL 官方模型卡（2026-12-05 核对）；Table 2 对照数字、1B 受控对比、RL 增益（41.4→50.8→56.8、SimpleQA 97%→34%）、半自回归双倍算力限制引自 arXiv:2612.06003 论文。显存 18GB、前向次数与分差为本文按上述数字复算。
