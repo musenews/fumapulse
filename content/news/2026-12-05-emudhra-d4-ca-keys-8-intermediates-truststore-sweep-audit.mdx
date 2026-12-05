@@ -1,0 +1,74 @@
+---
+title: "eMudhra 审计账：P-384 私钥等于 4——浏览器一天内全封了，但你的 Go 二进制、Java 密钥库和容器镜像可能还在信它"
+description: "印度 CA eMudhra 的 8 张中间证书私钥被发现只是单字节整数（4、56、66、115、155、156、230、237）：任何人从公开证书就能反推私钥、伪造任意网站。Mozilla 10 月 17 日当晚经 OneCRL 封禁、Chrome 同日拦截、Microsoft 11 月 16 日起移除全部 10 个 eMudhra 根——浏览器侧已收尾；12 月 4 日 Hacker News 热议的复盘（badkeys 作者自述「差一步发现」与一份 30 台主机实测扫查）指出真正的长尾在别处：Go 程序自带根库必须重编译、Java cacerts 与系统包状态不一致、grep 扫查会给出 30 次假绿。本文按一手复盘拆账，并给出可直接执行的信任库扫查清单。"
+date: "2026-12-05"
+category: "AI 基础设施"
+tags: ["eMudhra", "WebPKI", "CA 安全", "badkeys", "信任库", "证书", "社区热议"]
+readingTime: "7 分钟"
+sourceUrl: "https://blog.hboeck.de/archives/910-How-I-almost-found-the-eMudhra-d4-Private-Key.html"
+sourceName: "Hanno Böck（badkeys 作者）复盘《How I almost found the eMudhra d=4 Private Key》（2026-12-04 前后，Hacker News 热议：Wayne 经 paranoid_crypto 扫 CCADB 发现、badkeys 三次「差一步」的完整链条）· senn-tech 30 台主机实测扫查（2026-12-01 测量、12-04 修正：SPKI 哈希比对 0 命中、Java 密钥库盲区、grep 陷阱）· Kudelski Security 2026-10-21 公告与 Mozilla 事故报告（8 张中间证书、单字节私钥值、10-17 报告与 10-18 吊销时间线，经上述两文交叉引述）"
+featured: true
+---
+
+## 发生了什么：一把能签发任意网站的私钥，值是 4
+
+ECDSA 私钥本质上只是一个整数 d。正常的 P-384 私钥有约 384 位熵；eMudhra 的 8 张中间 CA 证书（6 张 TLS 中间证书 EM DV/OV/EV TLS CA G3B/G3C + 2 张代码签名中间证书 EM OV CS CA G3B/G3C，连同交叉签名共 16 张证书）的私钥值分别是 **4、56、66、115、155、156、230、237**——全部装得进一个字节。任何人拿公开证书试遍 256 个候选值，就能拿到能为任意域名签发受信证书的私钥。这是 WebPKI 历史上第一次「可签发受信证书的私钥被完整攻破」。
+
+时间线（UTC）：10 月 17 日 20:06 Mozilla 收到报告，当晚 22:59 经 OneCRL 封禁；10 月 18 日 09:24–09:38 eMudhra 吊销全部 8 张中间证书，Sectigo 于 10 月 19 日 14:55 前吊销交叉签名；Apple 10 月 19 日、Microsoft 10 月 20 日跟进封禁，Microsoft 又于 11 月 12 日宣布自 11 月 16 日起从受信根计划移除其余 10 个 eMudhra 根。eMudhra 估计受影响终端证书约 30,000 张（约 97% 经 ACME 签发），未发现已确认的利用证据。
+
+<Callout title="口径说明">
+  本文的事实骨架来自三处可核查来源：Kudelski Security 2026-10-21 公告（私钥值与受影响清单）、Mozilla 事故报告 Bug 2083449（仪式脚本截断一字节的成因链）、以及 12 月 4 日 Hacker News 热议的两篇一手复盘——badkeys 作者 Hanno Böck 的发现链自述与 senn-tech 对自家 30 台 Linux 主机的实测扫查。私钥值 4 等数字是已公开的事故事实（证书已吊销），文中不提供任何利用代码；扫查命令均为防御性自查用途。
+</Callout>
+
+## 它是怎么发生的：一次跨厂商 HSM 迁移的脚本事故
+
+成因链每一环单看都「合理」，合起来致命：
+
+1. **合规压力**：Chrome 根计划要求根在库的层级下属 CA 必须用美国或欧盟境内的硬件；eMudhra 订的美国 HSM 到货太晚；
+2. **异地生成**：密钥先在印度 WebTrust 认证站点的 Utimaco HSM 上生成，目标硬件是新的 Crypto4A HSM；
+3. **自研迁移脚本**：工程师为跨厂商传输写了 Python 脚本，演练时把私钥截断成一字节；仪式脚本 bug、一次获批的测试偏差、以及一份标签与正规密钥相似的弱密钥对被误用于 CSR，三者叠加；
+4. **结果**：2025 年 4 月 30 日仪式生成的 24 张中间证书中，B（荷兰）、C（美国）两组全部 P-384 密钥中招，A 组（印度）与 RSA-4096 密钥无恙。
+
+发现者「Wayne」的路径同样值得记下：他审计 badkeys 时看到一条关于 paranoid_crypto 的 issue，转而用 paranoid_crypto（Google 的 Bleichenbacher 与 Barbosa 2022 年的工具，含 Baby Step Giant Step 小私钥检测）扫 CCADB 的根与中间证书库，立刻命中。badkeys 作者复盘了自己三次「差一步」：2025 年 11 月就有人提议加小私钥检测、他甚至已生成过 ≤16 的示例密钥存放在笔记本上、boringssl 测试向量里还有 d=2 与 d=3——但他一直在等「更优雅的算法实现」，而那份检查其实早就躺在 paranoid_crypto 里，只是 README 没突出。事故后他已把全部单字节 d 值加入 badkeys 黑名单。
+
+## 真正的长尾：浏览器封了，你的工具链没封
+
+浏览器与操作系统的封禁在 72 小时内完成，但「吊销」对一大类客户端根本不生效：
+
+| 客户端 | 封禁是否自动生效 | 需要做什么 |
+| --- | --- | --- |
+| Chrome / Firefox / Safari / Edge | 是（CRLSet / OneCRL / 系统封禁） | 无 |
+| Go 程序 | **否**（自带根库） | 升级到 Go 1.27.3 / 1.26.10 后**重新编译** |
+| Python | 部分（certifi 2026.10.19 移除 emSign ECC Root G3） | 升级 certifi 与 Python 安全版（3.15.2 等五线） |
+| Java 应用 | **否**（读独立 cacerts） | 单独扫查 `/etc/ssl/certs/java/cacerts` |
+| 容器镜像 / 固件 / 嵌入式 | **否**（自带根库副本） | 重建镜像；distroless 需把检查移入构建期 |
+| macOS curl | **否**（不查封禁名单） | 依赖系统根库更新，勿假设已封 |
+
+senn-tech 的 30 台主机实测（12 月 1 日）把盲区量化了：解析 28 台主机的证书包共 3,445 张证书、与 Kudelski 公布的 8 个 SPKI 哈希比对，**0 命中**——受损中间密钥不在自家信任库里；但 20/30 台主机仍信任至少一个 emSign 根，且 7 台主机的 Java 密钥库含全部 4 个 emSign 别名（其中 4 台 Ubuntu 主机在系统包中已禁用该根、Java 库里却仍活跃）——Java 客户端会接受一条 Mozilla 早在 10 月 20 日就紧急拒绝的链。最阴险的是扫查方法本身：`grep -c emSign ca-certificates.crt` 在全部 30 台主机上返回 0（Alpine 包不含签发者注释），只靠 grep 的扫查会给出 30 次假绿；**只有解析过的才算数**。
+
+## 可直接执行的扫查清单
+
+```bash
+# 1) 解析系统包（不要用 grep 代替解析）：每张 CA 一行 subject
+openssl crl2pkcs7 -nocrl -certfile /etc/ssl/certs/ca-certificates.crt \
+  | openssl pkcs7 -print_certs -noout | grep -i "subject="
+
+# 2) 逐张比对 SPKI 哈希与 Kudelski 公布的 8 个受损中间密钥哈希（清单以公告为准）
+#    原理：从每张证书提取公钥 -> SHA-256(SPKI) -> 与黑名单集合求交集；命中即移除并重建
+
+# 3) Java 密钥库单独查（与系统包状态经常不一致）
+keytool -list -keystore /etc/ssl/certs/java/cacerts -storepass changeit | grep -i emsign
+
+# 4) 容器内重复 1-2 步；distroless 无 shell 的镜像把检查移到构建期对根包文件做同样解析
+
+# 5) 脚本化密钥传输后的字节数自检（eMudhra 的教训：CSR 生成前先验长度与类型）
+openssl pkey -in key.pem -text -noout | head -5   # P-384 私钥应为 48 字节量级，一字节即事故
+```
+
+配套的流程改动只有三条：信任库当资产清单管（系统包、Java 库、容器镜像、Go 二进制是四个不同位置，各需一条清单）；Linux 机群的实际措施是保持 ca-certificates 包最新、容器靠重建，吊销对这一类问题不起作用；任何脚本参与的密钥生成或传输，在 CSR 之前加一道长度与类型断言。
+
+## 边界与判断
+
+两条边界先讲清。其一，**你的站点大概率不受影响**：自家证书链不经过这 8 张中间证书就无需换证，用 Let's Encrypt、ZeroSSL 等 CA 的站点与此事无关；先用 SPKI 比对确认自己是否在链上，再决定动作。其二，**无已确认利用不等于无风险窗口**：私钥从 2025 年 4 月生成到 2026 年 10 月被发现，中间约 18 个月任何人扫一遍 CT 日志或 CCADB 都能拿到它们，只是没人报过。
+
+这起事故对 AI 基础设施的直接启示不在密码学，而在工程流程：Agent 与自动化脚本越来越多地参与密钥生成、证书轮换与信任库分发，eMudhra 的三件套——自研迁移脚本、无字节数断言、标签相似的弱密钥被误选——正是自动化流水线最容易复制的失败模式。把「生成后先验长度、传输后先验哈希、信任库四处分开扫」写进流水线，比事后封禁便宜几个数量级。
