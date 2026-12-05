@@ -1,0 +1,87 @@
+---
+title: "TorchTPU 审计账：TPU 终于成为 PyTorch 的原生设备——4,917 个模型 98% 不崩、Qwen3 8B 最高 52% MFU，但「一行迁移」离峰值性能还差三步"
+description: "Google 与 Meta 在 PyTorch Conference 2026 开源 TorchTPU，把 TPU 做成与 GPU、CPU 并列的原生 PyTorch 后端，eager 优先、.to(\"tpu\") 即可运行。本文按 Google 与 PyTorch 官方长文逐项对账：兼容性测试的通过口径、MFU 数字的硬件与负载、精度模式的 3 倍/6 倍代价，以及 FlexAttention 未支持等官方自承的缺口。"
+date: "2026-12-06"
+category: "芯片与算力"
+tags: ["TorchTPU", "Google TPU", "PyTorch", "Meta", "推理", "训练", "开源"]
+readingTime: "9 分钟"
+sourceUrl: "https://pytorch.org/blog/introducing-torchtpu/"
+sourceName: "PyTorch 官方博客 Introducing TorchTPU 与 Google Cloud 官方博客"
+featured: true
+---
+
+## 发生了什么：TPU 从「PyTorch 的外挂」变成原生设备
+
+Google 在 PyTorch Conference 2026（10 月 20 日）宣布 TorchTPU 开源：这是 Google 与 Meta 的 PyTorch 团队自 2025 年中共同开发的原生后端，让 TPU 与 GPU、CPU 一样成为 PyTorch 的一等设备，可用 vLLM、SGLang、llm-d、TorchTitan、Ray、TorchRec、Hugging Face、LiteRT 等既有工具链在 TPU 上训练、服务与部署。PyTorch 官方长文把动机写得很直白：2020 年的 PyTorch/XLA 基于 Lazy Tensor，要求侵入式改代码标出可编译区域、编译延迟严重、没有原生 eager 模式、跟不上分布式新原语；TorchTPU 反过来以 eager 为第一优先级，现有负载改一行 `.to("cuda")` → `.to("tpu")` 即可运行，再用 torch.compile（基于 Torch Dynamo 而非 Lazy Tensor）冲生产性能。
+
+<Callout type="warn" title="先分清三类数字">
+本文数字全部来自 Google 与 PyTorch 官方长文，属厂商自报口径，且分属不同层级：兼容性通过率测的是「不崩」与「数值对齐」，MFU 测的是特定模型、特定芯片数、特定序列长下的训练效率，推理的「每百万 token 成本」来自 Google 提交的 InferenceX/AgentX 结果。三类数字不能互相替代——98% 不崩不等于 98% 跑得快，52% MFU 也不等于你的负载能到 52%。
+</Callout>
+
+## 对账一：兼容性账——4,917 个模型测了什么
+
+TorchTPU 官方称已支持约 450 个 Aten 算子（含主要架构所需的全部 Core ATen 前向与反向），可用 JAX/Pallas 与 Helion DSL 写自定义内核，并持续在 v5e 起的 TPU 硬件上评估约 5,000 个 Hugging Face 模型。兼容性结果按两层口径公布：
+
+| 指标 | 口径 | 结果（官方） |
+| --- | --- | --- |
+| 测试语料 | 端到端测试的独立开源模型 | 4,917 个模型、500+ 架构家族 |
+| Tier 1 通过率 | 热门 LLM/视觉/音频/多模态模型「不崩」（无 crash） | 98%（4,821 / 4,917） |
+| Tier 2 数值对齐 | 架构代表模型相对 GPU 基线的数值一致性 | 97%（638 / 657） |
+| 有界动态性 | 839 个因果 LLM 的数值正确性 | 99%（834 / 839） |
+
+Tier 2 的判定阈值官方也写明了：因果 LLM 用困惑度相对差 ≤ 0.10，视觉/音频/编码器用相对 MSE ≤ 0.10 或绝对 MSE < 0.05。审计含义是：这套测试证明的是「主流模型搬到 TPU 上大概率能跑且数值大体对齐」，不是「任意自定义算子与动态形状都无痛」。官方在同一长文里自承了两个具体缺口：FlexAttention 尚不支持（其 TorchTitan 迁移示例中只能换回原生 `F.scaled_dot_product_attention`）；TPU 设备只能被单个用户态进程访问，TorchTPU 采用一进程一设备模型，RL 共置（colocation）无法开箱支持，正在研究绕法。用 FlexAttention 或做 RL 共置的团队，迁移前要先把这两处算进工期。
+
+## 对账二：性能账——MFU 数字的硬件与负载
+
+| 数字 | 模型与负载 | 硬件 | 口径 |
+| --- | --- | --- | --- |
+| 最高 52% MFU | Qwen 3 8B，TorchTitan 训练路径，近线性扩展 | 最高 8,192 颗 Ironwood（TPU v7x） | Google 官方博客 |
+| 25.7k TPS / 59% MFU | Muse Glimmer 30B 纯 PyTorch 实现，prefill，序列长 5,120 | 单颗 TPU v7（FSDP world size 2） | PyTorch 官方长文 |
+| 22.4k TPS / 51% MFU | 同上，序列长 10,240 | 单颗 TPU v7 | PyTorch 官方长文 |
+| 5.6k TPS/卡 / 38% MFU | 同上训练，序列长 5,120，激活检查点 | 4 颗 TPU v7 | PyTorch 官方长文 |
+| 28.8% → 27.1% MFU | Qwen3 MoE 235B 训练，1,024 → 8,192 颗 v7，TPS/TensorCore 2,236 → 2,104 | 1–8 个 slice，FSDP/HSDP | PyTorch 官方长文 |
+| $0.0201 / 百万 token | InferenceX 8K/1K，Qwen 3.5，vLLM-TorchTPU | TPU v7（4 芯片达帕累托前沿） | Google 提交、SemiAnalysis 评测 |
+| $0.0083 / 百万 token | AgentX 智能体负载（多轮、长上下文、高前缀复用） | TPU v7 | Google 提交 |
+
+这张表最值得读的是 Qwen3 MoE 235B 的弱扩展行：从 1,024 颗扩到 8,192 颗，MFU 只从 28.8% 掉到 27.1%，官方归因于 XLA 把跨 slice 的 all-reduce 与计算完全重叠——这是「规模上去效率不塌」的证据，比单点峰值更有生产参考价值。反过来，52% MFU 是 Qwen 3 8B 在 TorchTitan 配方下的最高值，换成 235B MoE 就只有 27%–29% 区间，模型结构决定天花板。官方同时给了一个诚实的对照：64 颗 v7 上 Qwen3 MoE 235B 的 TorchTitan/TorchTPU 为 1,828 TPS，JAX/MaxText 为 1,937 TPS——原生 PyTorch 路径目前仍略逊于 TPU 的原生 JAX 栈，差距约 6%，这是选型时要摆上桌面的数字。
+
+## 对账三：精度与生态——默认模式与接入面
+
+精度是 TorchTPU 与 CUDA 语义差异最大的一处。TPU 的 MXU 原生做 BF16 输入、FP32 累加，TorchTPU 默认 `medium` 精度即 BF16 乘法 + FP32 累加；切到 `high` 用 3-pass 分解回收大部分 FP32 精度，约 3 倍 MXU 计算代价；`highest` 用 6-pass 近似完整 FP32，约 6 倍代价，且显式选 high/highest 会触发性能警告。官方建议绝大多数负载用默认 medium，仅在确认精度收敛问题时切换，并可用 `torch.tpu.precision` 做层级作用域控制。审计含义：从 GPU 搬来的训练脚本若默认假设 FP32 语义，在 TPU 上会静默变成 BF16 乘法语义——这不是 bug 而是设计，但数值敏感的层要主动用作用域 API 圈出来，而不是等 loss 曲线异常再排查。
+
+生态接入面是这次开源的真正分量：Hugging Face Transformers v5 可用 `device_map="tpu"` 部署，Diffusers 原生支持 eager、torch.compile 与张量并行；vLLM-TorchTPU（与 Inferact 合作）带 Pallas 内核、连续批处理、量化与多芯片并行；SGLang-TorchTPU（与 RadixArk 合作）保留 RadixAttention 的 KV 复用，用分发传输后端兼作 HiCache 的 I/O 后端；llm-d 1.0 做跨 TPU/GPU 机群的前缀缓存感知路由与 prefill/decode 分离；TorchTitan 提供 Llama 3 70B/405B、Qwen 3 8B/32B/235B MoE、FLUX.1 12B 等配方并验证到 8,000 颗 Ironwood；VeRL 已上游 TPU 后端与 GRPO 参考配方（预览）；Ray 可在同一工作流里把阶段分别调度到 CPU/GPU/TPU。TPU agent suite（早期预览）则用插件形式接入编码智能体，做入驻、诊断与推理调优自动化。安装路径为 `pip install torch_tpu`（Python 3.11+），支持 v5e、v5p、v6e 与 v7/Ironwood。
+
+## 迁移清单：可直接复用的最小改动与自查
+
+```python
+import torch
+import torch.distributed as dist
+
+# GPU 原版: device = torch.device("cuda"); dist.init_process_group(backend="nccl")
+# TPU 版只需换设备与集合通信后端, 其余模型代码不动
+device = torch.device("tpu")
+dist.init_process_group(backend="tpu_dist")
+model = model.to(device)
+
+# 调试期用 eager 定位问题, 生产期再编译; 精度默认 medium(BF16 乘 + FP32 累加)
+# 数值敏感层单独圈精度, 不要全局切 highest(约 6 倍 MXU 代价)
+model = torch.compile(model)
+```
+
+```bash
+pip install torch_tpu --extra-index-url https://download.pytorch.org/whl/cpu
+# 迁移前扫三处: FlexAttention(暂不支持)、RL 共置假设、FP32 精度假设
+grep -rnE "flex_attention|FlexAttention|set_float32_matmul_precision" ./src
+export TORCH_TPU_DEFER_AND_FUSE=1   # DeferAndFuse: 官方称可比 Strict Eager 快 50%+ 并降 HBM 峰值
+```
+
+## 注脚：开源的边界与还没给的东西
+
+1. **开源的是软件栈，不是芯片**：TPU ISA 仍是专有且未公开，StableHLO/Mosaic 是等价于 PTX 的公开层；TorchTPU 降低的是软件迁移成本，算力本身仍要向 Google Cloud 租。
+2. **「一行迁移」只保证能跑**：官方原话是简单改动后模型应开箱运行，但峰值性能需要针对 TPU 的形状、分片与算子调优，生产负载官方自己推荐走 Pallas 内核与 vLLM/SGLang/TorchTitan 的生产栈。
+3. **与 JAX 的差距未清零**：同硬件同模型下 TorchTPU 路径约慢 JAX/MaxText 6%（1,828 vs 1,937 TPS），对已在 JAX 上跑满的团队，迁移收益是生态而非性能。
+4. **仍在积极开发**：官方定位是 initial open-source release，算子覆盖、动态形状与 RL 共置都还在推进，生产采用应锁定版本并保留 GPU 回退路径。
+
+## 结论
+
+TorchTPU 的账本分两半：一半是真的——4,917 个模型的兼容性测试口径透明、235B MoE 弱扩展几乎不掉效率、vLLM/SGLang/TorchTitan 的生产栈同日到位，TPU 第一次以 PyTorch 原生设备的身份进入主流工具链；另一半要自己算——默认精度语义与 CUDA 不同、FlexAttention 与 RL 共置有明确缺口、峰值性能仍需 TPU 向的形状与分片调优。对已有 PyTorch 负载的团队，正确姿势是先在 v6e/v7 上用 eager 跑通 Tier 2 式的数值对齐自查，再上 torch.compile 与生产服务栈，把 52% MFU 当作配方上限参考，而不是容量规划的输入。
