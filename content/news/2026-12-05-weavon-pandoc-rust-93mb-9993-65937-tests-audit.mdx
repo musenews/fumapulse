@@ -1,0 +1,73 @@
+---
+title: "Weavon 审计账：9.3 MB 的 Rust 二进制宣称复刻 99.93% 的 Pandoc——65,937 个基线测试对上 65,891 个，但「对上测试」和「你的文档不变形」是两回事"
+description: "Show HN 上的 Weavon 宣称用单个 9.3 MB 安全 Rust 二进制替代 195 MB 的 Pandoc 3.13：52 种输入、77 种输出、基线测试 99.93% 命中、1 MB 基准快 15.3–49.7 倍，还内置免 TeX Live 的 PDF 引擎。本文把作者口径逐项标注，并给出迁移前必须自测的三件事。"
+date: "2026-12-05"
+category: "AI 基础设施"
+tags: ["Weavon", "Pandoc", "Rust", "文档转换", "MCP"]
+readingTime: "6 分钟"
+sourceUrl: "https://weavon.org"
+sourceName: "Weavon 官网与 Hacker News Show HN 原帖（2026-12-04，12 月 5 日抓取时 323 分、134 评论）"
+featured: false
+---
+
+12 月 4 日的 Show HN 帖里，作者 deyvium 发布了 Weavon：一个用安全 Rust 写的 Pandoc 3.13 即插即用替代品。帖子在 12 月 5 日抓取时已有 323 分、134 条评论。宣称的数字非常整齐：**单个 9.3 MB 二进制（macOS ARM64、除 libSystem 外零运行时依赖）对 Pandoc 的 195 MB；52 种输入格式、77 种输出格式全覆盖；65,937 个 Pandoc 3.13 基线测试命中 65,891 个，即 99.93%**。
+
+<Callout type="warn" title="先说清证据等级">
+本文所有性能与兼容数字均为**作者在 HN 原帖中的自报口径**（1 MB 基准、Apple Silicon），未经独立复测。99.93% 是与 Pandoc 基线测试套件的输出一致率，不是对任意真实文档的保真承诺。抓取到的来源未给出许可证条款，商用前需自行核对仓库许可证。
+</Callout>
+
+## 宣称清单：逐项标注口径
+
+| 指标 | Weavon（作者口径） | Pandoc 3.13（对照口径） | 审计注记 |
+| :--- | :---: | :---: | :--- |
+| 二进制体积 | 9.3 MB（strip 后，macOS ARM64） | 195 MB | 平台相关，换平台需重测 |
+| 输入 / 输出格式 | 52 / 77 | 52 / 77 | 含 Lua 5.4.8、LPeg、citeproc、194 种语法高亮 |
+| 基线测试一致率 | 65,891 / 65,937 = 99.93% | 基线本身 | 剩余 46 个「有意不同」，帖中未逐项列明 |
+| 速度（1 MB 基准） | 快 15.3–49.7 倍 | 基线 | 作者在 Apple Silicon 上自测，工作负载构成未公开 |
+| 峰值内存 | 低 5.6–19.2 倍 | 基线 | 同上 |
+
+v0.2.0 还加了一组超出「替代 Pandoc」范畴的东西：纯 Rust 内嵌 PDF 引擎（Unicode 字体子集化、TeX 数学排版、SVG 渲染、PDF/A 与 PDF/UA 标签）、DOCX/PPTX 无损往返、沙箱化 WebAssembly 过滤器、内置 LSP 与 MCP 服务器、实时预览、Office/PDF 的 git diff 驱动，以及 Python 与 Node 绑定。对 Agent 流水线来说，MCP 服务器和「免 TeX Live 出 PDF」是最有实际价值的两项：文档生成环节通常是 Agent 工具链里最重、最难装的一段。
+
+## 99.93% 的正确读法
+
+测试套件一致率回答的是「在 Pandoc 自己的 65,937 个基线用例上，输出是否逐字相同」。它不能回答三件事：
+
+- **你的文档不在套件里**。真实文档的长尾——复杂表格、脚注嵌套、自定义 Lua 过滤器、引用样式——恰恰是基线套件覆盖最薄的地方。
+- **46 个「有意不同」是什么**。有意不同可能是修 bug，也可能是行为变更；帖中没有清单，迁移前应去仓库里找到这 46 项的说明，确认没有一项落在你的文档路径上。
+- **速度基准的构成**。1 MB 输入、15–50 倍的区间跨度很大，说明不同格式组合差异悬殊；你的负载是 Markdown→PDF 还是 DOCX→HTML，结论可能完全不同。
+
+## 内嵌 PDF 引擎的边界（作者自述）
+
+作者在评论中把边界说得很清楚，这点值得肯定：`--pdf-engine=embedded` 不试图复刻 TeX Live 或任意 TeX 宏。依赖 TikZ、自定义宏包的文档仍需走 lualatex/xelatex 等外部引擎（与 Pandoc 相同）。内嵌引擎走的是另一条路：跳过 .tex 生成，把 Pandoc AST 直接排版进 PDF 1.7；遇到子集外的原始 LaTeX 时，`--pdf-fallback` 决定是只把该块用外部引擎编译后以矢量形式嵌入，还是整篇退回外部引擎。换言之，免 TeX 的前提是你的文档不依赖任意 LaTeX 宏——先拿最复杂的那篇试。
+
+## 迁移前自测脚本
+
+不要用作者的基准做决策。用自己的文档集跑一遍对照，差异逐项看：
+
+```bash
+#!/usr/bin/env bash
+# 对照 pandoc 与 weavon 在自有文档集上的输出差异与耗时
+set -u
+mkdir -p out/pandoc out/weavon
+for f in docs/*.md; do
+  base=$(basename "$f" .md)
+  /usr/bin/time -f "pandoc $base %e s %M KB" \
+    pandoc "$f" -o "out/pandoc/$base.html" 2>>timing.log
+  /usr/bin/time -f "weavon $base %e s %M KB" \
+    weavon "$f" -o "out/weavon/$base.html" 2>>timing.log
+  if ! diff -q "out/pandoc/$base.html" "out/weavon/$base.html" >/dev/null; then
+    echo "DIFF: $base" >> diffs.log
+    diff "out/pandoc/$base.html" "out/weavon/$base.html" | head -20 >> diffs.log
+  fi
+done
+echo "差异文件数: $(grep -c '^DIFF' diffs.log 2>/dev/null || echo 0)"
+cat timing.log
+```
+
+验收标准建议写死三条：差异文件逐项可解释（落在那 46 项有意不同或无关紧要的空白差异内）、最复杂文档的 PDF 视觉检查通过、Lua 过滤器与 citeproc 样式在你的引用格式下输出一致。
+
+## 审计结论
+
+- 9.3 MB 对 195 MB、免 TeX Live 出 PDF、内置 MCP：这三项是**可验证的结构性优势**，对 Agent 文档流水线的部署成本有真实影响。
+- 99.93% 与 15–50 倍是**作者口径**，迁移决策应以自有文档集的对照结果为准，脚本如上。
+- 评论区对「AI 重写经典开源项目」的讨论（GPL 的意义、维护者社区、vibe coding 项目的存续）是这条帖子的另一半热度；技术上能替代，不等于生态上已替代——Pandoc 的过滤器与模板生态仍在原项目里，Weavon 的长期维护状态需按单人项目打折评估。
