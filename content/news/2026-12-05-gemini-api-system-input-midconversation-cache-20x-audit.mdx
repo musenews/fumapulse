@@ -1,0 +1,120 @@
+---
+title: "Gemini API 审计账：会话中途改系统指令不再打爆提示缓存——system_input 每轮只能塞一条、工具只能改函数不能改 MCP，约 20 倍缓存价差才是这功能的定价锚"
+description: "Google 12 月 3 日把 Gemini API 的会话中途指令更新放入公开预览：用 system_input 在轮次边界追加规则与工具变更，前序轮次继续按缓存价计费。本文按官方博客逐项核对限制，并算清不同历史长度下到底省多少钱。"
+date: "2026-12-05"
+category: "AI 基础设施"
+tags: ["Gemini API", "提示缓存", "Agent 工程", "API 成本", "Google"]
+readingTime: "6 分钟"
+sourceUrl: "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-mid-conversation-updates/"
+sourceName: "Google 官方博客（2026-12-03）· Gemini API 定价页交叉核对"
+featured: false
+---
+
+长会话 Agent 有个老问题：跑到第 50 轮，规则变了——部署冻结了、用户权限升级了、某个工具的下游挂了。过去只有两个选择，都不好：把新规则塞进用户消息里（权重不够，用户还能模仿伪造），或者改掉顶层系统指令与工具表（提示缓存当场失效，整个会话历史按全价重读一遍）。
+
+Google 在 12 月 3 日把第三种做法放入公开预览：**在 Interactions API 里新增 `system_input` 步骤**，在轮次边界追加系统级指令与工具变更，前序轮次保持逐字不变、继续命中缓存。功能本身不收费，`system_input` 的 Token 按所调用模型的标准输入价计费。值不值得接，取决于你的会话有多长——下面把账算清。
+
+<Callout type="info" title="核心结论速览">
+**机制**：传 `previous_interaction_id`，在本轮 `user_input` 正前方放一条 `system_input`，顶层 `system_instruction` 与顶层工具表保持不变。**硬限制**：每轮最多一条；只能改函数工具，MCP 服务器工具与内置工具不支持；预览走 v1beta 端点，接口可能在 GA 前变化。**账目**：按 Neon 的公开价目（输入 $3 / 缓存 $0.15 每百万 Token），20 万 Token 历史每改一次规则约省 $0.57；历史越长、改得越频繁，省得越多。
+</Callout>
+
+## 三种做法对比：权重、缓存、审计
+
+| 做法 | 指令权重 | 缓存影响 | 可审计性 | 风险 |
+| :--- | :--- | :--- | :--- | :--- |
+| 新规则塞进用户消息 | 与用户同级，可被用户模仿 | 不破坏缓存 | 混在用户输入里，难区分 | 提示注入面扩大 |
+| 改顶层系统指令 / 工具表 | 系统级，最高 | **缓存失效，全历史重读** | 每次改动即新前缀，轨迹断裂 | 成本与延迟随历史线性涨 |
+| `system_input` 追加（新） | 系统级，压过用户消息 | 前序轮次不变，继续缓存价 | 每条追加独立成步，可按序回放 | 预览接口可能变化；见下文限制 |
+
+官方给的例子很典型：基础设施排障助手跑到一半，生产环境宣布部署冻结。应用在下一轮追加一条 `system_input`（「只推荐只读诊断，不允许再发布」），用户紧接着问「给我发布命令」——模型按冻结规则拒绝并给出只读检查清单。规则冲突时，**后追加的指令优先**；不同主题的规则叠加生效，不互相覆盖。
+
+## 省多少钱：按历史长度算
+
+缓存价差是这功能的全部经济意义。以 Gemini 4 Neon 的公开标准价为锚（输入 $3.00 / 缓存输入 $0.15，每百万 Token，约 20 倍价差；价格为定价页口径，接入前请按你的模型与档位复核）：
+
+| 会话历史长度 | 改规则时重读全价 | 走缓存价 | 每次改规则省下 |
+| :---: | :---: | :---: | :---: |
+| 5 万 Token | $0.150 | $0.008 | 约 $0.14 |
+| 20 万 Token | $0.600 | $0.030 | 约 $0.57 |
+| 100 万 Token | $3.000 | $0.150 | 约 $2.85 |
+
+换算成运营账：一个跑 100 轮、历史涨到 20 万 Token 的支持 Agent，如果每 10 轮调整一次工具集或权限规则，老做法光是重读历史就要多付约 $5.7/会话；乘以日活会话数，就是一笔能算出来的钱。反过来，**短会话（几千 Token）用这功能省不到钱**，还多一层预览接口的维护风险——接入决策应按你的 P90 会话长度算，不要按演示算。
+
+还要注意：Neon 的缓存是隐式缓存（implicit caching），由平台自动决定命中，**缓存价是「有资格享受」而不是「保证命中」**。官方原文用词是「remain eligible for cached-token rates」——预算模型里应按命中率打折，而不是按 100% 命中算。
+
+## 工具变更：只能改函数，且顶层表不许动
+
+工具侧的规则比指令侧更容易踩坑，逐项列清：
+
+- **顶层 `tools` 数组每轮原样重发**，包括已被禁用的函数定义。变更只通过 `system_input` 里的 `removed_tools` 与 `added_tools` 表达；同一步里先处理移除、再处理添加，因此可以原地替换一个工具定义。
+- **把被禁用的函数从顶层表里删掉会出事**：API 按存储的历史校验工具声明，删掉后后续轮次会返回 HTTP 400。这是接入时最常见的自伤动作——「清理工具表」恰恰是禁止的。
+- **只支持函数工具**。MCP 服务器工具、Google Search 等内置工具不在支持范围；用 MCP 做工具层的 Agent 这轮用不上工具变更（指令追加仍可用）。
+- **每轮一条，且必须紧贴 `user_input` 之前**。不能单独发一条 `system_input`，也不能塞进函数调用循环中间（与 `function_result` 同轮会出现 400）。
+- **移除工具时顺手写一句说明**：官方建议在同一步附简短文本，告诉模型为什么这个动作不可用，模型才能向用户解释而不是含糊其辞。
+
+## 可直接复用的接入骨架
+
+下面骨架按官方博客的请求形态改写，包含后端授权兜底——这是官方明确强调的一条：`system_input` 只是编排控制、不是安全边界，每次函数调用仍须在后端授权。
+
+```python
+from google import genai
+
+client = genai.Client(http_options={"api_version": "v1beta"})
+SYSTEM = "You are a support agent. Be concise."
+TOOLS = [  # 顶层工具表：全会话保持不变，包括后来被禁用的函数
+    {"type": "function", "name": "get_store_hours",
+     "description": "Look up opening hours for a store.",
+     "parameters": {"type": "object",
+                    "properties": {"store_id": {"type": "string"}},
+                    "required": ["store_id"]}},
+    {"type": "function", "name": "issue_refund",
+     "description": "Refund an order.",
+     "parameters": {"type": "object",
+                    "properties": {"order_id": {"type": "string"}},
+                    "required": ["order_id"]}},
+]
+
+turn1 = client.interactions.create(
+    model="gemini-4-neon", system_instruction=SYSTEM,
+    tools=TOOLS, input="Hi, I have a question about my order.")
+
+# 账户进入账单审查：中途收回退款工具、换上升级工单工具
+turn2 = client.interactions.create(
+    model="gemini-4-neon", system_instruction=SYSTEM, tools=TOOLS,
+    previous_interaction_id=turn1.id,
+    input=[
+        {"type": "system_input",
+         "content": [{"type": "text", "text":
+                      "This account is under billing review. "
+                      "Refunds are paused; offer to escalate."}],
+         "removed_tools": [{"type": "function", "name": "issue_refund"}],
+         "added_tools": [{"type": "function",
+                          "name": "create_escalation_ticket",
+                          "description": "Escalate a billing review issue.",
+                          "parameters": {"type": "object",
+                                         "properties": {"order_id": {"type": "string"}},
+                                         "required": ["order_id"]}}]},
+        {"type": "user_input",
+         "content": [{"type": "text", "text": "Refund order 12345."}]},
+    ])
+
+# 后端兜底：system_input 只负责「引导模型」，授权永远在服务端重做一遍
+ALLOWED = {"get_store_hours", "create_escalation_ticket"}  # 与本轮工具集同步维护
+def authorize(fn_name: str, args: dict, session) -> bool:
+    if fn_name not in ALLOWED:
+        return False  # 模型即使被说服调用已禁用工具，也在这里被拦下
+    return session.can_access_order(args.get("order_id"))
+```
+
+## 限制清单与接入建议
+
+| 限制 | 官方口径 | 接入动作 |
+| :--- | :--- | :--- |
+| 预览状态 | 公开预览，v1beta 端点，接口可能变化 | 用功能开关包住，随时可回退到旧做法 |
+| 支持模型 | 博客称全部 Gemini 4 模型；发布说明列 Carbon / Neon / Hydrogen | 上线前用你的模型实测，400 即未覆盖 |
+| 接口范围 | 仅 Interactions API 的模型交互；`generateContent` 与托管 Agent 交互不支持 | 先确认你的调用路径走的是 Interactions |
+| 指令叠加 | 追加不替换；冲突时新指令优先 | 撤销旧规则要显式写「忽略此前关于 X 的指令」 |
+| 安全边界 | 官方明确：编排控制，非安全边界 | 后端逐调用授权；不可信内容永不进 `system_input` |
+| 企业平台 | Gemini Enterprise Agent Platform 支持「即将推出」，无日期 | 企业侧排期不要押在这个功能上 |
+
+一句话总结：这功能解决的是长会话 Agent 的真实成本问题，机制干净、审计友好（`interactions.get` 能按序回放每条 `system_input`，调试多轮轨迹时很值钱）。但它的收益与会话长度严格成正比，短会话无感；且预览 + 函数工具限定 + 顶层表不许动的组合，决定了它应该以「可回退的开关」形态上线，而不是直接改生产路径。先在你的 P90 长会话上测一轮真实缓存命中率，再决定是否全量。
