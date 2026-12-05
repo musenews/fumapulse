@@ -1,0 +1,76 @@
+---
+title: "Strata 0.2.26 审计账：Qwen4 进本地引擎——.strata 档位 512K、GGUF 1M，与「36 条提示只测了一半卡」的实测边界"
+description: "开源本地推理引擎 Strata 于 12 月 4 日发布 0.2.26，为 Qwen4-35B-A3B 新增独立引擎 strata-q4-lite：.strata 三档上下文上限 512K、Unsloth GGUF 上限 1M。本文按官方发布说明对账它的 36 条质量提示测试覆盖、未实测平台清单与内存账，并标注 12 月 5 日 GitHub Trending 热度的社区口径。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["Strata", "Qwen4", "本地推理", "开源", "MoE"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/Niko1221/Strata/releases/tag/v0.2.26"
+sourceName: "Niko1221/Strata 官方仓库（GitHub）v0.2.26 发布说明"
+featured: false
+---
+
+## 发生了什么：Qwen4 有了自己的本地引擎
+
+Strata 是把模型权重、推理引擎与聊天界面打包成一键安装的开源本地推理项目（MIT 许可）。它此前以「125B MoE 在游戏 PC 上跑」走红——机制是把 MoE 的专家权重主要放在系统内存、显卡只留稠密层与热点专家缓存。12 月 4 日发布的 **0.2.26** 把 Qwen4-35B-A3B 接了进来，而且不是塞进旧引擎：它有独立引擎 `strata-q4-lite`（版本 0.1.74），与既有 Qwen 引擎（`strata-engine`，0.1.73）、Inkling/Ling 引擎（0.1.73）、Hy4 的 `.strata` 引擎（0.1.67）并存，更新源只下载新引擎、旧引擎不重复下载。本轮发布共 34 个文件、合计 6,880,252,962 字节。
+
+热度口径单独标注：社区报道称 Strata 于 12 月 5 日在 GitHub Trending 单日新增 787 星、总量达 51,592 星（社区热议，2026-12-05，第三方报道口径，非仓库官方数字）；下载站记录其最新版已到 0.2.28（12 月 5 日）。本文事实以 0.2.26 官方发布说明为准，热度只作社区信号引用。
+
+<Callout type="warn" title="先说清：512K 与 1M 不是同一个档位的两个数字">
+`.strata` 三档（Compact、Balanced、Ultra）本版上下文上限是 512K；1M 只对 Unsloth GGUF 文件成立，`.strata` 档位的 1M 明确写着「下一版」。看到「Strata 支持 Qwen4 1M」时先问是哪条文件路线。
+</Callout>
+
+## 对账一：两条文件路线与上下文账
+
+| 路线 | 程序 | 上下文上限 | 验证方式（官方口径） |
+| --- | --- | --- | --- |
+| `.strata` 三档（Compact / Balanced / Ultra） | `strata-q4-lite` | 512K | 隐藏句测试 3/3 找回（Compact 与 Ultra 在 512K） |
+| Unsloth GGUF | 为 Qwen4 构建的 `strata` | 1M | UD-Q4_K_XL 在 96 GB 与 32 GB 显卡上 1M 隐藏句测试 3/3 |
+
+两个可选件同日上线：MTP 草稿文件（官方称提速且不改变答案，厂商口径）与 Loop 附加件（让模型把推理再过一遍，更慢、默认关闭）。平台覆盖：NVIDIA 走 CUDA 12.9（Pascal 起，含 RTX 50 系）与 CUDA 13.0（Windows/Linux，含 DGX Spark aarch64）；AMD 为 Windows 的 RX 6000/7000/9000 与 Linux 的 RX 6000/7000/9000 加 Strix Halo；Intel Arc 本版只有 Linux（Windows 后续更新，且当前需在版本菜单选 UD GGUF 的 UD-Q4_K_XL，Compact/Balanced/Ultra 三档稍后才到 Intel）；Apple Silicon 需 macOS 15 或更新，`.strata` 档位在 Mac 上经转换后的 GGUF 运行。
+
+发布后同日还有 Control 0.1.74.1 热修复（Windows/Linux）：修掉选图片（vision）档位会中断下载的问题，UD-IQ4_XS 与 UD-IQ3_XXS 文件恢复可加载，fp16、fp8、k8v8 三种缓存类型可在应用内选，自有模型文件夹（自有分片名或无图片文件）可安装；macOS 的同等修复随下一次应用更新到达。
+
+## 对账二：36 条提示测了哪些卡、没测哪些
+
+官方用 36 条测试提示对原模型做质量核查，覆盖面写得很坦白：
+
+| 状态 | 平台 |
+| --- | --- |
+| 36/36 通过 | NVIDIA：RTX 3060、3090、4090、5070、5090、A6000、RTX PRO 6000、Tesla P100、DGX Spark；AMD（Linux）：Radeon AI PRO R9700；Apple：M5 Max |
+| 只测了 12/36 | AMD（Linux）：RX 7900 XT、RX 6700 XT |
+| 尚未在真卡运行 | Windows AMD 包；Linux AMD 与 Linux NVIDIA 的出厂包（Windows NVIDIA、DGX Spark、Mac 包已实跑）；全部 Intel 包 |
+
+其余边界同样明确：图片功能只在 Mac（M5 Max）上以三档测到 32K 上下文，NVIDIA、AMD、Intel 本版未测图片；Mac 的 KV 缓存只有 int8，Qwen4 只在一台 M5 Max 上测过，其他 Mac 与 macOS 15 本身未测；显卡显存小于档位时 Strata 不拒绝运行，而是把装得下的部分放显卡、其余从内存或硬盘读，代价是更慢。
+
+## 对账三：内存账——「12 GB 显卡」从来不是全部成本
+
+Strata 的招牌说法是 12 GB 显卡跑 125B，但同一套文档的尺寸表把真实成本写在内存侧（以下为其 Qwen3.8-Flash-Next 路线的公开尺寸表，独立审计复核口径）：
+
+| 尺寸 | RAM + VRAM 合计需求 | 放在系统内存的专家权重 |
+| --- | --- | --- |
+| Q2_0（最快） | 37.6 GB | 34 GB |
+| IQ2_XS（推荐） | 39.2 GB | 35.5 GB |
+| IQ3_XXS | 47.0 GB | 43 GB |
+| IQ3_S（最佳质量） | 54.8 GB | 50 GB |
+
+也就是说 12 GB 是门票而不是总价：Q2_0 光专家权重就占系统内存 34 GB，约为整张 12 GB 显卡的 2.8 倍，另需约 70 GB 模型下载与 80 GB 磁盘，首次启动把 35–55 GB 载入内存、机器可能卡住 1–3 分钟。Qwen4 路线同理：选档位前先按「内存 + 显存」合计算账，再看显卡型号。独立实测（社区口径）给出的参照：RTX 5070（12 GB）上短对话 53–93 tok/s（随量化而变）、128K 长上下文 46–74 tok/s——这是特定机器与版本的社区数字，不要外推为你的机器的承诺。
+
+## 可直接复用的更新命令
+
+```bash
+# 终端版更新到 0.2.26（应用版在应用内更新即可）
+strata update
+
+# 仓库克隆方式更新
+./setup.sh --update
+# Windows 克隆方式
+UPDATE.bat
+
+# 更新后核对版本：应用/终端 0.2.26，Control 与 strata-q4-lite 0.1.74
+strata --version
+```
+
+## 结论
+
+Strata 0.2.26 的工程价值不在「又支持一个模型」，而在它把支持做成了可对账的清单：哪条路线多长上下文、用隐藏句测过、36 条提示在哪张卡上全过、哪张卡只测了 12 条、哪些包还没在真卡上跑过——发布说明全部写明。适合的场景是内存充足（32 GB 起、64 GB 更稳）、想把 Qwen4 这类 MoE 完全留在本地的个人与小团队；不适合的场景包括内存不足却只盯着「12 GB 显卡」标题下单、需要在 Windows AMD 或 Intel Arc 上立刻用图片功能、以及把社区 tok/s 数字当作选型承诺。先按内存合计选档位，再按实测清单确认你的卡在不在 36/36 名单里，是这版最稳妥的打开方式。

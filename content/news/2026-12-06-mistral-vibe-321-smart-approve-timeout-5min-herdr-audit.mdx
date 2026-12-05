@@ -1,0 +1,82 @@
+---
+title: "Mistral Vibe 3.2.1 审计账：Smart Approve 五分钟超时、三次未答自动拒绝，与 14.99 美元 Pro 的真实门槛"
+description: "Mistral 于 12 月 3 日发布开源编码 CLI Vibe v3.2.1，把工具批准从「等你点」改成可审计的超时与分级放行：默认 5 分钟未答自动超时、连续 3 次未答后直接拒绝，同时对危险 git push 与凭据读取保留每次必问。本文按官方仓库发布说明与定价页对账它的批准逻辑、价格与三处短板。"
+date: "2026-12-06"
+category: "开源生态"
+tags: ["Mistral", "Vibe", "编码 Agent", "开源", "权限治理"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/mistralai/mistral-vibe"
+sourceName: "mistralai/mistral-vibe 官方仓库（GitHub）发布说明与 Mistral 定价页"
+featured: false
+---
+
+## 发生了什么：批准弹窗开始自己计时
+
+mistralai/mistral-vibe 是 Mistral 的终端编码 Agent，Apache-2.0 许可、Python 编写。仓库在 12 月 1 日发布 v3.2.0、12 月 3 日发布 v3.2.1（GitHub 发布记录；第三方目录站 12 月 5 日复核时仓库为 5,571 星、15 名贡献者，VS Code 扩展安装量 68,367——热度数字为 12 月 5 日快照口径）。v3.2.1 的核心不是模型，而是**批准治理**：Smart Approve 模式下无人应答的工具批准弹窗默认 5 分钟自动超时，连续 3 次未答后后续请求直接自动拒绝，直到用户回应或发消息为止。超时可经 `approval_timeout_seconds` / `VIBE_APPROVAL_TIMEOUT_SECONDS` 配置，设为 0 可关闭。
+
+<Callout type="warn" title="先分清：这是批准策略升级，不是模型升级">
+v3.2.1 没有发布新模型。它的价值在长时无人值守会话的权限边界：哪些调用可以按类别放行、哪些永远要问、没人回答时默认拒绝而不是默认放行。评估它请按「治理」而不是按「跑分」。
+</Callout>
+
+## 对账一：Smart Approve 的三档放行与两条红线
+
+发布说明把放行规则写得很细，值得逐条对账：
+
+| 调用类型 | v3.2.1 的处理 |
+| --- | --- |
+| 只读 `gh` 命令（`gh pr view`、checks、list、diff、`gh run view`、`gh issue view`、`gh api GET`、GraphQL query） | 「本会话允许」覆盖同类后续读取，巡检类 loop 不再每轮弹问 |
+| 写操作（`gh pr merge`、`gh api -X DELETE`、GraphQL mutation） | 仍每次询问；批准一次只覆盖那条确切命令 |
+| 读工作区外同一文件夹文件（含 `~/.vibe` 等工具目录） | 按类别放行；但 `~/.ssh` 等凭据目录永不按类别放行 |
+| 以只读命令开头的 shell（如 `grep`） | 按类别放行 |
+| 运行代码或写文件的命令 | 按批准时的确切形态记住，「始终允许」不扩大 Smart Approve 的答案 |
+| 危险 git push（force-push、删/修剪远程分支、推全部） | 无条件每次询问 |
+| 向 main、master、`release/*` 的 push | 无条件每次询问（`--force-with-lease` 推未保护分支可按会话批准） |
+| 间接提及 push 的命令（`bash -c`、`env`、`xargs`、git 别名） | 同样每次询问 |
+| 受保护路径写入、工作区外 shell 写入、凭据读取 | 每次询问，匹配的旧批准不生效 |
+| 可能打印密钥文件内容的 shell 命令 | 直接扣住；只写命令则按「修改文件」报告而非「打印」 |
+
+另外两条容易被忽略的语义修正：Smart Approve 现在按「你当时提出的要求」判定调用，而不是按事后到达的运行时通知、子 Agent 消息或压缩摘要判定；Agent 自己排的 loop（包括你输入的 `/loop`）按排程那一刻生效的要求判定，之后你说的「别做那个」也算数。这直接堵住了「子 Agent 发条消息冒充你的授权」这一类越权路径。
+
+## 对账二：/model 与 herdr——两个降低摩擦的改动
+
+- **`/model` 现场补钥匙**：模型选择器把缺 API key 的模型单列在「Add an API key to use」组下，选中即提示填 key 并保存，模型立即可用、无需重启；`/model` 与 `/thinking` 还能在回合运行中打开，选择在回合结束时生效。
+- **herdr 插件（默认关）**：内置插件 `herdr` 用 `enabled_plugins = ["herdr"]` 开启后显示 Vibe 是在工作、等你还是空闲，并在重启后恢复会话。
+- **v3.2.0 的存量改动**（12 月 1 日）：`@插件名` 直接点名已开启插件优先其技能与工具；`/hooks` 可在会话内列出、增删 hooks；`vibe --model ALIAS --thinking LEVEL` 以指定模型与思考级别启动交互会话且不改默认；mTLS 客户端证书（`client_cert`/`client_key` 或对应环境变量）可向要求证书的模型服务、MCP 服务器与 Mistral HTTPS 服务出示 PEM 证书。
+
+## 对账三：价格与默认姿态
+
+| 档位 | 价格 | Vibe 相关权益（定价页口径） |
+| --- | --- | --- |
+| Free | 0 美元 | 有限编码会话、每月 10 美元 API 额度 |
+| Pro | 14.99 美元/月 | CLI、IDE 与 Web 全天编码、每月 30 美元 API 额度 |
+| Team | 24.99 美元/人/月 | 团队档（定价页口径） |
+
+默认姿态方面，Vibe 用四个命名 Agent 档位表达风险，而不是一张权限表：`ask`（工具执行需批准）、`plan`（只读探索，自动批准 `grep`、`read` 等安全工具）、`accept-edits`（**默认**，只自动批准文件编辑 `write_file`/`edit`，shell 仍把关）、`auto-approve`。目录信任也独立成关：Vibe 在运行前要求你信任目录，答案记在 `~/.vibe/trusted_folders.toml`。安全存量需一并记账：Mistral 公告 MAI-2026-003（9 月 14 日）跟踪了六个 shell 权限绕过问题（CVE-2026-87983 至 CVE-2026-87988），均已在 2.25.4 修复——仍在用更旧版本的用户应先升级再谈 Smart Approve。
+
+## 三处短板
+
+1. **Windows 不是官方目标**：仓库原文警告 Vibe 在 Windows 上能跑，但官方支持与目标是 UNIX 环境；Windows 优先的团队要先在自己的环境验证。
+2. **打断回合的已知 bug**：打断 Agent 后 Vibe 会连发两条 user 消息，Devstral 2 模板会拒绝，该问题仍开放（16 条评论）。
+3. **默认接入仍绑 Mistral 钥匙**：默认流程要求从 console.mistral.ai 取得 Mistral API key 并存入 `~/.vibe/.env`；v3.2.1 的 `/model` 补钥匙让其他提供方的模型变得可发现，但不要把「能填别家 key」误读成「默认零配置多厂商」。
+
+## 可直接复用的配置
+
+```toml
+# 启用 herdr 状态插件（默认关闭）
+enabled_plugins = ["herdr"]
+
+# Smart Approve 无人应答超时（秒；0 = 关闭超时）
+approval_timeout_seconds = 300
+```
+
+```bash
+# 以指定模型与思考级别启动交互会话（不改变你的默认设置）
+vibe --model ALIAS --thinking LEVEL
+
+# 巡检无人值守会话前：确认版本不低于已修复 MAI-2026-003 的 2.25.4
+vibe --version
+```
+
+## 结论
+
+Vibe 3.2.1 的可贵之处是把「批准」做成了可对账的规则集：只读按类放行、写入按条记住、危险 push 与凭据读取永远必问、无人应答默认拒绝且三次后熔断。这套逻辑对跑长时巡检、loop 与子 Agent 的团队是真实的生产力——少弹无意义的问、保留关键的问。它的代价也明确：Windows 非官方目标、打断 bug 未修、默认仍以 Mistral key 为入口。选型顺序建议是先升到 2.25.4 以上修掉旧权限绕过，再用 `accept-edits` 默认档跑一周，最后才考虑为无人值守会话调超时参数。
