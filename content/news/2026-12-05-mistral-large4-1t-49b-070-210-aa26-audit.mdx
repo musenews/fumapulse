@@ -1,0 +1,60 @@
+---
+title: "Mistral Large 4 审计账：1.05 万亿参数喊「欧美最强开源」，独立榜单只给 26 分——编码并列第一、综合第五，MaaS 转售还要另买许可证"
+description: "Mistral Large 4 今日再登 Hacker News 首页（1595 分、968 条评论）。这台 1.05 万亿总参数、49B 激活、1M 上下文的 MoE 模型 10 月 6 日 API 预览、10 月 29 日放出权重，API 价 0.70/2.10 美元。本文拆三笔账：厂商跑分与独立榜单的落差、每任务成本的真实位置、以及「开源」二字在许可证里被扣掉的那一块。"
+date: "2026-12-05"
+category: "基础模型"
+tags: ["Mistral Large 4", "开源权重", "MoE", "Terminal-Bench", "模型定价", "许可证"]
+readingTime: "7 分钟"
+sourceUrl: "https://docs.mistral.ai/resources/release-notes/2026-10-06-mistral-large-4-public-preview"
+sourceName: "Mistral 官方发布说明与模型卡（1M 上下文、160+ 语言、预览期 5 折）· Artificial Analysis 经 The Decoder 汇总的独立指数（综合 26、编码 Agent 指数 48%）· Hugging Face 官方上线指南与 explainx 对两份官方材料数字差异的逐项核对（2026-10-29 至 11-02）"
+featured: false
+---
+
+## 发生了什么：一台「Le Chonk」重回热榜
+
+Mistral Large 4（绰号 Le Chonk）今日登上 Hacker News 首页第二位，1595 分、968 条评论——对一台 10 月发布的模型而言，这是典型的「权重已放出、社区开始真用」的二次热度。时间线先摆正：10 月 6 日 API 公开预览（原价 1.36/4.18 美元，两周 5 折），10 月 29 日放出经三周强化学习改进的开源权重并降价至 0.70/2.10 美元，11 月 2 日模型仓库补上技术报告与投机解码草稿头。Mistral 上一代 Large 3（675B 总参、41B 激活、256K 上下文）已于 10 月 31 日标记弃用。
+
+硬件账：1.05 万亿总参数、每 token 激活 49B（模型卡注：含嵌入与输出层为 52B，两个数字口径不同、并不矛盾）、128 路由专家每 token 激活 4 个加 1 个共享专家、1.6B Pixtral 视觉编码器、1M token 上下文、在自家欧洲数据中心 3800 张 Grace Blackwell GPU 上从零训练。激活量只决定算力账，不决定显存账——1 万亿参数的权重必须整机装下，官方 vLLM 配方是 8 卡张量并行。
+
+<Callout title="口径说明">
+  本文严格区分三类数字：Mistral 厂商自报（如 Terminal-Bench 4.0 的 41%，模型卡自注「未验证、未注明 harness」）、第三方榜单可复查数字（Artificial Analysis 综合指数 26、编码 Agent 指数 48%），以及 Mistral 与 Hugging Face 两份官方材料互相不一致的数字（多为预览版与权重版混写）。价格为 2026-11-03 核对的官方价，预览期价格已过期，不要按 0.68/2.09 的旧报道做预算。
+</Callout>
+
+## 第一笔账：跑分落差——编码并列第一，综合只排第五
+
+Mistral 的头条宣称是「美国或欧洲最强开源权重模型」。独立榜单给出的图景更窄：Artificial Analysis 综合智能指数 Large 4 得 26 分（预览版 25 分），高于同尺寸开源模型中位 23 分，但落后 DeepSeek V4.1 Flash 与 GLM-5.3（各 32 分）、MiMo-V2.6-Pro（30 分）——是「中国以外最强开源」，不是「开源最强」。Hugging Face 的说法一致：综合指数开源第五。
+
+但编码单项确实顶格：编码 Agent 指数 48%，与 GLM-5.3 基本并列，且每任务平均少用约 47% token；Terminal-Bench 4.0 厂商报 41%（预览版 28.3%，HF 指南写的正是旧数，两份官方材料的时间差由此而来）；Cognition 私有 FrontierCode 2.0 报 19.7% 开源第一——私有榜单无法复跑，只能当厂商口径。网络安全是 Mistral 的差异化叙事：AA Cyber Index 51%，恶意请求平均拒绝率 96.6%；同时 Mistral 自承在预览流量中观察到「协助真实攻击的潜力」并在修订护栏，专用渗透变体只对 Orange Cyberdefense 等签约设计伙伴开放。
+
+| 指标 | Mistral 口径 | 独立/交叉口径 | 审计结论 |
+| --- | --- | --- | --- |
+| 综合智能（AA 指数） | 「欧美最强开源」 | 26 分，开源第 5（GLM-5.3、DeepSeek V4.1 Flash 各 32） | 宣称加了地域限定词才成立 |
+| 编码 Agent 指数 | 48%，与 GLM-5.3 并列 | AA 快照 48.3% vs GLM-5.3 的 48.9%，约少 47% token | 基本属实，token 效率是真卖点 |
+| Terminal-Bench 4.0 | 41%（权重版） | 模型卡自注未验证；HF 指南仍写预览版 28.3% | 待独立复跑 |
+| Cyber Index | 51% | HF 引用的 82% 是其中「漏洞复现与修补」子项，非总分 | 两数不矛盾，但单看任一都会误读 |
+| FrontierCode 2.0 | 19.7% 开源第一 | Cognition 私有榜单，不可复跑 | 厂商口径 |
+
+## 第二笔账：价格与每任务成本——单价平手，总账不便宜
+
+官方价 0.70 美元输入 / 0.07 缓存 / 2.10 输出（每 1M token），与 DeepSeek V4 Pro 谷值价（0.66/1.98）几乎平手，DeepSeek 峰值翻倍至 1.32/3.96。单价平手不等于总账平手：AA 口径下 Large 4 每指数任务约 2.06 美元（预览版曾达 5.54 美元），DeepSeek V4.1 Flash 约 0.60 美元——单价相近、任务成本差 3 倍，差在推理 token 消耗与成功率。输出速度约 161 token/秒（AA 测得）。自托管侧另有门槛：FP8 与 NVFP4 官方权重，NVFP4 需 Blackwell 卡，官方配方 8 卡起步；随附 DSpark 投机解码头（3 层稠密 MLA 草稿层、每块提议 3 token）厂商测得最高 1.9 倍吞吐，属厂商测量。
+
+给一个可落地的换算（本站算术推导，假设每月 1 亿输入 + 2000 万输出 token、缓存命中率 50%）：Large 4 API 月费约 0.5 亿×0.70 + 0.5 亿×0.07 + 0.2 亿×2.10 ≈ 80.5 美元；DeepSeek V4 Pro 谷值约 76.9 美元、峰值约 153.8 美元。结论：纯 API 价格 Large 4 只在 DeepSeek 峰值时段占优；它真正的价格武器是「编码任务少 47% token」与自托管零边际成本——前提是你已经有 8 卡服务器。
+
+## 第三笔账：「开源」被扣掉的那一块——许可证与自托管配方
+
+Large 4 采用 Mistral Ecosystem Open-Weight License，属修改版 MIT：商用与非商用均可，但以模型即服务（MaaS）形式转售必须另购商业许可证——想拿它搭一个转售 API 的团队，这是上线前必须过法务的一条。权重经 Hugging Face 分发，vLLM 与 SGLang 均有官方支持，官方 NVFP4 配方如下：
+
+```bash
+# Mistral Large 4 官方 vLLM 自托管配方（NVFP4 需 Blackwell，8 卡张量并行）
+vllm serve mistralai/Mistral-Large-4-1T-A52B-NVFP4 \
+  --config-format mistral --load-format mistral \
+  --tensor-parallel-size 8 --enable-expert-parallel \
+  --max-model-len 131072
+
+# API 路线（mistral-large-4，1M 上下文，160+ 语言）
+curl -s https://api.mistral.ai/v1/chat/completions \
+  -H "Authorization: Bearer $MISTRAL_API_KEY" \
+  -d '{"model":"mistral-large-4","messages":[{"role":"user","content":"审计这段补丁"}]}'
+```
+
+选型结论收束为三句：编码 Agent 场景且在乎 token 账单，Large 4 是当前开源第一梯队，值得与 GLM-5.3 在自家仓库对跑；要综合智能或最低任务成本，中国开源模型仍领先；欧洲合规与数据主权场景，Large 4 的欧洲训练血统加可自托管是独一份，但 MaaS 转售的许可证红线先划清。跑分里 41% 与 51% 两项关键数字仍待独立复跑，预算表里请按 AA 的 26 分与每任务 2.06 美元做保守估计。
