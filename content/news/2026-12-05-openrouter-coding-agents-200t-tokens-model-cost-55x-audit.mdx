@@ -1,0 +1,84 @@
+---
+title: "OpenRouter 编码 Agent 用量审计账：30 天烧掉 200 万亿 token，换模型省 55 倍、换 Agent 省不到 2 倍"
+description: "OpenRouter 12 月 4 日发布编码 Agent 用量与成本报告：10 月 4 日至 11 月 2 日，CLI Agent 合计经其平台跑了 200 万亿 token，Claude Code 以 44.69 万亿（22.3%）居专用编码 Agent 第一、同比前 30 天涨 74%。成本侧的结论更硬：同一 Agent 内从 GPT-6 Luna 换到 Claude Opus 5.5，中位会话成本从 0.024 美元涨到 1.331 美元，约 55 倍；同模型换 Agent 只差 0.90–1.26 倍。本文拆三笔账：用量榜的真实结构、会话成本为什么由模型而非 Agent 决定、以及这份数据的三条口径边界。"
+date: "2026-12-05"
+category: "AI 基础设施"
+tags: ["OpenRouter", "Claude Code", "Codex", "编码 Agent", "会话成本", "Token 用量"]
+readingTime: "7 分钟"
+sourceUrl: "https://openrouter.ai/blog/insights/ai-coding-agents/"
+sourceName: "OpenRouter 官方报告《AI Coding Agents Ranked by Real Usage and Cost (2026)》（2026-12-04 发布；用量窗口 2026-10-04 至 11-02，11 月 3 日拉取公开 app 排名数据集，CC BY 4.0；会话成本窗口截至 11 月 1 日，627 个已发布数据格）"
+featured: false
+---
+
+## 发生了什么：第一份「真实用量」编码 Agent 榜单
+
+编码 Agent 选型过去只能看跑分和发布会。OpenRouter 这份报告换了口径：数它平台上真实跑过的 token。窗口是 2026 年 10 月 4 日至 11 月 2 日的 30 天，CLI Agent 合计 200 万亿 token（提示 + 补全）。榜首不是专用编码 Agent，而是通用 Agent Hermes Agent，52.54 万亿（26.3%，+4%）；专用编码 Agent 第一是 Claude Code，44.69 万亿（22.3%），较前 30 天涨 74%，单月新增约 19 万亿 token，为所有 CLI Agent 中增量最大。两者合计占 48.6%——近半流量压在两个 Agent 上。
+
+<Callout title="口径说明">
+  本文数字均为 OpenRouter 官方报告原文，属平台自报数据，统计范围仅限经 OpenRouter 路由的流量：Claude Code 的 Anthropic 订阅直连流量、Cursor 自有模型流量均不在内，隐藏与私有应用亦被排除。Token 数按各厂商自有分词器计数，跨厂商不完全可比。报告明确只测「采用量与成本」，未让各 Agent 在同一任务上对跑，代码质量不在排名内。会话成本为 10–49 轮会话的中位数，仅含模型推理费，不含联网搜索与文件工具费用；每个数据格至少 200 个会话、50 名用户才发布，每名用户至多计 5 个会话，自带密钥（BYOK）流量与被封用户已剔除。
+</Callout>
+
+## 第一笔账：用量榜的结构——头部集中，长尾在换血
+
+专用编码 Agent 前七名与三名「编外」通用/安全 Agent 构成完整图景：
+
+| 排名 | Agent | 30 天 token（占 CLI Agent） | 环比前 30 天 | 请求数 | 每请求 token |
+| --- | --- | --- | --- | --- | --- |
+| 通用第 1 | Hermes Agent | 52.54T（26.3%） | +4% | — | — |
+| 1 | Claude Code | 44.69T（22.3%） | +74% | 397.0M | 113k |
+| 2 | Kilo Code | 23.59T（11.8%） | +24% | 233.9M | 101k |
+| 3 | pi | 16.58T（8.3%） | +58% | 150.0M | 111k |
+| 4 | Codex | 13.20T（6.6%） | +50% | 190.2M | 69k |
+| 5 | Cline | 11.13T（5.6%） | −37% | 116.1M | 96k |
+| 通用第 7 | OpenClaw | 10.82T（5.4%） | +97% | — | — |
+| 6 | omp | 9.35T（4.7%） | +4% | 62.4M | 150k |
+| 安全第 9 | Strix | 4.79T | +262% | — | — |
+| 7 | OpenHands | 2.91T（1.5%） | +21% | 32.5M | 90k |
+
+三处结构信号值得单独拎出来。其一，换血速度：Cline 是前十中唯一萎缩的 Agent（−37%），pi 以 +58% 从全榜第五升到第四，Codex 以 +50% 从第七升到第五，安全测试 Agent Strix +262% 冲进第九。其二，请求粒度差异巨大：Codex 每请求仅 69k token，为七个专用 Agent 中最小；omp 达 150k，为最大——同样的「跑一次任务」，上下文打包策略差一倍以上。其三，榜外信息：Cursor 仅列第 13（1.25T），OpenCode 未出现在本窗口 83 个 Agent 中；但按报告口径，Cursor 自有模型流量本就不经 OpenRouter，这个名次只能读作「经 OpenRouter 的 Cursor 用量」，不能读作 Cursor 的市场份额。
+
+## 第二笔账：成本由模型决定，Agent 只动 ±26%
+
+报告对四个有会话成本数据的 Agent（Claude Code、Codex、Hermes Agent、Kilo Code）做了同模型逐项对比（10–49 轮会话中位数）：以 Claude Code 为 1.00，Hermes Agent 在 38 个共享模型上为 0.90 倍，Codex 在 11 个共享模型上为 1.08 倍，Kilo Code 在 19 个共享模型上为 1.26 倍。而在同一 Agent 内纵向换模型，Claude Code 从 GPT-6 Luna 的 0.024 美元换到 Claude Opus 5.5 的 1.331 美元，约 55 倍。横向差不到 2 倍，纵向差 55 倍——这就是报告的标题结论：想省钱，先换模型，别换 Agent。
+
+| 模型 | 单价（输入/输出，美元/1M token） | Claude Code | Codex | Hermes Agent | Kilo Code |
+| --- | --- | --- | --- | --- | --- |
+| GPT-6 Luna | 0.10 / 0.50 | $0.024 | $0.026 | $0.023 | $0.034 |
+| Claude Haiku 5.5 | 0.10 / 0.50 | $0.043 | $0.066 | $0.029 | $0.118 |
+| DeepSeek V4.1 Flash | 0.30 / 1.20（峰值）；0.15 / 0.60（谷值） | $0.027 | $0.030 | $0.028 | $0.036 |
+| GLM 5.3 Flash | 0.03 / 0.08 | $0.038 | $0.025 | $0.035 | $0.048 |
+| GLM 5.3 | 0.08 / 3.60 | $0.219 | $0.152 | $0.167 | $0.248 |
+| GPT-6.1 Sol | 2.00 / 10.00 | $0.426 | $0.474 | $0.444 | $0.495 |
+| Gemini 4 Argon | 2.00 / 10.00 | $1.246 | $1.105 | $0.806 | $1.052 |
+| Claude Sonnet 5.5 | 2.00 / 10.00 | $0.534 | 未发布 | $0.529 | $0.756 |
+| Claude Opus 5.5 | 4.00 / 20.00 | $1.331 | $2.364 | $1.327 | $1.603 |
+| GPT-6 Astra | 10.00 / 50.00 | $2.760 | $2.992 | $2.702 | 未发布 |
+
+例外同样有信息量。Claude Haiku 5.5 在 Kilo Code 上单会话 0.118 美元，约为 Hermes Agent（0.029 美元）的 4 倍——同价模型、不同 Agent 的上下文与重试策略能把成本放大到个位数倍。Codex 在 Claude Opus 5.5 上 2.364 美元，高于 Claude Code 的 1.331 美元；但 Codex 在两个 GLM 模型上都是四者最便宜，且在三款 OpenAI 模型上无一最便宜——「自家 Agent 跑自家模型最省」并不成立。长会话（50 轮以上）进一步拉开：Opus 5.5 中位数升至 8.402–8.977 美元，Luna 仍守在 0.200–0.262 美元；Codex 跑 GLM 5.3 长会话仅 0.452 美元，对比其余三者 1.252–1.736 美元。
+
+给一个可落地的换算（本站算术推导，假设每人每天 20 个 10–49 轮会话、每月 30 天）：全程 Opus 5.5 约 798.6 美元/人/月，全程 Luna 约 14.4 美元/人/月；若 80% 会话走 Luna 或 DeepSeek V4.1 Flash（四 Agent 中位均在 0.036 美元以内）、20% 难题走 Opus 5.5，月成本约 171 美元——约为全程旗舰的五分之一。这组推导的前提是任务质量不随模型降级而崩，报告未测质量，落地前必须在自家仓库上对跑验证。
+
+## 第三笔账：怎么复用这份数据做自己的选型
+
+报告的底层数据集是公开的，可以直接拉来做内部选型基线，再用自家任务做质量对跑：
+
+```bash
+# 1) 拉取 OpenRouter 公开 app 排名数据集（CLI Agent 子类，CC BY 4.0）
+curl -s "https://openrouter.ai/api/v1/datasets/app-rankings?subcategory=cli-agent" \
+  | python3 -c "
+import json, sys
+rows = json.load(sys.stdin)['data']
+total = sum(r['tokens'] for r in rows)
+for r in sorted(rows, key=lambda x: -x['tokens'])[:10]:
+    print(f\"{r['app']:<16} {r['tokens']/1e12:6.2f}T  {r['tokens']/total:5.1%}\")
+"
+
+# 2) 用同一 Agent 轮换模型做成本/质量对跑（Ori Harness，一条命令切换）
+ori claude --model openai/gpt-6-luna        # 廉价基线：中位会话约 $0.024
+ori claude --model anthropic/claude-opus-5.5 # 旗舰对照：中位会话约 $1.331
+ori codex  --model zhipu/glm-5.3             # Codex 在 GLM 上四者最便宜
+```
+
+选型顺序建议照报告的证据排：先按任务分层选模型（日常会话用 Luna / DeepSeek V4.1 Flash 级别，难题才上 Opus 5.5 / Astra），再按工作方式选 Agent（全仓库终端编码选 Claude Code；一个长驻通用 Agent 兼做编码选 Hermes Agent，其同模型成本最低且有 121 个模型的成本数据；要开源替代选 Kilo Code 或 pi，但注意 pi 尚无会话成本数据、Kilo Code 同模型贵 26%）。最后记住三条边界：这份榜单看不见订阅直连流量、token 跨厂商不可比、且完全不测代码质量——用量大只说明「大家在用」，不说明「写得对」。
+
+把三笔账合起来：200 万亿 token 的真实流量证明，编码 Agent 市场在 OpenRouter 口径下已高度集中（前二占 48.6%），且洗牌正在发生（Cline −37%、Strix +262%）；成本账则给所有团队一个可直接执行的结论——会话成本的 55 倍杠杆在模型层，Agent 层只有 ±26%。预算评审时先问「哪些会话值得用旗舰模型」，再问「用哪个 Agent」，顺序反了，省下的只是零头。
