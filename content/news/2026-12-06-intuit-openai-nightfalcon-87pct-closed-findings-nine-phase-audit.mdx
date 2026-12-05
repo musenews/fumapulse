@@ -1,0 +1,108 @@
+---
+title: "NightFalcon 审计账：Intuit×OpenAI 把跨服务安全审查做成九阶段强制流水线，87% 只算「已关闭」那部分——分母、模型与成本三处留白"
+description: "Intuit 与 OpenAI 于 12 月 3 日开源 NightFalcon，一套在 Claude Code、Codex 与 Cursor 里强制跑九阶段流程的跨仓库安全审查 harness，Intuit 自报已关闭发现中 87% 被证实为真漏洞并已修复。本文按 Intuit 官方博客与 GitHub README 逐项对账：九阶段怎么互相制衡、87% 的分母缺了什么、以及官方自己写明的四条使用边界。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["NightFalcon", "Intuit", "OpenAI", "安全审计", "Agent", "开源"]
+readingTime: "8 分钟"
+sourceUrl: "https://www.intuit.com/blog/innovative-thinking/tech-innovation/nightfalcon-context-aware-security-review/"
+sourceName: "Intuit 官方博客（2026-12-03）与 intuit/NightFalcon GitHub README"
+featured: true
+---
+
+## 发生了什么：漏洞不在单个服务里，在服务的接缝里
+
+Intuit 于 12 月 3 日 14:00 UTC 发布 NightFalcon，由 Intuit 与 OpenAI 两家的网络安全团队共同开发，Apache-2.0 开源，仓库为 `intuit/NightFalcon`。它要解决的问题不是「某个函数少写了一个权限检查」，而是跨服务工作流里的授权失效：博客给的例子是报销流程——一个服务记录申请、一个服务审批、第三个服务打款；若已登录用户能把别人的申请从 $50 改成 $500 而不清除已批准状态，打款服务会信任这个状态把 $500 打出去。单看任何一个服务都「工作正常」，失效发生在服务之间的信任接缝里，且不同团队各管一段，没人看得见全流程。
+
+NightFalcon 的解法是把审查做成一条强制顺序的九阶段流水线，在 Claude Code、Codex、Cursor 三个客户端里跑同一套流程：先建代码图映射服务、数据与业务工作流如何连接，再让专门化 Agent 找问题、打分、互相质疑、尝试构造证明，最后产出带证据、业务影响、复现步骤与修复建议的报告。Intuit 负责应用安全与业务工作流知识，OpenAI 负责 Agent 设计、提示与上下文供给经验——博客特别点名了三件事的协作：Agent 指令与 Codex 配置、证据如何在阶段间传递、候选发现如何被对抗式复核质疑。
+
+<Callout type="warn" title="87% 先读分母，再读分子">
+Intuit 的原话是「Of the NightFalcon findings we've closed, 87% were confirmed as real vulnerabilities and fixed and the remaining were benign」——分母是**已关闭**的发现，不是全部发现，更不是全部漏洞。博客没有给出发现总数、已关闭数、统计时段、所用模型、单次审查耗时与成本，也没有与人工审查团队在同一代码上的对照。87% 因此是一个「已关闭样本里的确认率」，不能读成检出率或召回率：漏掉的漏洞根本不在这个分母里。
+</Callout>
+
+## 对账一：九阶段怎么互相制衡
+
+博客把流程写成 1–9 步，README 把同一流程编号为 Phase 0–8 并由编排器用 `state.json` 强制顺序、每阶段前后跑 gate 检查、Worker 互相隔离。下表按 README 编号对账（与博客步骤一一对应）：
+
+| 阶段 | 做什么 | 制衡点 |
+| --- | --- | --- |
+| 0 初始化与克隆 | 记录运行配置，把每个目标仓库检出到 `sourcecode/` | 任一仓库克隆失败即整轮停止，不静默跳过——缺代码会改变结论 |
+| 1 范围与清单 | 映射攻击面、入口、信任边界、依赖，加载可选组织上下文 | 先划清「谁能做什么、哪一层该拦」再找问题 |
+| 2 数据流追踪 | 追踪不可信输入到安全敏感 sink 的路径，建跨仓库拓扑 | 拓扑在全部 Phase 2 输出后才对账，区分 matched / external / unresolved 边 |
+| 3 识别与打分 | 应用组织上下文生成候选发现，评 P0–P4（报告含 CVSS v4.0 分数与向量） | 打分决定谁有资格进入对抗环节 |
+| 4 对抗辩论 | 仅 P0/P1/P2 候选进入盲评 Devil's Advocate 质疑 | 每位质疑者先独立评估再辩论，可驳回、收窄或留待工程师裁决 |
+| 5 在线验证 | 对入选的依赖类发现查当前公开漏洞公告，稳定模式用版本化静态参考 | 把「代码里像漏洞」与「当前是否真有已知风险」分开 |
+| 6 PoC 生成 | 为入选 P0/P1/P2 尝试自包含证明，两个盲评者给裁决 | 失败、被拒或不合格的 PoC 记为 skipped，不冒充已验证 |
+| 7 单仓库报告 | 每仓库一份 Markdown / JSON / SARIF | 被驳回的发现连同驳回理由一并列出，不只报喜 |
+| 8 高管报告 | 跨仓库汇总 + 交互式 HTML + JSON + 聚合 SARIF | 让工程师能顺着一条问题跨服务追代码 |
+
+三个设计细节值得单独记：
+
+1. **分析对象是业务不变量，不只是代码模式。** README 列明的分析面包括 `relationship_context`（主体-动作-对象关系，覆盖 owner、同租户非 owner、跨租户、委派、管理员、匿名、批量、嵌套对象与策略漂移等 BOLA 路径）与 `business_logic_invariants`（状态迁移、并发、原子性、幂等、重放窗口、配额、回滚、重试与重复投递）。博客的第二个例子正是这类失效：采购系统里请求服务先验角色再转发给审批服务，审批服务信任这个检查不再复验；后来新增的第二个请求服务漏了验角色，把用户自报的角色直接转发，用户自称「approver」即可自批自购。
+2. **依赖清单按证据分级，未知不等于安全。** 静态依赖清单覆盖 runtime、development、optional、peer、feature、target、platform、profile、workspace 与 lockfile 声明；风险类别包括易受攻击、已被攻陷、混淆命名、可变版本、无人维护、过时、未追踪、许可证、成熟度与体积过大，且可达性与解析状态是分开的证据字段，原文写明「unknown never means safe」。
+3. **报告可复现到文件哈希。** 每条发现有跨全部产物的稳定 ID（`F-NNN`），状态分 `CONFIRMED` / `CONFIRMED-MODIFIED` / `NEEDS-REVIEW`；`receipt-<DATE>.json` 把审查绑定到确切的被分析提交 SHA、插件版本与每条发现引用的每个源文件的 SHA-256，仓库变更后可核对哪些发现仍适用。辩论记录（`debate-<DATE>.md`）与数据流图（`dataflow-<DATE>.md/.json`）随报告保留。
+
+## 对账二：87% 与三类问题占比，缺了哪几笔账
+
+Intuit 自报的完整数字只有两组：已关闭发现中 87% 被证实为真漏洞并已修复、其余为良性；最常见的问题类型是授权缺口约 3/10、权限过度近 2/10、缺失认证约 1/7。这三类占比合计约六成，与 NightFalcon 的定位自洽——它本就是冲着授权与业务规则失效去的，占比高既说明工具在打它的靶心，也说明这组数字不能外推成「AI 审查发现的漏洞分布」。
+
+缺失的账目逐项列明，全部是博客与 README 都没有披露的：
+
+| 缺失项 | 为什么重要 |
+| --- | --- |
+| 发现总数与已关闭数 | 87% 的分母大小决定这个百分比的统计分量；关闭动作本身有选择效应——工程师先关的往往是最好确认的 |
+| 统计时段与代码规模 | 没有时段与仓库规模，无法判断这是在多少代码上、多久跑出来的 |
+| 所用模型 | README 只说用客户端所选模型、从不自动切换，并提示 Mythos、Daybreak 等专用网络安全模型可能更少拒绝安全审查请求；博客没有点名 NightFalcon 内部部署跑的是哪个模型 |
+| 单次耗时与成本 | 九阶段加对抗辩论加 PoC 是重流程，没有成本账就无法与人工审查或传统 SAST 比性价比 |
+| 漏报率 | 已关闭确认率只量精度一侧；LLM 审查会漏报是官方自己写明的，漏多少没有数字 |
+| 独立验证 | 全部数字来自 Intuit 自报，发布至今没有第三方在公开代码集上的复现 |
+
+还有一个口径细节：博客说「Tuning the harness and supplying business rules and runtime context helped us make the findings more useful」——87% 是调优后、且供给了业务规则与运行时上下文条件下的结果。裸跑（不给组织上下文）能到多少，官方没有给数；README 的组织上下文是可选步骤（通过 `NIGHTFALCON_CONTEXT_ROOT` 指向 schema 兼容的 `_graph.json` 与 Markdown/Obsidian 笔记），并提醒私有上下文要放在公开源码管理之外。
+
+## 对账三：官方自己写明的四条边界
+
+NightFalcon 的文档对自身局限写得比多数同类发布坦白，四条边界都出自官方原文：
+
+1. **单次运行不是完整安全评估。** 博客与 README 的 Disclaimer 一致：LLM 审查会漏报、会报假阳性，输出不构成完整安全评估、渗透测试或「系统无漏洞」的保证；只能用于你有权评估的仓库与系统。
+2. **可达性留待人工裁决。** 代码里真有缺陷，但网关、WAF、服务网格或授权服务可能在生产环境拦住它；NightFalcon 只分析你给的仓库，拦截层若在未纳入的仓库里，它看不见。报告把这类单列为「真实但生产不可达」，要求工程师确认拦截发生在哪一层、是否覆盖全部路径。
+3. **PoC 可能开箱跑不通。** 生成的 PoC 脚本可能缺会话令牌、租户 ID、主机名等只有你能提供的部署参数，也可能因为问题在你的环境不可达而失败；它定位为测试起点，不是现成武器。
+4. **结果是概率性的，要跑多次交叉验证。** README 建议为更高置信度跑三到四次并对照源码、证据与 PoC 交叉核对；模型拒绝也是变量——所选模型若反复拒绝安全分析任务，要换模型，而更少拒绝的模型可能产出不同或更低质量的分析。
+
+成熟度信号同样要如实记：截至本轮核查（12 月 6 日 00:59 北京时间），公开仓库为 4 次提交、0 个 Release、0 个 Tag，仓库创建于 2026 年 8 月 28 日——这是内部工具首次公开的形态，不是久经外部使用的成熟项目。OWASP 映射则做得细：随附映射追踪 2026 年 8 月 26 日可得的官方版次（Web 2025、API 2023、Mobile 2024、LLM 2026、Agentic Applications 2026、Kubernetes 2025、MCP 2025 beta、Non-Human Identities 2025、Smart Contract 2026、Business Logic Abuse 2025、ASVS 5.0.0），出处在 `owasp-provenance.json`。
+
+## 可直接复用的最小试跑
+
+```bash
+# 1) 克隆并按客户端安装（以 Codex 为例）
+git clone https://github.com/intuit/nightfalcon.git ~/NightFalcon
+codex plugin marketplace add ~/NightFalcon/codex
+codex plugin add nightfalcon@nightfalcon-open
+codex plugin list
+```
+
+```toml
+# 2) Codex 配置：.codex/config.toml 或 $CODEX_HOME/config.toml
+#    max_depth 至少 5；max_threads 推荐 8（默认 6，低于 3 被拦截）
+[agents]
+max_depth = 5
+max_threads = 8
+```
+
+```bash
+# 3) 在空目录里开跑：当前目录即审查工作区，产物全部写在这里
+mkdir ~/nightfalcon-review && cd ~/nightfalcon-review
+# 可选：供给组织上下文（策略、控制、例外、标准），私有上下文勿入公开源码管理
+export NIGHTFALCON_CONTEXT_ROOT=/path/to/your/organization_context
+codex
+# 在 Codex 里调用：$nightfalcon
+# 提示时给仓库引用（HTTPS / SSH / owner/repository 均可）；私有仓库需 shell 已完成认证
+
+# 4) 跑完后看跨仓库汇总
+open output/executive-report-<DATE>.html
+```
+
+Claude Code 路径是 `/plugin marketplace add ~/NightFalcon/claude` 后 `/plugin install nightfalcon@nightfalcon-local`，调用入口 `/nightfalcon:nightfalcon`；Cursor 目前是项目级集成、不是 Marketplace 插件，需把 `cursor/.cursor` 与 `cursor/{phases,scripts,references}` 复制进每个审查工作区并给 hook 与 gate 脚本加可执行权限，再在 Cursor 里信任项目 hooks，入口为 `/nightfalcon`。官方给的选目标建议只有一句但很关键：选一条安全规则清晰的工作流，把实现它的仓库全部纳入，再带上组织策略与运行时上下文，和懂这套系统的工程师一起看发现。
+
+## 结论
+
+NightFalcon 的账经得起拆：它把「跨服务授权失效」这个真实痛点做成了有强制顺序、有对抗制衡、有可达性裁决、有文件哈希级复现绑定的九阶段流水线，且把自身局限写在明处；87% 是已关闭样本的确认率、授权类问题占约六成，这组数字证明的是「在 Intuit 自己的代码与调优条件下，关掉的发现大多是真的」，不证明检出率、成本或可移植性。现在适合试跑的是手头有清晰安全规则、多仓库实现同一工作流、且愿意供给业务上下文并做人工可达性裁决的团队；想把它当唯一发布门禁、或指望裸跑一次就拿到完整评估的团队，官方自己的四条边界已经把答案写好了。

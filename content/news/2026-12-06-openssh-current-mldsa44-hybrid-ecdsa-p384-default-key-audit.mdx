@@ -1,0 +1,95 @@
+---
+title: "OpenSSH 密码学变更审计账：-current 三天三改——默认钥匙从 Ed25519 换成 ECDSA P-384、签名首选 ML-DSA44 混合、ML-DSA87 复合签名「已支持但未默认」"
+description: "OpenBSD -current 于 12 月 3–4 日连落三处 OpenSSH 密码学变更，Undeadly.org 于 12 月 4 日汇总 CVS 提交记录，Hacker News 12 月 5 日将其推上首页。本文按 CVS 日志与 openssh-portable 镜像提交逐项对账：三处变更分别改了什么、哪一层是后量子、哪一层只是经典曲线换挡，以及为什么「已支持」与「已默认」之间还隔着一个草案版本。"
+date: "2026-12-06"
+category: "开源生态"
+tags: ["OpenSSH", "OpenBSD", "后量子密码", "ML-DSA", "ECDSA", "密码学迁移"]
+readingTime: "7 分钟"
+sourceUrl: "https://www.undeadly.org/cgi?action=article;sid=20261205121940"
+sourceName: "Undeadly.org 对 OpenBSD CVS 提交记录的汇总（2026-12-04）与 openssh-portable 镜像提交 5b63da2"
+featured: false
+---
+
+## 发生了什么：NSA 与 Anthropic 声明的阴影下，OpenSSH 三天改了三处
+
+Undeadly.org 于 12 月 4 日汇总了 OpenBSD `-current` 里三处近期的 OpenSSH 密码学变更，开头就把背景写明：在「向后量子算法迁移的紧迫性正在上升」的近期声明阴影下——本站 12 月 3 日已拆过 NSA 要求立即加速后量子迁移的声明、12 月 5 日拆过「AI 重新发现 ECC 弱点」的证据链——OpenSSH 维护者 Damien Miller（`djm@`）在 12 月 3–4 日连续提交了三处变更。Hacker News 于 12 月 5 日把其中第一处变更的 portable 镜像提交推上首页（本轮抓取时为 236 分、110 条评论，2026-12-05 16:58 UTC），汇总文同日在榜。
+
+三处变更先一句话版：`ssh-keygen` 生成钥匙的默认类型从 Ed25519 换成 ECDSA NISTP384；默认签名算法偏好顺序改为首选 ML-DSA44/Ed25519 混合、次选 ECDSA NISTP384；新增复合签名 ML-DSA87/ECDSA P384 的初始支持，明确标注「尚未默认启用」。
+
+<Callout type="warn" title="先分清三个状态：已提交、已支持、已默认">
+三处变更全部落在 OpenBSD `-current`（开发分支），不等于已随某个 OpenSSH 正式版发布到你的机器上。其中复合签名一处，提交日志原文写明「Not yet enabled by default」，且依据的是 IETF 草案 draft-ietf-sshm-composite-sigs-01——草案编号 -01 意味着线格式在正式 RFC 前仍可能变动。另外，P-384 本身是经典椭圆曲线，不是后量子算法：把默认钥匙换成 P-384 不会让新钥匙抗量子，真正的后量子层是后两处变更里的 ML-DSA。
+</Callout>
+
+## 对账一：默认钥匙换挡——改了哪两行，日志没说什么
+
+第一处变更的 CVS 记录：2026 年 12 月 3 日 02:40:32，`djm@cvs.openbsd.org` 修改 `usr.bin/ssh/ssh-keygen.c`，日志为「switch default key type generated to ECDSA NISTP384; ok markus@」。openssh-portable 镜像提交 `5b63da2` 显示了确切的两行 diff：
+
+| 常量 | 变更前 | 变更后 |
+| --- | --- | --- |
+| `DEFAULT_KEY_TYPE_NAME` | `"ed25519"` | `"ecdsa"` |
+| `DEFAULT_BITS_ECDSA` | `256` | `384` |
+
+也就是说，`ssh-keygen` 在不带 `-t` 时，生成的不再是 Ed25519 钥匙，而是 ECDSA 384 位（即 `ecdsa-sha2-nistp384`）。Undeadly 的表述是「此前 ECDSA 钥匙默认 256 位」，但 diff 显示两个默认同时改了：默认类型与 ECDSA 默认位数。审计要点有三：
+
+1. **改的是生成默认，不是存量钥匙。** 这处变更只影响今后无 `-t` 生成的新钥匙；已部署的用户钥匙与主机钥匙不会因此被轮换或失效，自动化脚本若依赖「无参数生成 Ed25519」的隐含行为，升级后会静默拿到另一种钥匙——这是三处变更里唯一会直接改变现有脚本产物的。
+2. **日志没有给出理由。** 提交日志只有一句动作描述加 `ok markus@`，没有写为什么从 Ed25519 换到 P-384。本文不替维护者补动机：无论是与签名偏好顺序对齐、为复合签名铺路，还是其他考量，公开记录里都没有，需要等维护者的后续说明或发布说明确认。
+3. **P-256 与 P-384 的关系要分清。** 本站 12 月 5 日的 ECC 审计账记录过 P-256 占新签证书 43.05% 的社区讨论背景；这次变更把 ECDSA 默认位数从 256 提到 384，属于经典曲线内部的安全边际换挡，与后量子迁移是两条独立的线，混读会把「换了更强的经典曲线」误读成「已抗量子」。
+
+## 对账二：签名偏好顺序——后量子第一次排到第一位
+
+第二处变更同在 12 月 3 日 02:41:40（与第一处相隔约一分钟），修改 `usr.bin/ssh/myproposal.h`，日志为「change the default signature algorithm preference order to prefer ML-DSA44/ed25519 hybrid followed by ECDSA NISTP384; ok markus@」。
+
+这处改的是协商时的默认偏好顺序：ML-DSA44/Ed25519 混合签名排第一，ECDSA NISTP384 排第二。混合签名的设计原则是把后量子算法（ML-DSA44）与经典算法（Ed25519）绑在同一次签名里，验证需要两者都成立——这样即使其中一类算法将来被攻破，另一类仍能兜底，这是迁移期对冲不确定性的标准做法。审计要点：
+
+- **偏好顺序不等于强制。** 排第一只在对端也支持该算法时才生效；对端不支持混合签名时，协商会落到后面的算法，所以这处变更对旧客户端的兼容性影响取决于回退链是否完整，日志本身没有改动回退链的其他部分。
+- **它与第一处变更是配套读法。** 默认生成钥匙换成 P-384、偏好顺序第二位也是 P-384，两处在同一分钟内提交，结构上是把 P-384 定为经典侧的默认锚点、把混合签名定为首选方向；但再次提醒，动机没有写在日志里，配套关系是结构推断，不是维护者声明。
+- **本站既往覆盖的关系：** 12 月 5 日 NixOS 26.11 的发布账里，默认生成的后量子 SSH 主机钥匙是其升级卖点之一；这次是 OpenSSH 上游自己在签名算法层把后量子混合排到首位，两条线指向同一件事——SSH 生态的后量子迁移正在从「发行版先行」推进到「上游默认偏好」。
+
+## 对账三：复合签名初始支持——19 个文件，「未默认」三个字是关键
+
+第三处变更在 12 月 4 日 18:42:45，修改文件清单共 19 个，横跨 `ssh-keygen.c`、`sshkey.c/.h`、`sshd-auth.c`、`sshd-session.c`、`authfd.c`、`authfile.c`、`readconf.c`、`servconf.c`、`ssh-add.c`、`ssh-keyscan.c`、`ssh-keysign.c`、`ssh.c`、`sshconnect.c`、`sshd.c`、`pathnames.h`、`Makefile.inc`，以及后量子实现文件 `libcrux-mlkem-mldsa.c` 与 `ssh-mldsa-eddsa.c`。日志原文：
+
+> Add support for composite ML-DSA 87 / ECDSA p384 signatures based on draft-ietf-sshm-composite-sigs-01 as "ssh-mldsa87-p384" with the corresponding "ssh-mldsa87-p384-cert" certificate type. Not yet enabled by default.
+
+逐项拆：
+
+| 要素 | 内容 | 审计含义 |
+| --- | --- | --- |
+| 算法组合 | ML-DSA87（后量子，ML-DSA 最高参数集）+ ECDSA P-384（经典） | 与第二处变更的 ML-DSA44/Ed25519 混合是两套组合：这套走「最高后量子参数 + P-384」路线 |
+| 依据标准 | draft-ietf-sshm-composite-sigs-01 | IETF 草案早期版本，算法标识与编码在 RFC 定稿前可能调整，现在互通不等于将来互通 |
+| 算法名 | `ssh-mldsa87-p384`，证书类型 `ssh-mldsa87-p384-cert` | 证书类型同步定义，说明目标是主机钥匙与证书体系一起迁移，不是只做用户签名 |
+| 启用状态 | Not yet enabled by default | 代码已进 `-current`，默认协商不会选它；要等维护者后续启用并随正式版发布 |
+| 改动面 | 19 个文件，含 sshd 认证与会话路径 | 不是边角功能：复合签名贯穿生成、存储、认证、证书全链路，这正是它需要「初始支持」阶段的原因 |
+
+把三处变更放在一起看，OpenSSH 这三天的动作是一条分层迁移路线：经典层把默认锚点定到 P-384（已改生成默认），协商层把后量子混合排到首选（已改偏好顺序），未来层把 ML-DSA87 复合签名做进代码但暂不默认（等草案与实现成熟）。三层的状态各不相同，任何「OpenSSH 已完成抗量子迁移」的说法都把这三层压成了一层。
+
+## 可直接复用的自查命令
+
+```bash
+# 1) 先看你机器上的 OpenSSH 版本与构建支持的钥匙/签名算法
+ssh -V
+ssh -Q key | grep -iE 'mldsa|ecdsa|ed25519'
+ssh -Q sig | grep -iE 'mldsa|ecdsa|ed25519'
+
+# 2) 不依赖生成默认：自动化脚本里显式写死 -t，避免默认换挡静默改产物
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -C "explicit-type"
+ssh-keygen -t ecdsa -b 384 -f ~/.ssh/id_ecdsa384 -C "explicit-type"
+
+# 3) 看 sshd 实际生效的算法偏好（需主机钥匙与配置就绪）
+sshd -T 2>/dev/null | grep -iE 'hostkeyalgorithms|pubkeyacceptedalgorithms'
+
+# 4) 核对一把钥匙的类型与位数
+ssh-keygen -lf ~/.ssh/id_ecdsa384.pub
+```
+
+自查时注意口径：`ssh -Q` 列出的是你当前构建编译进的算法，不代表 `-current` 的三处变更已到你的版本；复合签名即便出现在列表里，也不等于默认协商会选它——「已支持」与「已默认」的区分正是这三处变更的审计主线。显式 `-t` 是对第一处变更最便宜的对冲：无论上游默认将来再怎么换，你的脚本产物不变。
+
+## 注脚：三个没有写进标题的限制
+
+1. **全部是 `-current` 状态。** 三处变更的公开记录是 OpenBSD CVS 提交与 portable 上游镜像提交，Undeadly 的标题也明确限定「in OpenBSD -current」；它们何时进入 OpenSSH 正式版、各发行版何时跟进，要以发布说明为准，本轮没有查到正式版发布信息。
+2. **动机缺席。** 第一、二处变更的日志都只有动作与 `ok markus@`，没有设计说明；社区讨论里关于「为什么弃 Ed25519 默认」的猜测（与 P-256 争议、与复合签名铺路等）目前都没有维护者原文支持，本文只记录结构关系，不采信猜测。
+3. **草案风险在第三处。** `ssh-mldsa87-p384` 依据 draft-ietf-sshm-composite-sigs-01 实现；草案升版若改动编码或算法标识，先行实现需要跟进调整，这也是它「未默认」状态的合理注脚——等标准定稿再默认，是密码学迁移的常规节奏。
+
+## 结论
+
+OpenSSH 这三天的账本分三层、三种状态：生成默认已换到 ECDSA P-384（经典层换挡，会静默影响无 `-t` 的脚本产物，显式写死类型即可对冲）、签名偏好已把 ML-DSA44/Ed25519 混合排到第一（协商层转向后量子，对端不支持时仍回退）、ML-DSA87/P-384 复合签名已进代码但未默认（未来层，等 IETF 草案成熟）。对运维者的动作清单只有三条：脚本显式 `-t`、升级时核对 `ssh -Q` 与 `sshd -T` 的实际算法面、把主机钥匙的后量子迁移排期锚定在复合签名正式启用与随版发布的时间点上，而不是锚定在 P-384 这次经典换挡上。
