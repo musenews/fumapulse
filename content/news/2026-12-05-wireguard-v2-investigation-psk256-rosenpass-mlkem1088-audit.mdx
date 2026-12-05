@@ -1,0 +1,103 @@
+---
+title: "WireGuard v2 审计账：作者 12 月 2 日邮件只说开始调查，没有发布、没有算法、没有日期——今天能用的只有 256 位预共享密钥槽，网上那篇「v2 已发布带 AI 路由」是编的"
+description: "WireGuard 作者 Jason Donenfeld 12 月 2 日在邮件列表回应 AI 密码学进展：v2 仅进入调查阶段，无设计、无时间表；现行协议的 32 字节预共享密钥槽才是今天的后量子防线。本文按邮件原文、协议页与 NIST FIPS 203 拆三笔账：PSK 的两条用法、Rosenpass 与 IETF 草案两条已能跑的外部路线、以及一篇声称 v2 已发布的稿件错在哪。"
+date: "2026-12-05"
+category: "AI 基础设施"
+tags: ["WireGuard", "后量子密码", "ML-KEM", "Rosenpass", "VPN", "密码学审计"]
+readingTime: "7 分钟"
+sourceUrl: "https://lists.zx2c4.com/pipermail/wireguard/2026-December/009817.html"
+sourceName: "WireGuard 邮件列表原文（Jason A. Donenfeld，2026-12-02 21:05 UTC）；WireGuard 协议页与 wg 手册（PSK 口径）；NIST FIPS 203 表 3（ML-KEM-768 尺寸）；Rosenpass 官方站与 IETF draft-liu-iotops-pqc-wireguard（外部路线）；四仓库对照读数（2026-12-02 快照）"
+featured: false
+---
+
+## 发生了什么：一封邮件，不是发布
+
+12 月 2 日 21:05（UTC），WireGuard 作者 Jason A. Donenfeld 在项目邮件列表发了一封题为「Post Quantum WireGuard, WireGuard v2, ongoing AI discoveries, and so forth」的邮件。背景是同日 NSA 发布的后量子迁移催促（建议文件 PP-26-4956 给出六步：盘点算法使用、TLS 升 1.3 并开启后量子设置、建后量子证书权威、换证书与代码签名、升级软件固件、处置不可升级系统），以及 NSA、CISA 与国家网络总监办公室的联合声明——其评估是近期 AI 数学进展尚不构成对现行密码的即时普遍威胁，但迁移应加速。这封邮件在 Hacker News 成为热帖（12 月 3 日读数 326 分、70 条评论）。
+
+邮件的实际内容只有三件：项目已知悉并在规划路径；现行协议已有 256 位预共享密钥（PSK）选项，今天就能用；v2 已开始调查，但明确不是邀请大家在邮件列表里共同设计。没有任何算法选型、线格式或时间表。
+
+<Callout title="口径说明">
+  v2 状态只以邮件原文为准。协议尺寸数字来自 NIST FIPS 203 与 WireGuard 协议页；「部分 VPN 供应商已在隧道内跑后量子交换」是作者邮件中的个人判断，本文标注为未经独立核查。文中点名的「v2 已发布」稿件为 12 月 3 日某 AI 资讯站文章，其基准数字无任何可核查出处。
+</Callout>
+
+## 第一笔账：v2 现在到底有什么——什么都没有
+
+12 月 3 日，一家 AI 资讯站发文声称 WireGuard v2 已正式发布：内置 Kyber-768 与 Dilithium-3、包头从 4 字节改 2 字节并新增 Version 字段、150 KB 神经网络做 AI 路由、10 Gbps 网卡跑出 9.2 Gbps、还有付费 premium 模型。逐项对回一手材料，结果如下：
+
+| 声称 | 一手核查 |
+| --- | --- |
+| v2 已发布，内置 Kyber-768 + Dilithium-3 | 邮件原文未提任何算法，只说开始调查 v2 |
+| 包头改版、Version = 2 | 协议页标识仍是 WireGuard v1，DH() 仍定义为 Curve25519 |
+| AI 路由内核模块 wg_ai | 邮件与协议页均无此物 |
+| 官方基准 0.68 ms 握手、9.2 Gbps | 无出处；官方 git 日志最新提交停在 2026-11-10（6d02c757，12 月 2 日核查） |
+| 付费 premium 模型 | 无任何官方说法 |
+
+结论很直接：不要安装任何自称 WireGuard v2 的东西。WireGuard 的设计哲学是版本化密码（versioned crypto）——原语要换就升版本号，绝不做运行时算法协商；真到 v2 落地，信号会出现在邮件列表与官方日志里，而不是资讯站的基准表里。
+
+## 第二笔账：PSK 槽为什么是今天的答案
+
+现行握手是 Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s：Curve25519 做密钥交换、ChaCha20-Poly1305 做数据面加密、BLAKE2s 做哈希，外加一个可选的 32 字节预共享密钥混入握手。协议页写明，不用 PSK 时该槽填 32 字节全零——槽位一直在，只是空着。量子威胁的落点也很清楚：Shor 算法打的是 Curve25519 交换，已录制的会话是「先存后解」的目标；256 位对称密钥一侧不吃这一套。
+
+邮件给了 PSK 的两种用法：
+
+- **离线预共享**：能通过安全离线渠道把 32 字节密钥交到两端，协议安全性就归结为攻破 256 位 ChaCha20 密钥，而非任何非对称原语。
+- **隧道内跑后量子交换**：无法离线交钥时，在已建立的 WireGuard 隧道里跑一种或多种后量子密钥交换，把结果填进 PSK 槽。作者称他相信已有 VPN 供应商这样做——这是作者判断，本文未独立核实具体供应商。
+
+为什么原生 v2 难做，尺寸账一算便知：
+
+| 材料 | 尺寸（字节） | 出处 |
+| --- | --- | --- |
+| Curve25519 公钥 | 32 | 现行协议 |
+| ML-KEM-768 封装钥 | 1,184 | FIPS 203 表 3 |
+| ML-KEM-768 密文 | 1,088 | FIPS 203 表 3 |
+| ML-KEM-768 共享秘密 | 32 | FIPS 203 表 3 |
+| 混合组 X25519MLKEM768 密钥交换消息 | 约 1,200 | OpenSSL 手册口径 |
+| 混合组 SecP384r1MLKEM1024 消息 | 约 1,700 | OpenSSL 手册口径 |
+
+WireGuard 握手包小、固定、无协商，塞进千字节级的封装钥与密文要重新处理分片、放大攻击与无状态 cookie 的全部细节。作者的原话是 ECC 处在一个人体工学甜点上，离开它要付出优雅性的代价。相比之下，PSK 槽不改变握手大小：第三方 VM 实测显示加 PSK 后握手报文尺寸不变，新 PSK 在下一次握手（协议每几分钟重握手一次）时生效。
+
+一条必须说清的边界：静态 PSK 永不轮换时，若 PSK 日后泄露且攻击者存有录制流量并具备量子能力，这层对称防线即被绕过。轮换频率就是这条路线的保密期限——这正是外部工具存在的理由。
+
+## 第三笔账：两条外部路线已经能跑，WireGuard 本体不在同一步
+
+| 路线 | 机制 | 状态 |
+| --- | --- | --- |
+| Rosenpass | Classic McEliece + Kyber 双 KEM 并行交换，每 2 分钟生成新 PSK 写入 WireGuard 槽位；Rust 实现，协议经 ProVerif 符号分析 | 开源可用；注意其 Kyber 为竞赛轮次版本，非 FIPS 203 的 ML-KEM |
+| IETF 草案 draft-liu-iotops-pqc-wireguard | ML-KEM-768 + ML-DSA 双向认证的 bootstrap 经 TLS 1.3 控制面派生 32 字节 PSK，写入普通 PresharedKey 字段，原生握手不变 | 2026 年 11 月实验性草案，2027-05-22 过期，未成标准 |
+| WireGuard 原生 v2 | 版本化密码升版 | 仅调查，无设计、无日期 |
+
+Rosenpass 的四条协议消息合计 2,464 字节（白皮书图 2 口径），McEliece 大公钥走带外交换、不进握手；它的分工是 Rosenpass 管后量子、WireGuard 管经典安全与数据面，WireGuard 本体一行不改。IETF 草案走的是同一思想的标准化尝试：后量子贡献只进入 PSK 输入，握手与包格式原样保留。
+
+### 四仓库步调对照：谁已经改了哪一层
+
+把视野放宽到 12 月 2 日的四仓库快照，步调差更明显：OpenSSH 自 10.0（2025-04-09）起混合密钥交换 mlkem768x25519-sha256 已是默认，10.6 又启用混合签名；OpenSSL 3.5 起默认 key share 含 X25519MLKEM768；rustls 0.23.47（12 月 2 日发布）默认特性 prefer-post-quantum 把混合组排在经典组之前。WireGuard 是四者中唯一还停在「槽位已备好、原语未进协议」的一家——这不是落后叙事，而是固定套件设计把迁移成本全部压到了升版那一刻。
+
+## 可复用配置：今天就把 PSK 打开
+
+```bash
+# 1) 生成 32 字节预共享密钥（两端必须拿到同一份，经安全渠道分发）
+wg genpsk > wg0.psk
+chmod 600 wg0.psk
+
+# 2) 在线写入运行中的接口（下一次握手生效，无需重启隧道）
+wg set wg0 peer <对方公钥> preshared-key wg0.psk
+
+# 3) 持久化到 wg-quick 配置的 [Peer] 段
+# [Peer]
+# PublicKey = <对方公钥>
+# PresharedKey = <wg0.psk 的内容>
+# AllowedIPs = 10.9.0.2/32
+# Endpoint = <对方地址>:51820
+
+# 4) 验证：latest handshake 应在数分钟内刷新
+wg show wg0 latest-handshakes
+
+# 5) 轮换（静态 PSK 的保密期限 = 轮换间隔；自动化可用 Rosenpass 每 2 分钟写新钥后重复第 2 步）
+wg genpsk > wg0.psk.new && wg set wg0 peer <对方公钥> preshared-key wg0.psk.new
+```
+
+避坑三条：其一，PSK 文件与私钥同级保管，绝不进公开仓库；其二，两端 PSK 不一致时握手静默失败，先查 latest-handshakes 再查密钥；其三，PSK 只补密钥交换的后量子层，身份认证仍靠静态公钥对，公钥分发渠道的真实性不能省。
+
+## 结论：盯三个信号
+
+v2 的真实信号只有三个：邮件列表的后续设计邮件、协议页标识从 v1 变 v2、官方 git 日志出现协议变更提交。在此之前，正确的动作是给现有隧道填上 PSK 槽——离线交钥适合小规模固定对端，Rosenpass 适合要自动轮换的场景，IETF 草案值得跟踪但还不是可部署标准。NSA 六步清单里，WireGuard 用户今天能完成的是第一步盘点加一层临时对称防线；把「v2 已发布」的稿子当迁移依据，才是这周最该避开的坑。
