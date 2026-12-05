@@ -1,0 +1,71 @@
+---
+title: "Copilot Fusion 登顶编码 Agent 榜审计账：60 分、每任务 4.13 美元——比 Opus 5.5 的 Claude Code 便宜 3.05 倍，但赢面全在终端任务，FrontierCode 仍输 Fable 3 分"
+description: "Artificial Analysis 的 Coding Agent Index v2.1 本周把 GitHub Copilot Fusion（Max）排到第一：60 分、每任务 4.13 美元、29.8 分钟。本文按 AA 对比页与方法论逐项复算：它对 Opus 5.5 的 3.05 倍成本优势从哪来、为什么 162 轮对话反而更快、以及 12 月 31 日到期的 30% 折扣该怎么算进预算。"
+date: "2026-12-05"
+category: "AI 基础设施"
+tags: ["Copilot Fusion", "Artificial Analysis", "编码 Agent", "Claude Code", "成本审计"]
+readingTime: "7 分钟"
+sourceUrl: "https://artificialanalysis.ai/agents/coding-agents/comparisons/claude-code-vs-copilot-cli"
+sourceName: "Artificial Analysis Coding Agent Index v2.1 对比页与方法论（322 个任务、每任务 3 次尝试、三项等权）；GitHub 官方 Copilot 优化文档（Fusion 三档努力等级、付费计划 30% 模型成本折扣至 2026-12-31）"
+featured: false
+---
+
+## 发生了什么：榜首换人了，而且是路由系统不是模型
+
+Artificial Analysis（AA）本周的 Coding Agent Index v2.1 对比页显示，GitHub Copilot 的 Fusion（Max 档）以 60 分排在 Claude Code 之前：Claude Fable 5.2（xhigh）与 Claude Opus 5.5（Max）都是 58 分。先钉口径：Fusion 不是模型，是 GitHub 的运行时编排系统——你选努力等级，它按任务在 Anthropic 与 OpenAI 的多个模型之间选单模型或多模型评审流程。AA 测的是「harness + 模型组合 + 努力设置」这一整行，不是某个模型的裸分。10 月 v2.0 时 Fusion 是 60 分落后 Opus 5.5 两分；v2.1 换了 FrontierCode-AA 2.0 与 Terminal-Bench 4.1 后，Opus 行降到 58，Fusion 守住 60，于是榜首易主——这是榜单版本变化的结果，不是 Fusion 一夜变强了。
+
+<Callout title="一句话结论">
+  Fusion 的胜负手是成本结构：每任务 4.13 美元对 Opus 5.5 的 12.61 美元（便宜 3.05 倍）、29.8 分钟对约 66 分钟、7.73M token 对 15.9M。但拆开三项看，它只在 Terminal-Bench 大胜（71 对 65），FrontierCode 输给 Fable 5.2 三分（46 对 49）——你的工作越像「终端里跑通任务」，Fusion 越划算；越像「给真实仓库提可合并的 PR」，越要盯着 FrontierCode 那一栏。AA 成本是按量 API 价、不是 Copilot 订阅价，12 月 31 日到期的 30% 折扣要单独算。
+</Callout>
+
+## 第一笔账：60 分是怎么拼出来的
+
+v2.1 指数是三项等权平均：FrontierCode-AA 2.0（132 个真实仓库改动任务，阻断检查不过直接 0 分、过则 70–100%）、Terminal-Bench 4.1（66 个终端任务，测试套件 pass/fail）、SWE-Atlas-QnA-AA（124 个仓库问答，全部 rubric 通过才算对）。共 322 个任务，每任务 3 次尝试先平均再跨任务平均，错误、超时与安全拒绝都记 0 分。
+
+| Agent 变体 | 指数 | FrontierCode | Terminal-Bench | SWE-Atlas-QnA | 成本/任务 | 时间/任务 | Token/任务 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Copilot Fusion（Max） | 60 | 46 | 71 | 63 | $4.13 | 29.8 分钟 | 7.73M |
+| Claude Code · Opus 5.5（Max） | 58 | 44 | 65 | 66 | $12.61 | 约 66 分钟 | 15.9M |
+| Claude Code · Fable 5.2（xhigh） | 58 | 49 | 64 | 62 | $15.47 | 53.3 分钟 | 9.75M |
+
+复算：Fusion 三项 (46+71+63)/3 = 60 整；Opus (44+65+66)/3 ≈ 58.3，Fable (49+64+62)/3 ≈ 58.3，四舍五入同为 58。等权意味着 66 个终端任务与 132 个仓库改动任务权重相同——Fusion 在 Terminal-Bench 的 +6（对 Opus）到 +7（对 Fable）被完整计入，而它在 FrontierCode 对 Fable 的 −3 只扣一分总分。读榜时先看你的任务结构与三项的配比对不对得上，再看总分。
+
+## 第二笔账：3.05 倍的成本差从哪来
+
+成本复算：12.61 / 4.13 ≈ 3.05，Fusion 每任务省 67.2%；token 量 7.73M 对 15.9M，少用 51.4%；时间 29.8 分钟对约 66 分钟，快约 2.2 倍。反直觉的一项是轮次：Fusion 每任务 162.4 轮，远多于 Fable 的 94.7 轮，却更便宜更快——因为它的轮次是编排出来的小步（主对话尽量留在同一模型保住缓存，评审模型只拿所需上下文），缓存命中率 95%。GitHub 官方文档对机制的描述与此一致：Fusion 按推理、代码生成、调试、工具使用四类能力信号选执行模式，主对话保持同模型以复用缓存 token，辅助模型只接收必要上下文。
+
+换算成团队账：每月 100 个同类任务，AA 口径下 Fusion 约 413 美元，Opus 5.5 的 Claude Code 约 1,261 美元，差 848 美元；时间差约 60 小时。但这笔账有两个口径陷阱。其一，AA 成本是按 provider 的按量 API 价（结合实测缓存命中率）算的，不是 Copilot 的 AI Credits 账单——Fusion 本身不收费，它调用的每个模型按该模型标准费率计费，High/Max 的多模型评审会让单个任务的 credits 高于单模型。其二，折扣有期限：付费 Copilot 计划用 Fusion 的模型成本 30% 折扣到 2026 年 12 月 31 日为止，1 月预算必须按全价重算。
+
+## 第三笔账：三档努力等级与「只有 Max 有第三方数据」
+
+| 努力等级 | GitHub 官方定位 | 第三方数据 |
+| --- | --- | --- |
+| Fusion Standard | 平衡成本、质量与延迟 | 无 AA 数据 |
+| Fusion High | 平衡编排、适度省 token | 无 AA 数据 |
+| Fusion Max | 前沿能力、仍考虑 token 效率 | AA v2.1：60 分 / $4.13 |
+
+AA 本轮只测了 Max 一行。Standard 与 High 的实际分差与成本差没有独立数据，拿 Max 的 60 分去推 Standard 的性价比是无据的。务实的做法是把三档当成三个待测配置，用自己的任务集跑一周再定档：
+
+```python
+# 用 AA 口径做预算敏感性：把每月任务数与单任务成本代入
+tasks_per_month = 100
+variants = {
+    "Copilot Fusion (Max)":  {"index": 60, "cost": 4.13,  "minutes": 29.8},
+    "Claude Code Opus 5.5":   {"index": 58, "cost": 12.61, "minutes": 66.0},
+    "Claude Code Fable 5.2":  {"index": 58, "cost": 15.47, "minutes": 53.3},
+}
+for name, v in variants.items():
+    monthly = tasks_per_month * v["cost"]
+    hours = tasks_per_month * v["minutes"] / 60
+    print(f"{name}: ${monthly:,.0f}/月, 约 {hours:.1f} 小时, 每分成本 ${v['cost']/v['index']:.3f}")
+
+# 折扣到期敏感性：12 月 31 日后 Fusion 模型成本按全价重算
+fusion_full = variants["Copilot Fusion (Max)"]["cost"] / 0.7
+print(f"折扣口径下 Fusion 等效全价约 ${fusion_full:.2f}/任务（仅作预算敏感性，非账单承诺）")
+```
+
+避坑三条：其一，FrontierCode 的 132 个任务不公开，外界无法同条件复现，榜单可信度靠 AA 的完整性检查（查上游 PR 直接 0 分）而非可复现性；其二，SWE-Atlas-QnA 用 GPT-6 Luna 做裁判、每条 rubric 五票，裁判选择对排名的影响未单独验证；其三，Fusion 的模型池包含 Opus 5.5 本身——它的一部分胜绩是「用对的模型做对的子任务」，模型池构成变化时榜单会跟着变，采购决策别绑定在单一月份的排名上。
+
+## 结论
+
+Fusion 登顶的实质是编排红利：同样的前沿模型池，靠任务级路由、缓存保持与评审分工，把每任务成本压到 Opus 单跑的三分之一、时间压到一半，代价是 FrontierCode 上对 Fable 的 3 分差距。对终端任务密集、预算敏感的团队，这是本周最值得实测的一行配置；对以可合并 PR 质量为核心指标的团队，Fable 的 49 分 FrontierCode 仍是更对口的参考。12 月 31 日折扣到期前，把 Standard/High 两档的自测数据补上，才算把这张榜读完。
