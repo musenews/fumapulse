@@ -1,0 +1,88 @@
+---
+title: "IBM CoFrNets 开源审计账：FFN 换连分数层，稠密省 33%、MoE 省 50% 的账本与注脚"
+description: "IBM Research 于 12 月 4 日开源 CoFrNets，用连分数梯子层替换 Transformer 的前馈层，宣称参数少 30–50% 而性能相当或更好。本文按 NeurIPS 2026 论文的原始表格逐项对账：哪类模型真省、哪类只是打平、吞吐增益到底从哪来。"
+date: "2026-12-05"
+category: "开源生态"
+tags: ["IBM", "CoFrNets", "开源", "FFN", "参数效率"]
+readingTime: "7 分钟"
+sourceUrl: "https://research.ibm.com/blog/ibm-is-open-sourcing-cofrnets"
+sourceName: "IBM Research 官方博客（附 NeurIPS 2026 论文与 GitHub 仓库）"
+featured: true
+---
+
+## 发生了什么：把 FFN 换成连分数梯子，仓库已可直接装
+
+IBM Research 于 12 月 4 日宣布开源 CoFrNets（Continued Fraction Networks，连分数网络），仓库 IBM/CoFrNets 以 Apache 2.0 发布（nanoGPT 示例保留 MIT），提供可安装的 `cofrnet` 包与 `CoFrNet` 模块，定位是前馈层（FFN）的即插即用替代：输入输出维度不变，残差流与架构其余部分不动。仓库包含三组示例——一元函数拟合、表格分类、以及在 nanoGPT 中替换 MLP 和/或注意力的语言建模——另有谱重参数化版本（Spec-CoFrGeNet），IBM 称该版本已能训练此前训不动的图像扩散模型。仓库要求 Python 3.10+ 与 PyTorch 2.0+，截至 12 月 5 日核查时仓库为 9 次提交、12 stars，属于刚公开的研究代码而非成熟库。
+
+<Callout type="warn">
+标题里的「30–50% 更少参数」是 IBM 博客对门控版变体的概括口径，不是所有替换方式的统一折扣。论文原文拆得更细：稠密模型约省 33%（变为原模型的约 2/3），MoE 约省 50%（变为约 1/2），且省多少取决于被替换的 FFN 占总参数的比例。把 50% 套到稠密模型上会高估收益。
+</Callout>
+
+## 原理三步：一次除法、对数改写、非扩张门控
+
+连分数的梯子结构天然能用很少参数表示形状复杂的函数，但原始实现每层一次除法，在现代硬件上既慢又不稳定——分母接近零时激活爆炸。IBM 的三步改造：
+
+1. **Continuants 等价改写**：把深度为 d 的梯子改写成多项式之比，整条梯子只做一次除法，其余全是矩阵加乘，对 GPU 友好。
+2. **对数-指数改写除法**：用 log/exp 形式重写除法非线性，深梯子不再需要旧方案的「逐层递增训练」，可直接套标准预训练配方。论文消融（Table 9）显示：不用递增训练又保留除法时，GPT2-xl 在 PTB 上的困惑度是 33.72；改用 log/exp 后降到 29.87，与递增训练版的 29.89 基本打平。
+3. **非扩张门控（FNG 变体）**：输入先过非扩张门控再进梯子集成，不扩张隐藏维度，门控输入只读一次、只过一组梯子，算术强度更高——这是吞吐增益的来源，但参数比上一代 F 变体略多。
+
+## 对账一：参数与性能，MoE 是真赢、稠密是打平偏赢
+
+下表数据来自 NeurIPS 2026 论文《Non-Expanding Gated Continued Fraction Architecture for Feedforward Layers in Language Models》（arXiv:2611.26835）的 Table 2–7，预训练数据与硬件均为论文自报（Llama/Mamba-2 用 128 张 H100、2 万亿 token 的 docling 数据混合；GPT2 用 16 张 H100）。「NG」为同规模的非扩张门控对照组（不含连分数），用来分离门控本身的贡献。
+
+| 模型（原 → FNG） | 参数变化 | 代表性结果（原 → FNG） | 仍落后的项 |
+| --- | --- | --- | --- |
+| GPT2-xl 1.5B → 985M | −34% | GLUE MNLI 86.89 → 87.26；WikiText-103 困惑度 17.50 → 16.13 | 无（OWT 设置全面追平或反超） |
+| Llama 3.2B → 2.1B | −34% | openqa .282 → .294；arc .77 → .778 | boolq .691 → .668；hswag .503 → .491 |
+| Mamba-2 3.2B → 2.1B | −34% | arc .768 → .773；sciq .919 → .924 | openqa .324 → .322；lambada .548 → .543 |
+| Llama-MoE 403M → 204M | −49% | sciq .726 → .776；lambada .178 → .212；验证损失 3.01 → 2.92 | boolq .608 → .532（明显塌陷） |
+
+审计要点有三。其一，MoE 的「半价反超」有结构性原因：该模型只有 4 个专家、扩张因子 2.67，被替换的 FFN 占比高，论文明确说专家越多节省比例越接近扩张因子——但这也意味着结论向大 MoE 外推时，boolq 这类单项塌陷（−7.6 个百分点）会不会放大，论文没有数据。其二，稠密模型的增益真实但幅度小：Llama 与 Mamba-2 在 8 项零样本任务里各有 2 项仍落后于原模型，「相当或更好」应读作「多数相当、少数反超、个别落后」。其三，对照组 NG 在多项任务上明显更差（如 GPT2-xl-NG 的 WikiText-103 困惑度 29.29），说明增益来自连分数结构本身，不是门控偷的。
+
+## 对账二：吞吐与 FLOPS，Llama 账好看、GPT2 账平淡
+
+| 模型 | 吞吐（tokens/天） | 训练时长 | FLOPS/token |
+| --- | --- | --- | --- |
+| GPT2-xl 1.5B → FNG 985M | 1.15B → 1.20B（+4%） | 7.9 → 7.6 天（OWT） | 9.1 → 6.1 GF（−33%） |
+| Llama 3.2B → FNG 2.1B | 235B → 306B（+30%） | 8.5 → 6.5 天 | 19.3 → 12.5 GF（−35%） |
+| Mamba-2 3.2B → FNG 2.1B | 475B → 486B（+2%） | 4.2 → 4.1 天 | 19.1 → 12.2 GF（−36%） |
+| Llama-MoE 403M → FNG 204M | 299B → 309B（+3%） | 6.7 → 6.4 天 | 1.1 → 0.71 GF（−35%） |
+
+FLOPS/token 的降幅（约 −35%）在四类模型上一致，但吞吐增益只在 Llama 上显著（+30%）。论文的解释是 FNG 输入只读一次、算术强度更高——这对门控 FFN（SwiGLU 类）收益最大，对 GPT2 的普通 MLP 与 Mamba-2 的通道混合器则接近中性。量化侧有一笔实账：FNG 版 Llama 做 NF4 4-bit 训练后量化后，峰值内存从 8.3548 GB 降到 2.3564 GB，8 项任务精度差最大仅 .0141——连分数层对量化不敏感，这对端侧部署是加分项。
+
+## 注脚：三个没写进标题的限制
+
+1. **规模天花板低**：最大验证规模是 3.2B 稠密与 403M MoE。作者自承因算力所限未测更大 MoE；「收益随规模增大」目前是 IBM 博客的定性表述，没有 10B+ 数据支撑。
+2. **ε 仍要调**：论文实验固定 ε=0.1 防除零；博客称最新谱重参数化已免去扫 ε，但 Table 2–9 的数字来自 ε=0.1 的设置，复现时别把两代结论混用。仓库测试中 Gershgorin 重参数化不支持可学习部分分子的梯度测试是「按设计跳过」的，跑测试看到 skipped 属预期。
+3. **没有融合内核**：作者自承缺 Triton 等内存高效实现，当前吞吐数字是在 PyTorch 参考实现下测的；与高度优化的 SwiGLU 内核同台对比，结果可能收窄。
+
+## 可直接复用的最小验证
+
+```bash
+# 仓库自带的三段式验证路径（README 原文命令）
+git clone https://github.com/ibm/cofrnets.git
+cd cofrnets
+uv venv --python 3.12 && source .venv/bin/activate
+uv pip install -e ./core
+uv pip install -e "./core[test]" && pytest core/tests   # 出现 skipped 属预期
+
+# 先在 CPU 上跑通字符级 nanoGPT 替换，再决定是否上 GPU
+uv pip install -r examples/nanogpt/requirements.txt
+cd examples/nanogpt
+python data/shakespeare_char/prepare.py
+python train.py config/train_shakespeare_char_cofrnet.py --device=cpu --compile=False
+```
+
+```python
+# 替换自有模型的 FFN：维度不变，可只替换部分层做混合架构
+import torch
+from cofrnet import CoFrNet
+
+net = CoFrNet(in_features=768, out_features=768, width=5, depth=5)
+x = torch.randn(32, 768)
+y = net(x)  # (..., 768) -> (..., 768)，残差流无需改动
+```
+
+## 结论
+
+CoFrNets 的账经得起逐项对：稠密省约 1/3 参数换来大体打平的性能与约 −35% 的 FLOPS/token，MoE 在 403M 规模上以半价反超原模型但有一项任务塌陷，log/exp 改写确实消除了递增训练的工程负担。它适合现在就拿 3B 以下模型做对照实验，尤其门控 FFN 与中小 MoE；但在 10B+ 规模与融合内核的数字出来之前，把它当作「已验证的 FFN 平替」仍为时过早。

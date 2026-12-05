@@ -1,0 +1,77 @@
+---
+title: "DeepMind HFE 可靠性账：pass@1 98% 的模型，每次都对只有 92.4%"
+description: "Google DeepMind 的 Humanity's First Exam 用 544 道日常题测模型的可靠性下限：前五名单次正确率 96–98%，但要求 16 次抽样全对时平均只剩 85.8%，73% 的错误出在视觉感知。本文按技术报告 Table 4 逐项对账，并拆清这把尺子本身的三个偏差。"
+date: "2026-12-05"
+category: "前沿科研"
+tags: ["DeepMind", "基准测试", "可靠性", "多模态", "评估"]
+readingTime: "7 分钟"
+sourceUrl: "https://blog.google/innovation-and-ai/models-and-research/google-deepmind/humanitys-first-exam/"
+sourceName: "Google DeepMind 官方博客（附技术报告与 Kaggle 榜单）"
+featured: true
+---
+
+## 发生了什么：不测天花板，测地板
+
+Google DeepMind 于 11 月 24 日在 Kaggle 发布 Humanity's First Exam（HFE），12 月 5 日多家媒体集中报道其结果。HFE 的设计与主流榜单相反：不测模型「能不能做对难题一次」，而测「能不能把简单题每次都做对」。数据集 544 道文本与图像日常题、20 个基础子能力、136 个题族（每族 1 道种子题加 3 道只改名称/顺序/布局的变体）。每个模型每题抽样 6 次（单模型 3,264 次 rollout，18 个模型共 58,752 次），核心指标 family pass⁴ 要求一族 4 题共 16 次抽样全对才得分。榜单在 Kaggle 实时更新，约 20% 题目（112 道）以 CC-BY-4.0 公开可复现，其余私有防训练污染；社区征题竞赛持续到 12 月 15 日。
+
+<Callout type="warn">
+先读懂口径再看名次：family pass@4（16 次里至少对 1 次）测能力天花板，前 12 名都在 99.3–100%；family pass⁴（16 次全对）测可靠性地板，最高只有 92.4%。两者之差 DeepMind 称为 Family Reliability Gap。把 pass@1 的 97.8% 当成「线上成功率」是这份报告最想纠正的误读——真实部署要的是后者。
+</Callout>
+
+## 对账一：Table 4 全表节选，差距在一致性里被放大
+
+下表为技术报告 Table 4（最高推理档位）节选，置信区间为原文 95% CI。pass@1 最高与最低只差 6.6 个百分点的两款模型，family pass⁴ 能差 29.4 个百分点——每题的小误差率在 16 次全对的要求下被复利放大。报告还拆了短板的构成：family pass⁴ 的缺口约一半来自「6 次全错」的真不会，一半来自「1–5 次对」的抖动。
+
+| 排名 | 模型（档位） | pass@1 | family pass@4 | family pass⁴ | 可靠性缺口 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | GPT-6.2 Astra（xhigh） | 97.8% | 100.0% | 92.4% | 7.6 pp |
+| 2 | GPT-6.2 Sol（xhigh） | 97.3% | 100.0% | 86.9% | 13.1 pp |
+| 3 | Gemini 4 Neon（xhigh） | 96.8% | 100.0% | 85.8% | 14.2 pp |
+| 5 | Gemini 4 Carbon（high） | 95.6% | 100.0% | 80.5% | 19.5 pp |
+| 9 | Claude Fable 5.2（max） | 93.4% | 100.0% | 73.7% | 26.3 pp |
+| 12 | Claude Opus 5.5（max） | 91.2% | 99.3% | 63.0% | 36.2 pp |
+| 15 | Gemini 3.6 Flash（high） | 83.8% | 100.0% | 44.7% | 55.3 pp |
+| 18 | Gemini 3.5 Flash-Lite（high） | 68.7% | 98.8% | 18.6% | 80.1 pp |
+
+两个细节值得单独记。一是同厂倒挂：Google 的均衡档 Neon（85.8%）反超旗舰 Carbon（80.5%），Anthropic 的 Opus 5.5 落后 Sonnet 5.5，报告归因于拒答——可靠性地板不随产品定价单调上升。二是思考 token 数不可横比：Neon 平均 9,852 个思考 token 换来 85.8%，Astra 用 204 个拿到 92.4%，但报告明确标注各家 tokenizer 与上报口径不同，这组数字只能看量级不能算性价比。
+
+## 对账二：73% 的错误在视觉，加思考也救不回来
+
+失败归因由 LLM 裁判对 5,552 次错误 rollout 打标（双裁判一致率 84%、Cohen's κ=0.81，第二裁判复核视觉错误占比 72% 对 73%，结论稳定）：约四分之三的错误是视觉感知——数错个数、认错颜色、读错图中的字与箭头。分模态看，前 9 名在纯文本题族上 family pass⁴ 有 83–97%，到多模态题族掉到 64–89%；GPT-6.2 Astra 的多模态落差最小（8.0 pp），Claude Fable 5.1 最大（46.4 pp）。
+
+提高推理档位主要抬地板、不抬天花板：Gemini 4 Carbon 从低档到高档 family pass⁴ 涨 17.4 pp，Claude Sonnet 5.5 涨 32.3 pp；Gemini 3.6 Flash 关思考时只有 8.0%，高档 44.7%，但低档已拿回约 78% 的增益。但思考对视觉几乎无效：Carbon 降档时数学类掉 42.4 pp，视觉类只掉 3.1 pp——视觉错误是「看错了」而非「没想够」，加算力补不回来。对做多模态智能体的人，这条的含义很直接：选型时按视觉子项（Table 5 的 Vision 列，Astra 90.2%、Neon 77.3%、Fable 5.2 62.4%）筛模型，比看总分有用得多。
+
+## 这把尺子的三个偏差
+
+1. **题目是冲着「让模型错」筛的**：种子题须在 2026 年 5–6 月的校准面板（Gemini 3.1 Flash-Lite/Pro、Claude Opus 4.7/Sonnet 4.6、GPT-5.5）上至少错一次才保留，321 道种子再经质量过滤剩 136 族。HFE 的绝对分数因此低于真实日常查询的成功率，它测的是相对排序与缺口结构，不是线上通过率的估计。
+2. **裁判是自家模型**：主裁判为 Gemini 3.1 Pro（温度 0 的确定性判定），错误归因裁判为 Claude Fable 5.2、复核裁判 Gemini 4 Carbon。报告用双裁判一致率做了对冲，但「Google 的尺子量 Google 的模型」这一结构性问题只能靠公开子集复现来消解——112 道公开题就是为此留的。
+3. **单轮无工具**：全部评测为单轮、零样本、无系统提示、无搜索无代码，报告明说这是为隔离模型本身。带工具与重试的智能体系统在真实任务上的地板会高于此数，HFE 不能直接当作智能体可靠性结论。
+
+## 可直接复用的自测脚本
+
+把 family pass⁴ 的口径搬到自己的评测集：每题多抽样、按族聚合、16 次全对才得分，pass@1 与 pass⁴ 的缺口就是你的可靠性税。
+
+```python
+from math import comb
+
+def prompt_pass_k(correct: int, n: int = 6, k: int = 4) -> float:
+    """单题 pass^k：n 次抽样对 c 次时，无放回抽 k 次全对的超几何概率。"""
+    if correct < k:
+        return 0.0
+    return comb(correct, k) / comb(n, k)
+
+def family_pass_k(family_correct: list[int], n: int = 6, k: int = 4) -> float:
+    """一族多题：各题 pass^k 连乘后对族取平均（HFE 的 family pass^4 口径）。"""
+    p = 1.0
+    for c in family_correct:
+        p *= prompt_pass_k(c, n, k)
+    return p
+
+# 例：一族 4 题分别对 6/6、6/6、5/6、6/6 次
+# pass@1 看着是 23/24 ≈ 95.8%，family pass^4 只有 5/15 ≈ 33.3%
+print(family_pass_k([6, 6, 5, 6]))  # 0.3333
+```
+
+## 结论
+
+HFE 最有价值的产出不是名次，而是把「能做对」与「每次都做对」之间的税率量了出来：旗舰模型 7.6 pp，快速档高达 55–80 pp，且大头压在视觉感知与 run-to-run 抖动上。选型与上线评估时若只看 pass@1，等于按天花板定价、按地板交付；把 family pass⁴ 这类一致性口径加进自己的回归集，比再追一个单次榜单名次更能预测线上体验。
