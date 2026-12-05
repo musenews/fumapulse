@@ -1,0 +1,92 @@
+---
+title: "OpenAI mcpfs 审计账：把 MCP 服务器挂成只读文件系统——262,144 节点、64 MiB 目录预算与「只读不等于无副作用」"
+description: "OpenAI 于 12 月 1 日在 GitHub 发布 Rust 项目 mcpfs，把一个或多个 MCP 服务器挂载为只读 Linux 文件系统：resources 与 skills 变成文件，tools 变成可执行脚本。本文按仓库 README 与多家独立实测报道对账它的三条二进制、五 crate 结构、目录上限与四处安全边界。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["MCP", "OpenAI", "FUSE", "Agent 基础设施", "开源"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/openai/mcpfs"
+sourceName: "openai/mcpfs 官方仓库（GitHub）README 与发布信息"
+featured: false
+---
+
+## 发生了什么：MCP 不进 harness，改挂文件系统
+
+openai/mcpfs 仓库创建于 2026 年 12 月 1 日（仓库元数据 22:52 UTC），Rust 编写、Apache-2.0 许可。它的主张由作者 Nick Cooper 在 12 月 1 日的公开帖里说清：MCP 是一种形态与传输，不必塞进 agent harness——客户端可以把工具放进上下文、做工具搜索、走 code mode，而 mcpfs 演示的是另一种呈现：一个常规文件系统，模型用它已经会用的 Unix 工具去读与跑。
+
+挂载后每个 MCP 服务器呈现为目录树：`resources/` 下是按 URI 命名的资源文件，可直接 `cat`；`skills/` 下是 MCP Skills 扩展的技能目录，每份含 `SKILL.md` 及附带文件，打开时校验其声明的 SHA-256 摘要；`tools/` 下每个工具是一个可执行 Bash 脚本，把它当文本打开能看到名称、描述与 schema 注释，运行时可用 `--help`、命名选项或 JSON 入参调用。传输侧支持 Streamable HTTP 与 stdio 两种接入。
+
+<Callout type="warn" title="定位先说清：这是开发者演示，不是产品发布">
+仓库 README 原文标注 mcpfs 是 developer demo、not production ready，且只能用于你信任的 MCP 服务器。仓库未说明 OpenAI 是否会持续维护或将其并入产品。把这篇当作「一种可运行的架构演示」来读，不要当作可上生产的组件选型。
+</Callout>
+
+## 对账一：三条二进制、五 crate、两条挂载路线
+
+构建需要 Linux 上的 Rust 与 Cargo，TLS 后端另需 C 编译器、`pkg-config` 与 OpenSSL 开发头文件。`cargo build --workspace --locked --release` 产出三条二进制，工作区共五 crate：
+
+| 组件 | 作用 |
+| --- | --- |
+| `mcpfs-fusefs` | 本地挂载适配：把 VFS 适配为 Linux FUSE 3 挂载点（需 `/dev/fuse` 与 `fusermount3`，工具脚本依赖 Bash） |
+| `mcpfs-virtiofs` | VM 后端：经 vhost-user virtio-fs 把同一目录树供给 Linux 客户机 |
+| `mcpfs` | 客户机辅助程序：通用 tool 与 search 命令 |
+| `mcpfs-vfs`（crate） | MCP 会话、命名空间、缓存与文件句柄管理 |
+| `mcpfs-ioctl`（crate） | Linux 工具调用 ABI 映射 |
+
+仓库自带四个示例构成 2×2 矩阵：FUSE 单服务器（fuse-single）、FUSE 多服务器（fuse-multi）、QEMU virtio-fs 单服务器（qemu-single）、QEMU virtio-fs 多服务器（qemu-multi）。多服务器挂载用重复的 `--server NAME URI`，每个服务器有独立顶层目录，合并的 `tools/`、`resources/`、`skills/` 会跨服务器合并条目，同名工具或技能加服务器名前缀；名为 search、tools、resources、skills 的服务器顶层目录会加 `~server-` 前缀防撞。QEMU 路线下客户机以 `mount -t virtiofs -o ro` 只读挂载，宿主侧示例用 2 GiB 的 memfd 共享内存后端。
+
+## 对账二：目录上限与不支持清单
+
+mcpfs 在挂载时立即处理服务器的全部目录（catalog），并给这份投影设了硬上限。以下数字来自仓库文档与 12 月 3 日的独立拆解报道，口径一致：
+
+| 项目 | 数值或状态 |
+| --- | --- |
+| 投影节点上限 | 262,144 个节点（跨全部已挂载服务器合计） |
+| 目录预算 | 64 MiB |
+| 不支持的 MCP 特性 | prompts、sampling、elicitation、交互式 OAuth |
+| 文件系统权限 | 只读：不能写文件改服务器状态 |
+| 凭据传递 | bearer token 经环境变量（如 `MCPFS_BEARER_TOKEN` 或按服务器 `--bearer-token-env`）；文档要求带 token 时必须用 https |
+
+独立实测（12 月 2 日 Sulat 报道）用 README 同款示例挂载了 OpenAI 公开文档服务器：构建在 Linux 机器上两分钟内完成，挂载点出现 `search` 与 `tools` 两个条目，文档服务器的五个工具位于 `tools/` 下，可用 `--query` 选项直接运行 `search_openai_docs` 脚本。热度口径需单独标注：仓库元数据快照（onlylabs 抓取）显示 stars 33、forks 3、open issues 0，这是发布后数日的早期快照，不代表当前热度。
+
+## 对账三：四处安全边界，「只读」只管文件不管工具
+
+1. **只读不等于无副作用**：文件层只读，但运行 `tools/` 下的脚本会向服务器发真实请求；README 警告，超时未返回的调用可能已经在远端改变了状态。把工具脚本当普通文件随手执行，等于直接调用生产接口。
+2. **挂载即全量处理目录**：挂载动作会立即拉取并处理每个服务器的目录，一个慢或故障的服务器会拖住整个挂载的启动；目录内容在你打开任何文件之前就已被处理，这也是 README 要求「只挂可信服务器」的原因。
+3. **明文传输漏 token**：bearer token 走 http 即明文暴露，文档明确要求带 token 时用 https 端点。
+4. **virtio-fs 的凭据继承**：在虚拟化路线下，凡被允许运行已挂载工具的主体，都会继承后端的 MCP 凭据——客户机内的权限边界等于宿主侧 token 的权限边界，隔离要靠你自己在 token 作用域上做。
+
+## 与另外两种 MCP 呈现方式的对照
+
+| 呈现方式 | 工具如何到达模型 | 模型需要的能力 | mcpfs 的差异 |
+| --- | --- | --- | --- |
+| Harness 内嵌（常规 MCP 客户端） | 工具 schema 进上下文，框架负责调用 | 框架的工具调用协议 | 工具不在上下文里占位，改以文件存在，`ls`/`cat`/`grep` 即可发现 |
+| Code mode（模型写脚本调工具） | 模型生成代码，代码调用工具 API | 代码生成与执行环境 | 不需要生成代码，工具本身就是现成脚本 |
+| mcpfs（文件系统） | 目录树 + 可执行脚本 | Shell 与常规 Unix 工具 | 发现成本最低，但副作用与凭据边界也最容易被「只是个文件」的外观掩盖 |
+
+## 可直接复用的上手命令
+
+```bash
+# 构建（Linux；需 Rust/Cargo、C 编译器、pkg-config、OpenSSL 开发头文件）
+cargo build --workspace --locked --release
+
+# 最快验证：单服务器示例（挂载自带 Python fixture，读资源与技能、调用工具、退出时卸载）
+./examples/fuse-single/run.sh
+
+# 挂载 OpenAI 文档 MCP 服务器（README 同款示例）
+mkdir -p /tmp/openai-docs
+target/release/mcpfs-fusefs mount https://developers.openai.com/mcp /tmp/openai-docs
+ls /tmp/openai-docs/tools
+/tmp/openai-docs/tools/search_openai_docs --help
+
+# 多服务器挂载（合并目录，同名工具自动加服务器名前缀）
+target/release/mcpfs-fusefs mount /tmp/mcp \
+  --server docs https://developers.openai.com/mcp \
+  --server local stdio:// --command /path/to/mcp-server
+
+# 卸载
+fusermount3 -u -- /tmp/openai-docs
+```
+
+## 结论
+
+mcpfs 的价值不在功能完备，而在把一个架构问题做成了可运行的实物：当工具以文件形态存在时，agent 的发现与调用成本降到 shell 的水平，代价是副作用与凭据边界被文件外观弱化。它适合的场景是本地或虚拟化环境里对可信 MCP 服务器做快速探查与脚本化调用；不适合的场景包括不可信服务器、需要 prompts/sampling/elicitation 的交互、以及任何要求生产级隔离的部署——262,144 节点与 64 MiB 的目录预算、挂载即全量处理、virtio-fs 凭据继承这三条，是评估时先要过的关。

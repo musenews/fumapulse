@@ -1,0 +1,75 @@
+---
+title: "OpenWorker 热议审计账：吴恩达的桌面 AI 同事一个仓库两套引擎——19,549 星、Windows 未签名与本地模型老 bug"
+description: "andrewyng/openworker 于 12 月 5 日再登 GitHub Trending 日榜（社区热议，待官方确认口径见正文）。这个 MIT 开源桌面 AI 同事交付的是成品而非聊天记录，但仓库里桌面应用与 Harness SDK 是两套互不共享的引擎。本文按仓库 README、发布记录与独立评测对账它的版本、平台与未决问题。"
+date: "2026-12-06"
+category: "开源生态"
+tags: ["OpenWorker", "吴恩达", "桌面 Agent", "开源", "社区热议"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/andrewyng/openworker"
+sourceName: "andrewyng/openworker 官方仓库（GitHub）README 与发布记录"
+featured: false
+---
+
+## 热议从哪来：先标平台与时间
+
+社区热议（GitHub Trending，2026-12-05 日榜快照）：andrewyng/openworker 当日新增约 297 星，列入当日 AI 项目榜单。更早的仓库快照（独立评测 2026-11-23 抓取）为 19,549 stars、2,803 forks、211 个 open issues，MIT 许可。两个数字口径不同：前者是单日增量、后者是累计存量，不要混读；星数只证明关注度，不证明可用性，下文的版本与平台事实全部回溯仓库与发布记录。
+
+OpenWorker 由 Andrew Ng（吴恩达）与 Rohit Prasad 团队开发，2026 年 7 月下旬发布，定位一句话：交回成品（文档、表格、审完的 PR、更新的日历），而不是聊天记录。它是 aisuite 库的参考实现——aisuite 是该团队的跨厂商 LLM 统一接口库，OpenWorker 的 Python 引擎建在其上。
+
+<Callout type="warn" title="一个仓库、两套引擎，这是最容易误读的一点">
+仓库 README 明文写道：现有 OpenWorker 桌面应用使用其独立的 Python 引擎；Harness SDK 提供的是 Rust 引擎，供你构建自己的应用。也就是说，下载桌面应用体验到的运行时，与 `npm install @openworkerai/harness-sdk` 拿到的运行时不是同一套代码。评估「OpenWorker 的性能与稳定性」时必须先指明说的是哪一套。
+</Callout>
+
+## 对账一：仓库里的三样东西
+
+| 组件 | 形态 | 引擎 | 状态（发布记录口径） |
+| --- | --- | --- | --- |
+| 桌面应用 | Tauri + React 外壳，监管本地 agent 服务器 | Python（aisuite 之上） | 开放 beta，自动更新；最新 v0.3.1（2026-10-05） |
+| `openworker` CLI | 无头运行器；`join`/`up` 可把机器变成桌面应用远程控制的「machine」 | 同一 Python 引擎，单文件分发 | v0.3.0 起提供 |
+| Harness SDK | 给自有应用用的 agent 运行时（TypeScript 客户端或 Rust 进程内） | Rust | 0.1.0 beta；npm 包 0.1.0-beta.5（2026-11-16 发布） |
+
+桌面应用的本地优先设计是其主要卖点：对话、连接器 token 与模型密钥都留在本机密钥存储里，agent 循环在本机运行，用户自带模型密钥（OpenAI、Anthropic、Google 或开放权重厂商）或经 Ollama 跑本地模型。工具侧号称 25+ 连接器（GitHub、Slack、Jira、Notion、Linear、HubSpot、Outlook、monday.com、Gmail、Google Calendar 等），外加终端、本地文件系统与任意 MCP 工具。工具调用按四类风险分级，发送消息、改日历等有后果的动作前会先请示——这是其公开设计，实际拦截效果未经本站独立复测。
+
+## 对账二：平台与签名，Windows 用户先看这行
+
+| 平台 | 构建状态 |
+| --- | --- |
+| macOS 12+（Apple Silicon 与 Intel） | 已签名并公证，自动更新 |
+| Windows 10/11 x64 | 未做代码签名，SmartScreen 会警告；官方称签名进行中 |
+| Linux | 无桌面应用构建；只有命令行工具，桌面外壳需从源码以 `npm run tauri dev` 运行 |
+
+源码运行的前置条件是 Python 3.10+、Node 20+，桌面外壳另需 Rust 工具链；本地 agent 服务器为 FastAPI/uvicorn，默认绑定 `127.0.0.1:8765`。独立评测（2026-11-23）另记录了一处未决问题：本地模型配置存在一个自 8 月起未关闭的 bug。评测方同时说明其自动化实测环境因账号计费限制未能启动，因此该评测的结论来自仓库、文档、发布说明与 npm 注册表，未做 hands-on 运行验证——本篇沿用同一口径，不把文档描述写成实测结论。
+
+## 对账三：它和编码 Agent 的分工
+
+| 维度 | OpenWorker | 编码类 Agent（如终端编码工具） |
+| --- | --- | --- |
+| 目标用户 | 桌面知识工作者（文档、日历、收件箱、CRM） | 开发者（代码级任务） |
+| 交付物 | 成品文件与已执行的跨应用动作 | 代码改动与终端输出 |
+| 模型与计费 | 自带密钥或本地模型，应用本身免费开源 | 多为订阅或按量计费 |
+| 运行位置 | 本机（密钥与对话不出本机） | 本机或云端不等 |
+| 成熟度 | 开放 beta，Windows 未签名、无 Linux 桌面版 | 视产品而定 |
+
+## 可直接复用的安装与自查命令
+
+```bash
+# 桌面应用（官方下载地址，macOS 已签名 / Windows 未签名先知悉）
+curl -L -o OpenWorker.dmg https://download.openworker.com/mac
+curl.exe -L -o OpenWorker-setup.exe https://download.openworker.com/windows
+
+# Harness SDK（Rust 引擎，与桌面应用的 Python 引擎是两套代码）
+npm install @openworkerai/harness-sdk
+
+# 从源码跑浏览器 UI（需 Python 3.10+、Node 20+；桌面外壳另需 Rust 工具链）
+git clone https://github.com/andrewyng/openworker
+cd openworker/surfaces/gui
+npm install
+npm run dev          # 浏览器 UI；完整桌面应用改用 npm run tauri dev
+
+# 自查：本地 agent 服务器默认只绑回环地址，确认未被改到对外监听
+curl -s http://127.0.0.1:8765/ -o /dev/null -w "%{http_code}\n"
+```
+
+## 结论
+
+OpenWorker 值得看的原因是它把「本地优先 + 自带密钥 + 交付成品」做成了一个可下载的开源实物，且连接器与风险分级设计对桌面 agent 有参考价值；它的账本短板同样清楚：桌面应用与 SDK 两套引擎并存容易造成评估错位，Windows 构建未签名、Linux 无桌面版、本地模型配置有自 8 月未决的 bug，且当前版本停留在 10 月的 v0.3.1。适合的姿势是：在 macOS 上以 beta 心态试用其跨应用交付流程，或把 Harness SDK 当作自建 agent 应用的脚手架评估；不适合把未签名的 Windows 构建直接铺进受管设备，也不适合在未复测风险分级实际拦截效果前，把有后果的自动动作全权托管给它。
