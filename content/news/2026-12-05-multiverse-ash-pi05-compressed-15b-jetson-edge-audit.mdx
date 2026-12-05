@@ -1,0 +1,54 @@
+---
+title: "Ash 压缩审计账：π0.5 被砍掉六成参数塞进 8GB Jetson，仿真分数还涨了——但涨分主要来自微调数据，不是压缩本身"
+description: "Multiverse Computing 12 月 4 日在 Hugging Face 发布 Ash：把 Physical Intelligence 的 π0.5 机器人模型从 3.62B 压缩到约 1.5B，权重文件从 7.47GB 降到约 3GB，在 8GB Jetson Orin Nano Super 上 230 毫秒出一次决策（原版在该板上全精度爆内存）。本文拆三笔账：压缩管线做了什么、仿真涨分的真正来源、以及商用前必须看清的许可线——年营收 2,000 万美元以下免费，以上要付费授权。"
+date: "2026-12-05"
+category: "具身智能"
+tags: ["具身智能", "VLA", "π0.5", "模型压缩", "Jetson", "边缘计算"]
+readingTime: "6 分钟"
+sourceUrl: "https://huggingface.co/blog/MultiverseComputingCAI/ash-a-compact-robot-model"
+sourceName: "Multiverse Computing Hugging Face 官方博客与模型卡（2026-12-04）；基准与延迟均为厂商自测（官方基准代码，仿真环境）；许可口径见模型卡（年营收 2,000 万美元以下免费商用）"
+featured: false
+---
+
+## 发生了什么
+
+12 月 4 日，西班牙公司 Multiverse Computing 在 Hugging Face 发布 Ash，一对压缩版视觉-语言-动作（VLA）模型：Ash-Droid（1.51B 参数，源自 π0.5 的 DROID 真机数据版）与 Ash-Libero（1.46B，源自 π0.5 的 LIBERO 仿真桌面版）。原版 π0.5 为 3.62B 参数、权重文件 7.47GB；Ash 两个版本参数分别减少 58.3% 与 59.7%，权重文件降到 3.02GB 与 2.92GB。
+
+<Callout title="口径说明">
+  全部任务成功率来自仿真基准（MolmoSpaces、RoboLab、LIBERO-PRO），由厂商用官方基准代码自测，真机对照被厂商列为下一步；最终检查点按基准评测挑选而非独立留出集。涨分归因厂商自己写明：MolmoSpaces 的大部分提升来自压缩后的微调数据，而非压缩本身。
+</Callout>
+
+## 第一笔账：压缩管线四步
+
+Multiverse 把其语言模型压缩技术 CompactifAI 首次公开用于机器人模型，流程四步：张量网络分析各组件对行为的贡献与可压缩程度；按组件选不同技术组合压缩；以原版为教师重训小模型复现其行为；再针对原版弱项做数据微调。最后一步是关键变量——它让 Ash 不只是「小一号的 π0.5」，而是「小一号且补过课的 π0.5」。
+
+| 指标 | π0.5 原版 | Ash-Droid | Ash-Libero |
+| --- | --- | --- | --- |
+| 参数 | 3.62B | 1.51B | 1.46B |
+| 权重文件 | 7.47GB | 3.02GB | 2.92GB |
+| H200 延迟 | 30.2/26.1ms | 17.1ms | 15.6ms |
+| Jetson Orin Nano Super 8GB | 全精度爆内存 | 230ms/决策 | 221ms/决策 |
+
+## 第二笔账：涨分从哪来
+
+厂商自测的仿真结果：MolmoSpaces 9 个任务均值 Ash-Droid 30.8% 对原版 20.5%（95% 区间 +9.1 至 +11.4，9 个任务全胜）；RoboLab 41.8% 对 30.6%；LIBERO-PRO 20 个套件均值 Ash-Libero 58.1% 对 53.7%（各 10,000 个回合）。
+
+审计结论：这组数字证明的是「压缩+微调」组合不掉分、且微调数据补得有效，不证明压缩本身免费。厂商也承认 MolmoSpaces 涨分主要来自微调数据。若你自己的场景没有等价的微调数据预算，按「压缩后大致保平、靠补数据涨分」预期更稳妥。另外树莓派 5 上 INT8 量化后 Ash-Droid 仍要 7.1 秒一次决策（原版 16.9 秒），对实时控制不可用，边缘定位实际是 Jetson 级别。
+
+## 第三笔账：许可与下载门槛
+
+两个模型在 Hugging Face 上有自动访问门：需登录并提交用户名与邮箱才能下载权重。许可为年营收 2,000 万美元以下的组织可免费任意使用（含商用），超过该线的公司需付费授权——做产品前先把这条线算进成本模型，它和 π0.5 本身的开放口径不是一回事。
+
+本地跑通的最小路径（以 Jetson Orin Nano Super 为例）：
+
+```bash
+# 1. 在 Hugging Face 模型页通过访问门后下载权重（约 3GB）
+huggingface-cli download MultiverseComputingCAI/Ash-Droid --local-dir ./ash-droid
+# 2. TensorRT 全精度推理，约占 2.9GB 显存，230ms/决策
+python infer.py --model ./ash-droid --backend tensorrt --precision fp16
+# 3. 换自己的机械臂：先在仿真里对齐动作空间与相机位姿，再上真机
+```
+
+## 结论
+
+Ash 的真实价值是把 π0.5 级别的 VLA 从「云端大卡」拉到「8GB 边缘板能跑」，230 毫秒一次决策对桌面操作类任务够用。引用它的分数时记住三件事：仿真、自测、涨分靠微调数据。商用团队先核对 2,000 万美元营收线与访问门，再决定是直接用 Ash 还是自己压缩 π0.5。
