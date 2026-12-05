@@ -1,0 +1,119 @@
+---
+title: "Amazon Chronos-3 审计账：一句话指挥预测，误差 −30%、千次成本 $27 对 $1,120——先看清翻译层这笔账"
+description: "Amazon 于 12 月 4 日发布时间序列基础模型 Chronos-3，五档 25M–1.5B 参数 Apache 2.0 开源，新增用自然语言备注指挥预测的能力。本文按 Amazon Science 官方博客与 Hugging Face 模型卡逐项对账：三张榜单的真实分差、文本指挥的成本账是怎么算出来的、以及微调缺席等三个注脚。"
+date: "2026-12-06"
+category: "基础模型"
+tags: ["Amazon", "Chronos-3", "时间序列", "预测", "开源"]
+readingTime: "8 分钟"
+sourceUrl: "https://www.amazon.science/blog/introducing-chronos-3-steering-forecasts-with-natural-language"
+sourceName: "Amazon Science 官方博客（附 Hugging Face 模型卡与 fev-text 基准）"
+featured: false
+---
+
+## 发生了什么：预测模型第一次能听人话办事
+
+Amazon 于 12 月 4 日（21:43 UTC）发布 Chronos-3，时间序列基础模型（TSFM）第三代。Chronos 家族在 Hugging Face 的累计下载量已超过 13 亿次。Chronos-3 五档尺寸（Tiny/Mini/Small/Base/Large，25M–1.5B 参数）全部 Apache 2.0 开源，支持零样本单变量、多变量与协变量预测；本代的新能力是「文本指挥」：把「下周一是复活节周一，前两次负荷跌了多少」这类备注写给模型，它把备注折进预测，而不是要求你先把假期手工做成数值协变量。同时新增聚合层，可原生预测整个预测期的总量、峰值或谷值。
+
+<Callout type="warn" title="证据等级先说清">
+本文全部数字来自 Amazon 官方博客与模型卡自报评估；fev-text 是 Amazon 为本次发布自建的基准，独立复现尚未发生。三个最抓眼的降幅（−53%、−79%、−92%）是 Amazon 挑选的演示场景（公开数据加模拟），证明的是机制能工作，不是你的数据也能降这么多。成本账（$27 对 $1,120）基于 2026 年 12 月 Bedrock 按需价的快照，且 LLM 基线用的是低推理强度。
+</Callout>
+
+## 机制：LLM 只做翻译，预测器只管算数
+
+Chronos-3 本体是 encoder-only Transformer：序列切成 patch，一次预测多步分位数且不做自回归采样；分位数由构造保证不交叉（中位数加减非负增量的累加）；每层同时做时间维自注意力与跨序列/协变量的 group attention。文本指挥走三段式：
+
+1. **受限词表**：真实的「文本标注时间序列」公开数据不存在，Amazon 用合成生成器往序列里注入尖峰、电平位移、趋势等事件，再用文本模板描述每个注入事件。模板集合构成一套与领域无关的「事件语言」，训练文本因来自生成器自身的事件记录而天然为真、可大规模生成。
+2. **翻译**：推理时先由一个 LLM 把你的领域备注（假期、政策、部署说明）翻译成这套受限词表的模板语句。Chronos-3 不需要懂英语，它只需要懂这套小而精确的事件词表。
+3. **注入**：冻结的文本编码器 Qwen3-Embedding-0.6B 把模板语句变成 token，作为前缀 token 拼在时间序列 token 之前，并给语句指向的时间步加二值事件标记，每一层都能同时 attend 文本与历史。
+
+审计注脚藏在第 3 步的括号里：文本编码器 0.6B 参数、1.2 GB，首次使用时下载。Tiny 档本体只有 49.5 MB，但一旦启用文本指挥，端侧要多背 1.2 GB 编码器加每次预测的 LLM 翻译调用——「49.5 MB 跑边缘」与「一句话指挥预测」是两种部署形态，别混算。
+
+## 对账一：三张榜单的真实分差
+
+下表为模型卡原文（概率预测 skill，相对 Seasonal Naive 基线的百分比，fev-bench 用 SQL、GIFT-Eval 与 TIME 用 WQL，越高越好）：
+
+| 模型 | fev-bench | GIFT-Eval | TIME |
+| --- | --- | --- | --- |
+| chronos-3-large | **53.5** | **56.9** | **48.5** |
+| chronos-3-base | 53.1 | 56.4 | 48.4 |
+| chronos-3-small | 52.6 | 55.9 | 48.1 |
+| chronos-3-mini | 51.2 | 54.9 | 47.2 |
+| chronos-3-tiny | 49.9 | 53.8 | 46.3 |
+| chronos-2 | 47.3 | 51.5 | 44.4 |
+
+点预测（MASE skill）同序：Large 43.0/36.3/38.5，Chronos-2 为 35.5/30.2/33.8。Amazon 的概括口径是：Large 在其评估的模型中三榜第一，Base 在 90% 的任务上比 Chronos-2 更准，连最小的 Tiny 也整体胜过 Chronos-2。分差结构值得注意：Tiny→Large 三榜只差 3.6/3.1/2.2 个点，Base 与 Large 几乎贴身（差 0.4/0.5/0.1），而 Base 文件 947 MB、成本约为 Large（3.02 GB）的一半——模型卡自己把 Base 标为「近最佳精度、约一半成本、需 GPU」，这是五档里性价比最实的一档；Tiny（25M，49.5 MB，CPU 最快）与 Mini（46M，92.9 MB）面向边缘与少核 CPU。
+
+能力对照（模型卡原文）里有一项是倒退，必须点名：
+
+| 能力 | Chronos-3 | Chronos-2 |
+| --- | --- | --- |
+| 最大上下文 | 32,768 | 8,192 |
+| 分位数档位 | 103（0.001–0.999） | 21（0.01–0.99） |
+| 聚合预测（总量/峰值/谷值） | ✅ | ❌ |
+| 文本指挥 | ✅ | ❌ |
+| 尺寸 | 5 档（25M–1.5B） | 2 档（28M、120M） |
+| 微调 | ❌（即将推出） | ✅ |
+
+去污染口径也写得异常坦白：训练截止 2025-01-15；fev-bench 与 TIME 的全部序列（训练与测试部分）已从训练数据移除，这两榜是真零样本；GIFT-Eval 包含了其少数数据集（如 Solar、Electricity）的训练部分但无测试泄漏，按 GIFT-Eval 自己的定义 Chronos-3 在该榜算「预训练模型」而非零样本。系列按数值匹配去重，不只看 ID。读榜时把 GIFT-Eval 那一列的证据等级降一档，是这份模型卡应得的读法。
+
+## 对账二：文本指挥的经济账，$27 是怎么算出来的
+
+fev-text 是 Amazon 新建的文本指挥基准：真实与模拟场景共 7 个家族（含「应忽略的无关文本」一族），成本/时延数字基于 44 个任务抽样的 515 次预测、端到端计时含 LLM 调用与重试。三笔账分开看：
+
+**精度账**：加文本上下文使 Chronos-3 的预测误差平均降约 30%。但与「让 LLM 直接改预测」比，翻译路线精度略输：skill 分 Chronos-3+Opus 5.5 翻译为 59.1，Opus 5.5 修订为 62.1，Opus 5.5 直测为 61.7——翻译路线用 2–3 个点的精度换下面的速度与成本。换 Haiku 5.5 做翻译时结论反转：Chronos-3 比 Haiku 修订/直测快 32–33 倍且更准。
+
+**速度与成本账**：Opus 5.5 做翻译时，单次预测不到 10 秒，Opus 修订约 100 秒（约 12 倍）；按 2026 年 12 月 Bedrock 按需价，1,000 次预测翻译路线约 $27，修订路线约 $1,120（降约 98%）。这笔账成立的前提有三：权重免费但 Chronos 本体的 GPU/CPU 运行成本不在 $27 里（$27 主要是翻译的 LLM 调用）；价格是发布月快照；LLM 基线用低推理强度，拉高推理强度会同时抬高基线精度与成本。聚合层另有一笔独立收益：原生预测总量/峰值/谷值，相对「逐步预测再朴素相加」在 fev-bench 上最多降 30% 误差——Amazon 的例子很说明问题：一个约每周卖 1 件、卖在哪天不定的商品，逐日预测每天最可能都是 0，相加得周总量 0，而真实最可能的周总量是 1；聚合层直接预测周总量，绕开这个系统性错误。
+
+**三个演示场景的证据分级**：
+
+| 场景 | 降幅 | 数据性质 |
+| --- | --- | --- |
+| 奥地利小时电力负荷，复活节周一（2019-04-22） | −53% | 公开 ENTSO-E 数据，真实场景 |
+| 新超市软开业转全量营业（周六） | −79% | 公开零售数据上的模拟 |
+| 模型部署流量切换（影子模式约 5% 流量，24 小时切完） | −92% | 公开云负载轨迹上的模拟 |
+
+## 可直接复用的最小验证
+
+```bash
+pip install "chronos-forecasting>=3.0"          # 文本指挥另需: pip install "chronos-forecasting[text]>=3.0" 且备 AWS 凭据
+```
+
+```python
+import pandas as pd  # 需要: pip install 'pandas[pyarrow]'
+from chronos import Chronos3Pipeline
+
+pipeline = Chronos3Pipeline.from_pretrained("amazon/chronos-3-base", device_map="cuda")
+context_df = pd.read_parquet("https://autogluon.s3.amazonaws.com/datasets/timeseries/electricity_price/train.parquet")
+future_df = pd.read_parquet("https://autogluon.s3.amazonaws.com/datasets/timeseries/electricity_price/test.parquet").drop(columns="target")
+
+# 逐步概率预测
+pred_df = pipeline.predict_df(
+    context_df, future_df=future_df, prediction_length=24,
+    quantile_levels=[0.001, 0.1, 0.5, 0.9, 0.999],
+    id_column="id", timestamp_column="timestamp", target="target",
+)
+
+# 聚合预测：直接要未来 24 步的峰值（一行一条序列），不要逐步相加
+peak_df = pipeline.predict_df(context_df, future_df=future_df, prediction_length=24, id_column="id", aggregation="max")
+
+# 文本指挥：LLM 先把备注翻译成受限词表，再预测（示例为故障转移流量回归场景）
+from chronos.chronos3.text import BedrockTranslator
+ctx = pd.read_parquet("https://autogluon.s3.amazonaws.com/chronos-3/examples/failover/context.parquet")
+text = "The traffic that failed over to another region on 2019-01-27 is scheduled to return here at 2019-01-31 12:00, over about 3 hours."
+translator = BedrockTranslator("us.anthropic.claude-opus-5-5", region_name="us-east-1", context_length=pipeline.model_context_length)
+forecast_texts = translator.translate_df(ctx, text, prediction_length=576)
+pred_text_df = pipeline.predict_df(ctx, text=forecast_texts, prediction_length=576)
+```
+
+验证时建议三件事一起测：同一批序列开/关文本各跑一遍比误差（别只看演示场景）；把备注故意写错一次（如把假期日期错位一周），看模型跟错的幅度——博客没有量化「翻译错了会错多少」；再测无关文本（fev-text 有这一族）是否真被忽略。
+
+## 注脚：四个没写进标题的限制
+
+1. **微调缺席**：Chronos-3 暂不支持微调（coming soon），Chronos-2 的微调用户现在迁移等于放弃微调；「建议升级」的官方口径只适用于零样本用户。
+2. **指挥质量被翻译层封顶**：模型只懂受限词表，备注先经 LLM 翻译——翻译漏掉事件、错位时间或夸大幅度，预测会忠实地跟错。博客量化了「翻译对了省多少」，没量化「翻译错了亏多少」。
+3. **文本路径的真实体积**：启用文本指挥要额外下载 1.2 GB 文本编码器并为每次预测付翻译调用；Tiny 的 49.5 MB 边缘叙事在纯数值模式下成立，开文本后不成立。
+4. **榜单是厂商自测**：三榜均为 Amazon 评估、fev-text 为自建基准；GIFT-Eval 一列按其定义属预训练口径。独立复现（尤其文本指挥在真实业务数据上的 −30%）是这代模型欠的第一笔验证。
+
+## 结论
+
+Chronos-3 的账经得起拆：数值侧 Base 以约一半于 Large 的体积贴身最佳精度、五档全胜上一代，去污染口径写得比多数厂商坦白；文本侧的真创新不在「模型懂英语」，而在把 LLM 降格为翻译员——用 2–3 个点的精度换 12 倍速度与约 98% 的千次成本降幅，且聚合层修掉了逐步相加的系统性错误。现在适合接入的是已有 Chronos-2 零样本流水线、且手头有大量「只存在于备注里」的业务上下文（假期、政策、部署变更）的团队；依赖微调的团队等微调补齐再迁，边缘部署则要把 1.2 GB 编码器与翻译调用算进体积与成本再决定开不开文本。

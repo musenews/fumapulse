@@ -1,0 +1,103 @@
+---
+title: "SGLang 1.0.0 升级审计账：静默改参变启动失败、管理路由无钥 403、路由器换血——1835 个 PR 的契约账"
+description: "SGLang v1.0.0 于 12 月 1 日上 PyPI、12 月 4 日发布正式说明，1,835 个 PR 来自 418 位贡献者。这一版卖的不是新功能而是契约：0.5 时代被警告后默默改掉的设置现在直接拒绝，管理路由必须单独配钥。本文按官方发布说明逐项对账升级雷区与性能数字的硬件口径。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["SGLang", "推理框架", "开源", "升级", "LMSYS"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/sgl-project/sglang/releases/tag/v1.0.0"
+sourceName: "SGLang v1.0.0 官方发布说明（GitHub）与 LMSYS 官方博客"
+featured: true
+---
+
+## 发生了什么：1.0 是契约变更，不是功能发布
+
+SGLang v1.0.0 于 12 月 1 日先上 PyPI，12 月 4 日发布 GitHub 正式说明与 LMSYS 博客，汇集了 0.5 系列的全部能力，共 1,835 个 PR、418 位贡献者。自 2024 年 1 月首发 PyPI 以来项目已迭代 150 多个版本，官方称现运行在数十万张 GPU 上；上月 LMSYS 还拉起了一个九方联盟（NVIDIA、AMD、Intel、Google、Meta、Thinking Machines Lab、Cloudflare、Modal、RadixArk）共同 steering 路线图。1.0 的定位写得很直白：不再以单个新功能为中心，而是给 1.x 立三条规矩——静默改参算 bug、删除前必须先弃用警告、实验特性必须标注。
+
+<Callout type="warn" title="先分清两类数字">
+发布说明里的性能数字（+59%、5.6x 等）全部绑定了具体 PR、具体硬件与具体负载，是「这条优化在这张卡上值多少」，不是「升到 1.0 就快 59%」。另外，官方的书面兼容性政策（哪些接口算稳定、弃用保留多久）明确写着「still to come」，是 What's next 第一项——1.0 的契约目前是原则加清单，还不是完整政策文件。
+</Callout>
+
+## 对账一：三处行为变更，升级先查这三处
+
+| 变更 | 0.5 行为 | 1.0 行为 | 运维动作 |
+| --- | --- | --- | --- |
+| 不支持的设置 | 调整或忽略并警告，继续跑 | 本次修复覆盖的情形直接启动失败或返回 4xx，报错点名该设置 | 启动命令里「以前靠警告蒙混」的参数会变成硬失败 |
+| 0.5 已弃用的选项 | 仍可使用（带弃用提示） | 全部移除，用到即启动失败，报错给出替代或说明可直接删 | 按下方替代表逐行改启动命令与 YAML `--config` |
+| 管理路由鉴权 | `--api-key` 可解锁管理端点 | 必须单独设 `--admin-api-key`（或 `SGLANG_ADMIN_API_KEY`），且只认这把钥 | 给自动化脚本补管理钥，否则权重更新、LoRA 装卸等全线 403 |
+
+第一条有个具体例子值得记：DFLASH/DSpark 下 `--speculative-num-steps` 设为非 1 值时，0.5 会悄悄压回 1 继续跑，1.0 直接拒绝启动。同类新增启动检查还包括 `--pp-size` 大于 1 且 `--scheduler-recv-interval` 大于 1、`--enable-hisparse` 配 EAGLE/EAGLE3/UNO 之外的推测算法、`--enable-eplb` 配 `per_pass`/`per_token` 记录模式等。无效环境变量值也不再回退默认值，而是停启动（布尔/整数/浮点/JSON 变量的空值读作未设置）；约 40 个只复述 GPU 架构的环境变量被删，改为代码直接查架构。
+
+被移除选项的官方替代表（发布说明原文，10 行）：
+
+| 已移除 | 改用 |
+| --- | --- |
+| `--disable-cuda-graph` | `--disable-decode-cuda-graph --disable-prefill-cuda-graph` |
+| `--dp-size <N> --enable-dp-attention` | `--attn-dp-size <N>` |
+| `--monokernel-backend amd` / `msa` | `--enable-amd-monokernel` / `--enable-nvidia-megakernel` |
+| `--enable-flashinfer-allreduce-fusion` | `--flashinfer-allreduce-fusion-backend auto` |
+| `--disable-fast-image-processor` | `--image-processor-backend pil` |
+| `--disable-outlines-disk-cache`、`--show-time-cost`、`--triton-attention-reduce-in-fp32` | 直接删 |
+| 注意力后端值 `nsa` / `compressed` / `tokenspeed_mla` | `dsa` / `dsv4` / `cutedsl_mla` |
+| `--moe-a2a-backend flashinfer` | `--moe-a2a-backend flashinfer_nvlink_one_sided` |
+| `--tool-call-parser qwen25` / `glm45` | `qwen` / `glm` |
+| `SGLANG_Q35MF_*` 环境变量 | `SGLANG_OPT_*` |
+
+管理路由的 403 清单同样点名到端点：权重更新、LoRA load/unload、profiling、`/set_internal_state`、`/configure_logging`、`/pause_generation`、`/pd_role_switch`、HiCache 存储后端控制等；`/flush_cache` 与 `/abort_request` 不受影响。凭据同时退出日志与 server info。请求侧的另一半变化是「非法请求入口 4xx」：单请求传 list 型 `rid`、`logprob_start_len` 小于 -1、助手 tool call 缺函数名、`/parse_function_call` 传未知 parser 等，以前可能拖到后面才失败或直接崩，现在入口即拒。
+
+## 对账二：路由器换血，两个功能缺口要自己补
+
+`sgl-router` 0.1.0（Rust）成为唯一路由器，PyPI 包名 `sgl-router`、Docker 镜像 `lmsysorg/sgl-router:v0.1.0`，SGLang 官方镜像已内置；旧的 `sgl-model-gateway` 从仓库移除。审计要点有二：
+
+1. **功能缺口明确**：sgl-router 尚不支持 TLS 终止与限流，靠网关做这两件事的部署需要另加一层组件，直到 router 补齐。请求字段 `data_parallel_rank` 同时被移除，改用 `routed_dp_rank`。
+2. **镜像版与 PyPI 版行为不一致**：SGLang v1.0.0 镜像内的 sgl-router 会拒绝网关专属 flag 并给出替代，PyPI 的 0.1.0 包没有这项检查——用 PyPI router 的人，旧 flag 可能静默失效而非报错，这恰好踩在 1.0 自己立的「静默即 bug」线上，迁移时要手动核对。
+
+Rust 服务栈（`sglang-server`）覆盖了近乎全部 HTTP API（OpenAI chat/completions、`/v1/responses`、Anthropic Messages、Ollama、score、embeddings、rerank、sessions、管理与权重更新路由、HTTP/2），支持的模型还有 Rust 版 `sglang-processor` 做模板渲染与多模态预处理；但它默认关闭、标实验，`SGLANG_RUST_SERVER=1` 才开启，文档也还在 What's next 里。内核打包同步瘦身：FA3 与 FlashMLA 拆成独立 wheel（`sgl-fa3`、`sgl-flash-mla`），`sglang-kernel` 不再捆 `triton_kernels`，`flash-attn-4` 不再默认安装——自建镜像的人要核对依赖清单。平台与插件则获得了正式扩展点（内核、注意力后端、MoE 执行器、KV dtype、HiCache 存储后端等可不改 SGLang 本体注册）。
+
+## 对账三：性能数字逐项标注硬件与负载
+
+下表全部来自发布说明 Performance 一节及对应 PR，口径为项目自报：
+
+| 数字 | 硬件与负载 | 来源 PR |
+| --- | --- | --- |
+| 吞吐/GPU 最高 +59% | DeepSeek-V4.1-Flash PD 分离部署，GB300，智能体多轮流量；changelog 明细为 347,197 → 551,223 tok/s/GPU | #46812 |
+| 首 token 快 36%–49% | DeepSeek-V4.1-Flash，4×B300，长共享前缀 | #48928 |
+| 输出吞吐翻倍以上 | Qwen3-235B FP8，TP4，MI325X，低并发（AITER CK blockscale GEMM 转默认） | #43815 |
+| 最高 +25% 输出吞吐 | Gemma-4，H200，FP8 KV cache（opt-in），可装 token 数翻倍 | #46965 |
+| 输出吞吐 5.6x | Multi-LoRA + 流水线并行，Llama-3.1-70B，2×H200 | #45951 |
+| 约 14 tok/s | DeepSeek-V4-Flash（167 GB 检查点），单张 16 GB RTX 5070 Ti + 62 GB 内存，Paged Experts 新增磁盘分页 | #49195 |
+
+最后一行要单独说明与本站既往覆盖的关系：Paged Experts 本体（MoE 专家分页让大模型跑进小显存）已在 12 月 3 日的专题里拆过，1.0 新增的是「从磁盘分页」，把门槛从「显存+内存」再降到「16 GB 显存 + 62 GB 内存装 167 GB 检查点」，14 tok/s 是能跑通的下限演示，不是生产吞吐。模型与硬件侧，1.0 相对 v0.5.23 新增 12 个模型（Kimi-K3.1-Pro、ERNIE-5.5-Flash、LFM3 全家桶、Unlimited-OCR-2、Flint、DaisyRose-27B、MiniMax-H3-Image、HiDream-O1-Image、Pika-H3-Flex、Praxis-1、Nemotron-3-Embed、Xing4.0），新增寒武纪 MLU 初始支持，T-Head SAIL PPU 扩展到 MLA 模型并带 FA3/FlashMLA、MTP/EAGLE 推测解码与 CUDA graphs。可靠性侧修了两个真 bug：推测解码在上下文边界附近可能写进别的请求条目、重复/重试的内存释放与恢复请求可能停掉调度器；流式 tool-call 解析器逐个在分块边界测过，但官方自承「a few parsers still have known gaps」。
+
+## 升级清单：可直接复用的命令与自查
+
+```bash
+# 安装：PyPI 版在 NVIDIA 上需要 CUDA 13 驱动 + CUDA toolkit 13.0+；Docker 版只需要驱动
+uv pip install -U "sglang==1.0.0.*"
+docker pull lmsysorg/sglang:v1.0.0        # AMD: v1.0.0-rocm10-mi35x / -mi30x；Intel: -xpu / -xeon；Arm: -arm64-cpu
+
+# 启动前先扫旧 flag（命中即按替代表改，改完再起服务）
+grep -nE "disable-cuda-graph|enable-dp-attention|monokernel-backend|enable-flashinfer-allreduce-fusion|disable-fast-image-processor|tool-call-parser (qwen25|glm45)|SGLANG_Q35MF_" \
+  launch.sh config.yaml docker-compose.yml
+
+# 管理路由单独配钥：--api-key 不再解锁管理端点
+export SGLANG_ADMIN_API_KEY="<独立的管理钥，不要与业务 api-key 共用>"
+python -m sglang.launch_server --model-path <model> --api-key "<业务钥>" --admin-api-key "$SGLANG_ADMIN_API_KEY"
+
+# 验活：无管理钥调用应 403，带钥应通；/flush_cache 行为不变
+curl -s -o /dev/null -w "%{http_code}\n" -X POST localhost:30000/pause_generation
+curl -s -o /dev/null -w "%{http_code}\n" -X POST localhost:30000/pause_generation -H "Authorization: Bearer $SGLANG_ADMIN_API_KEY"
+```
+
+用 sgl-model-gateway 的部署另加两步：换 `sgl-router` 并把 TLS 终止与限流移到外层（反向代理或网关层），同时把请求里的 `data_parallel_rank` 改成 `routed_dp_rank`。Python API 侧注意：`Engine(...)` 只拒绝被移除的字段与选项值（`disable_cuda_graph` 仍是字段），且 re-export shim 被移除，import 要改到定义模块（如 `sglang.kernels.arch.current_arch()`、配置聚合改 `sglang.srt.configs.all_configs`）。API 响应也有三处细节变化：`usage.completion_tokens_details` 恒返回（无思考时 `reasoning_tokens: 0`，以前是 `null`）、带 look-around/反向引用的 `stop_regex` 被拒、session 的 `replace` 参数被拒（改用 turn 的 `rid` 追加分支或先 abort）。
+
+## 注脚：1.0 还没给的四样东西
+
+1. **兼容政策文件未出**：稳定/实验接口清单与弃用保留期要等后续政策，当前只有三条原则加本版清单。
+2. **迁移指南未出**：0.5→1.0 升级指南与 sgl-router 迁移指南都在 What's next，进度挂在 #50045；现在升级等于对着发布说明的 Breaking changes 自行排查。
+3. **「静默改参」只修了本版覆盖的情形**：官方原话是 "for the cases fixed in this release"，剩余静默情形还在清理名单上，1.x 期间仍可能撞到。
+4. **两个默认行为悄悄变了**：混合 Mamba 模型默认只在 fork 点与请求结束时 checkpoint 状态（`--hybrid-cache-checkpoints-level 2`，要旧行为传 3）；AMD 侧 AITER CK blockscale GEMM 转默认、gfx950 上 DSA KV 默认 `fp8_e4m3`。这两处不报错、只改行为，升级后要核对显存与精度基线。
+
+## 结论
+
+SGLang 1.0 的账本是清楚的：它把 0.5 时代「先跑起来再说」的宽容换成了「说错就停」的契约，代价集中在升级当天的启动命令、环境变量与管理钥三处，收益是生产上不再有参数被无声改写。对自建推理服务的团队，正确姿势是先在预发环境用新版扫一遍启动脚本与自动化调用（尤其管理端点与 router flag），把 403 与启动失败在预发里吃完，再上生产；性能数字只对同硬件同负载的部署有参考价值，167 GB 模型塞进 16 GB 显卡的 14 tok/s 是下限演示而非容量规划依据。
