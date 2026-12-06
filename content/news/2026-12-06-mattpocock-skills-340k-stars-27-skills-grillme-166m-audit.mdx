@@ -1,0 +1,82 @@
+---
+title: "mattpocock/skills 热议审计账：34 万星的「.agents 文件夹」今日再增 1,125 星——27 个技能的真实成本不在价格，在双装重复与上下文占用"
+description: "Matt Pocock 把自己日常用的 Agent 技能目录开源为 mattpocock/skills，12 月 6 日核查时 340,622 stars、28,906 forks、MIT 许可证，社区榜单显示今日新增约 1,125 星、近 7 天新增约 5,861 星。本文按官方 README 对账：27 个技能围绕四个失败模式组织、按用户调用与模型调用分层，旗舰 /grill-me 在 skills.sh 注册表口径累计约 166 万次安装；但 README 没有给出任何受控 A/B 效果数据，星数与安装量只证明流行度，且官方明确警告插件与文件拷贝双装会让每个技能出现两次。"
+date: "2026-12-06"
+category: "开源生态"
+tags: ["mattpocock/skills", "Agent Skills", "Claude Code", "Codex", "社区热议", "开源"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/mattpocock/skills"
+sourceName: "mattpocock/skills 官方仓库 README（GitHub，2026-12-06 核查）；热度与安装量为社区聚合口径（AIBrew 2026-12-06、AgentLensHQ 与 skills.sh 注册表 2026-12-05 至 06）"
+featured: false
+---
+
+## 发生了什么：一个 TypeScript 教师的个人技能目录登上今日热榜
+
+mattpocock/skills 是 Total TypeScript 作者 Matt Pocock 公开的个人 `.agents` 目录，仓库 2026 年 2 月 3 日创建，12 月 6 日核查时 340,622 stars、28,906 forks、592 次提交、10 个 release，MIT 许可证。社区热度口径（标注平台与时间）：AIBrew 的 12 月 6 日每日简报将其列为 GitHub Trending 项目、今日新增 1,125 星；AgentLensHQ 页面显示近 7 天新增 5,861 星、日均约 813 星（截至 12 月 6 日）。作为对照，11 月 28 日的第三方星数榜上它以约 334.5k 居 Agent 技能类仓库首位、领先 Superpowers 的约 328.7k——名次与星数均为社区统计，随时间漂移，本文只作热度锚点。
+
+它的定位与主流框架相反。README 明说 GSD、BMAD、Spec-Kit 等路线「靠接管流程来帮忙」，代价是拿走控制权、流程本身出 bug 时难以修复；这套技能的设计目标是小、可改、可组合、与模型无关，作者自述基于数十年工程经验。它不是任何实验室的官方标准，本质是一个人每天在用的工具箱被公开——这既是它可读性强的原因，也是采用时必须自己承担版本漂移的原因。
+
+<Callout title="口径说明">
+  仓库星数、技能清单与安装命令来自官方 README（12 月 6 日核查，当前提交 f72828b）。「今日新增 1,125 星」「7 天新增 5,861 星」「/grill-me 累计安装约 166 万次」分别来自 AIBrew、AgentLensHQ 与 skills.sh 注册表（12 月 5–6 日），属社区聚合与注册表口径，非 GitHub 官方数据。README 未公布任何受控对照实验：下文所有「效果」表述均为作者的设计意图与社区采用度，不构成实测增益证据。
+</Callout>
+
+## 第一笔账：27 个技能只解决四个失败模式
+
+README 的 Reference 共列 27 个技能，按「谁能调用」分两层：用户调用型只能由人键入（如 `/grill-me`），职责是编排；模型调用型可被 Agent 在任务匹配时自动取用，承载可复用的纪律。规则是用户调用型可以调用模型调用型，反之不行。工程类 20 个（用户调用 11、模型调用 9），生产力类 7 个（用户调用 5、模型调用 2）。它们被组织成对四个失败模式的对症药：
+
+| 失败模式（README 原文框架） | 对症技能 | 机制 |
+| --- | --- | --- |
+| Agent 做的不是你要的 | `/grill-me`、`/grill-with-docs` | 动手前先对设计树逐枝盘问，直到每个分支都有答案；作者称其为最受欢迎的技能，建议每次改动都用 |
+| Agent 太啰嗦 | `/grill-with-docs` 内建的共享语言 | 盘问同时维护 `GLOSSARY.md` 与 ADR，让 Agent 用项目术语一词顶二十词，顺带统一命名、降低思考 token |
+| 代码跑不通 | `/tdd`、`/diagnosing-bugs` | 红-绿-重构小步循环；调试走「建反馈环 → 最小化 → 假设 → 插桩 → 修复 → 回归测试」的分阶段门控 |
+| 代码库变成一团泥 | `/to-spec`、`/improve-codebase-architecture` | 动手前先盘问触及哪些模块；架构巡检产出可视化 HTML 报告供挑选加深点，作者明说这是巡检不是救援 |
+
+审计结论一：这套组合的可取之处不在技能数量，而在分层纪律——编排层与纪律层分离、共享语言落盘为 `GLOSSARY.md` 与 ADR 而非留在对话里，换会话、换 Agent 都不丢。`grilling` 是可复用的盘问原语，`grill-me`（面向计划）与 `grill-with-docs`（面向代码库）是它的两个触发入口，`triage`、`wayfinder`、`improve-codebase-architecture` 也都调用它——装 `grill-me` 必须连带 `grilling`，这是新手最常见的半截安装。
+
+审计结论二：流行度不等于效果。skills.sh 注册表口径下 `grill-me` 累计安装约 1,664,756 次（12 月 5 日同步数据），是注册表全时榜前列，但安装量与星数衡量的是分发，不是产出质量；README 通篇没有给出「装与不装」的对照数据——没有任务通过率、没有返工率、没有 token 账。把它当作「已被大量工程师验证过工作流形状」的先验是合理的，把它当作「能提升 X% 产出」的证据则没有依据；真要量化，只能在自己的仓库上跑配对任务。
+
+## 第二笔账：免费的真成本是双装、漂移与上下文
+
+| 成本项 | 具体形态 | 官方/第三方口径 |
+| --- | --- | --- |
+| 双装重复 | 插件（自更新）与 skills.sh 文件拷贝（手动更新）同时安装，每个技能出现两次 | README 明文警告：每个 Agent 只选一条路径 |
+| 每仓初始化 | `/setup-matt-pocock-skills` 每仓跑一次：选 issue 跟踪器、triage 标签、文档落点 | README 安装第 2 步；不做则 `triage` 等技能无从落地 |
+| 版本漂移 | 技能在 release 间增删改名，如 v1.3 移除了 `resolving-merge-conflicts` | 第三方指南（SSD Nodes，12 月 3 日，按 v1.3.0 提交核对） |
+| 上下文占用 | 模型调用型技能的描述常驻上下文，全量安装等于常驻 11 份纪律文本 | 技能机制本身；第三方指南建议单人只装约 8 个 |
+| 协作型冗余 | `triage`、`wayfinder`、`implement-spec`、`to-questionnaire` 为多人流转而设 | 第三方指南建议单人仓库暂缓安装 |
+
+审计结论三：这套技能的正确打开方式是「精选子集 + 钉版本」，不是全量一键。单人仓库的合理起点是 `grill-me` + `grilling`、`tdd`、`diagnosing-bugs`、`handoff` 与初始化技能；等仓库出现第二位协作者，再引入跟踪器驱动的流转技能。安装路径上，`npx skills` 默认拷贝 `main` 分支最新内容，要可复现须加 `#<tag>` 钉住 release；Claude Code 插件走官方市场自动更新，钉版本则需把仓库自身加为市场并指定 tag——两种姿势的更新语义完全不同，团队内应统一一条并写进仓库文档。
+
+## 可直接复用的安装配置
+
+Claude Code（插件路径，自更新；与文件拷贝二选一）：
+
+```bash
+claude plugin install mattpocock-skills@claude-plugins-official
+# 然后在每个仓库里运行一次：
+# /setup-matt-pocock-skills
+```
+
+只装盘问对（任意 Agent，全局，钉版本把 `#v1.3.2` 换成目标 release）：
+
+```bash
+npx skills@latest add mattpocock/skills --skill grill-me --skill grilling -g -a claude-code
+```
+
+Codex 与 Gemini CLI 的官方路径分别为插件市场与按目录安装：
+
+```bash
+codex plugin marketplace add mattpocock/skills
+codex plugin add mattpocock-skills@mattpocock
+
+gemini skills install https://github.com/mattpocock/skills.git --path skills/engineering
+gemini skills install https://github.com/mattpocock/skills.git --path skills/productivity
+```
+
+### 避坑清单
+
+- 一个 Agent 只走一条安装路径：插件与 `npx skills` 拷贝双装会让每个技能重复出现，触发与去重都会出问题。
+- `grill-me` 必须连带 `grilling` 一起装；只装触发入口等于装了个空壳。
+- 装完先跑 `/setup-matt-pocock-skills` 再谈效果：跟踪器、标签与文档落点未配置时，`triage`、`to-spec`、`to-tickets` 的产物无处落地。
+- 把星数与安装量当热度不当疗效：README 无受控数据，团队推广前用自有任务集做一次装/不装配对比较，再决定全量还是子集。
+- 钉版本并记录：技能会改名与下线，`main` 直装的仓库今天能跑的命令下个 release 可能不存在，钉 tag 并在更新时过一遍 changelog。

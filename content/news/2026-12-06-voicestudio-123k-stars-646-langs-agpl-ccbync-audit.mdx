@@ -1,0 +1,79 @@
+---
+title: "VoiceStudio 热议审计账：12.4 万星的本地 ElevenLabs 平替——应用 AGPL 免费，但默认模型权重 CC-BY-NC，商用前必须先换引擎"
+description: "开源桌面应用 VoiceStudio 把声音克隆、视频配音、听写转写与有声书制作装进一个本地应用，12 月 6 日核查时 123,618 stars、64 个 release，位列本周 GitHub Trending。本文按官方 README 与 Docker 镜像页对账：646 语言来自默认引擎 OmniVoice 的语言表而非每个引擎都支持，应用本体 AGPL-3.0 免费商用，但默认权重是 CC-BY-NC 非商业许可，付费 Pro 买的也只是代码商用许可与多机调度——权重许可不随 Pro 转移，客户活必须先在模型管理器里逐个核对引擎许可。"
+date: "2026-12-06"
+category: "开源生态"
+tags: ["VoiceStudio", "TTS", "声音克隆", "本地推理", "社区热议", "开源"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/debpalash/VoiceStudio"
+sourceName: "debpalash/VoiceStudio 官方仓库 README 与官方 Docker 镜像页（2026-12-06 核查）"
+featured: false
+---
+
+## 发生了什么：把四款付费语音产品装进一个本地应用
+
+VoiceStudio（原名 OmniVoice Studio）是开源桌面应用，仓库 2026 年 4 月 9 日创建，12 月 6 日核查时 123,618 stars、13,854 forks、8,718 次提交、64 个 release，应用许可证 AGPL-3.0；它出现在本周（第 49 周）GitHub Trending 名单中（社区聚合口径）。它的卖点是把通常分开付费的四条工作流装进一个本地界面：零样本声音克隆（给一段干净参考录音即可合成）、视频翻译配音、声音设计（用文字描述生成音色）、听写与转写，外加有声书批量制作；本地 API、MCP 与 watch 文件夹供脚本和 Agent 调用。全部处理默认在本机完成，无账号、无 API key、无用量计量。
+
+平台覆盖面是它与同类单模型工具的主要区别：macOS 13.3+（Apple Silicon 稳定版，Intel Mac 只能跑界面连远程后端）、Windows 10/11 x64（CUDA、ROCm 可选、CPU）、Linux x64（CUDA、CPU、部分 GGUF 引擎走 Vulkan）、Docker（CPU/CUDA/ROCm 三种镜像）与 Android。引擎层是注册表式编排：默认引擎为 k2-fsa/OmniVoice，模型管理器里还有数十个可选引擎，按需下载、一次只加载一个以控制内存。
+
+<Callout title="口径说明">
+  星数、平台与许可表述来自官方 README 与官方 Docker 镜像页（12 月 6 日核查，仓库当前提交 1ae1dd3）。「646 语言」为官方标称、源自默认引擎 OmniVoice 的语言表；不同引擎的语言覆盖与质量差异很大，本文不把 646 当作每个引擎的承诺。第三方文章给出的星数（21k–82k 不等）与引擎计数（16–20 个）随写作日期漂移，本文只用官方当前口径：「数十个引擎、按需下载」。
+</Callout>
+
+## 第一笔账：免费的是应用，不是默认声音
+
+这是采用前必须算清的一笔账。VoiceStudio 的许可分三层，README 在 Pro 章节写得很直白：
+
+| 层 | 许可 | 商用含义 |
+| --- | --- | --- |
+| 应用代码 | AGPL-3.0（Pro 另售代码商用许可） | AGPL 条件下可商用；不想履行 AGPL 义务的客户活可买 Pro 的代码许可 |
+| 默认引擎 OmniVoice 权重 | CC-BY-NC（非商业） | 免费版与 Pro 都不覆盖权重许可，默认引擎产出不可直接用于商业客户活 |
+| 其他引擎权重 | 逐个不同（MIT、Apache-2.0、CC-BY-NC 等并存） | 必须在模型管理器里逐个核对，切换到许可宽松的引擎再接商单 |
+| 声音与产出 | 声音权利归原主，同意由使用者负责 | 软件不做同意校验，克隆他人声音的法律责任在使用者 |
+
+审计结论一：「开源免费平替 ElevenLabs」的叙事只在应用层成立。默认路径（OmniVoice 权重）是 CC-BY-NC，拿它给客户做配音、有声书或广告，在许可上不合格；Pro 买的是代码商用许可、最多 3 台设备、把任务发到自己其他 GPU 上跑与优先更新（闭源构建、需账号、7 天全额退款），README 明确写了「两种许可都不覆盖模型权重」。正确姿势是：个人与非商业用途用默认引擎；接商单前在模型管理器切换到 MIT/Apache-2.0 许可的引擎，并把每个引擎的权重许可截图存档进项目合规文件。云端版 VoiceStudio Cloud 官方标注为「即将推出、尚未可用」，当前只有早期体验登记，不能写进交付排期。
+
+审计结论二：本地化省的是计量费，付的是硬件与运维。官方 Docker 页给的门槛是 8 GB 内存（推荐 16 GB+）、约 10 GB 磁盘放权重与缓存（20 GB+ 舒适）、可选 GPU（4 GB 显存可跑）；多引擎意味着每个引擎一份权重下载，磁盘按引擎数线性增长。数据不出本机的前提是桌面/Docker 本地部署——官方提供的 Colab 笔记本走远程算力，音频会离开本机，与「全本地」叙事不符，敏感素材不要用那条路径。第三方对比口径下 ElevenLabs 入门档约 $6/月含 30,000 credits（2026 年 10 月第三方文章数据，价格以官网为准）：月产出量小、要商用许可省心的团队，订阅费往往比自维护 GPU 机器便宜；量大或数据不能出域的场景，本地路线的账才成立。
+
+## 第二笔账：646 语言与引擎数的正确读法
+
+| 标称 | 实际口径 |
+| --- | --- |
+| 646 语言 | 默认引擎 OmniVoice 的语言表数字；换引擎即换覆盖面，克隆跨语言质量逐引擎不同 |
+| 数十个引擎 | 注册表编排、按需下载、单引擎驻留；第三方在不同月份数出 16–20 个，目录在持续增删 |
+| 3 秒克隆 | Docker 页称 3 秒片段即可零样本克隆；第三方实测口径为 5–15 秒干净录音效果更稳 |
+| 全平台 | Apple Silicon / Windows x64 / Linux x64 为稳定线；Intel Mac 仅界面+远程后端，Windows on ARM 为实验性（后端 x64 模拟运行） |
+| AMD 支持 | ROCm 为 opt-in，实验性 Windows ROCm 只覆盖部分 RDNA 2 型号（如 RX 6500 XT 被排除），采用前核对官方型号清单 |
+
+选型结论：VoiceStudio 的价值在「编排层」——同一 UI 与同一本地 API 后面挂多个 TTS/ASR 引擎，克隆、配音、听写、有声书共用一套模型管理与队列，适合需要本地化、多引擎对照与批量生产的个人与小团队；只需要单一语种高质量合成、或不想维护本地 GPU 环境的团队，直接用单模型工具或云端订阅更省事。它仍是活跃迭代中的项目（64 个 release、桌面端已从 Tauri 迁移到 Electron），生产部署应钉镜像 tag 并保留上一版回滚。
+
+## 可直接复用的本地部署配置
+
+Docker 本地部署（官方镜像，API key 用环境变量注入、只绑本机回环地址）：
+
+```bash
+export OMNIVOICE_API_KEY="<自设的本地密钥>"
+docker run -d --name omnivoice \
+  -p 127.0.0.1:3900:3900 \
+  -e OMNIVOICE_API_KEY \
+  -e OMNIVOICE_DATA_DIR=/app/omnivoice_data \
+  -v omnivoice-data:/app/omnivoice_data \
+  ghcr.io/debpalash/voicestudio:stable
+# 打开 http://localhost:3900，用上面的 key 登录
+```
+
+macOS 走 Homebrew cask（官方 tap）：
+
+```bash
+brew tap debpalash/tap
+brew trust --cask debpalash/tap/voicestudio
+brew install --cask debpalash/tap/voicestudio
+```
+
+### 避坑清单
+
+- 接商单前先换引擎再开工：默认 OmniVoice 权重 CC-BY-NC，Pro 也不覆盖权重许可；逐个引擎核对权重许可并存档。
+- 克隆只用有授权的声音：软件不校验同意，参考录音的权利与肖像/声音权责任在使用者，客户素材先拿书面授权。
+- 646 语言按引擎验收：目标语种先用该引擎跑一段 5–15 秒参考录音的对照样本，不要按语言表数字直接承诺客户。
+- 数据不出域只对本地部署成立：Colab 笔记本是远程算力，敏感音频不要上传；Docker 部署保持 `127.0.0.1` 绑定与自设 API key，不要裸奔到局域网。
+- 硬件预留按引擎数算：每加一个引擎多一份权重（数百 MB 到数 GB），磁盘按 20 GB+ 起步，AMD 机器先核对 ROCm 型号清单再采购。
