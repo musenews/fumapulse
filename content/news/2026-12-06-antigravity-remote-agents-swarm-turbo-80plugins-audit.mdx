@@ -1,0 +1,100 @@
+---
+title: "Antigravity 远程 Agent 审计账：周末大更新把 /swarm 与定时任务搬上云——但默认 Turbo 不问批准、额度数字仍不公布，19.99 美元的 Pro 账要这样算"
+description: "Google 12 月 5 日发布 Antigravity 周末大更新，负责人 Varun Mohan 称已「抹平本地与远程 Agent 的差距」：远程会话新增交互终端、Git 审查、80+ 插件、内置浏览器、定时自动化与 /swarm 并行团队，12 月 6 日又以 500 万周活为由全员重置 Gemini 额度。本文按官方 Remote Agents 文档逐项对账：九项新增里哪些是真对齐、哪些在 CLI 里仍缺席（/diff、/fork、/rewind、本地 MCP 全部不可用），以及三笔必须算清的账——远程默认 Always proceed (Turbo) 不问批准、/swarm 官方自承「额度消耗远快于单会话」、而 Pro/Ultra 的额度上限至今没有公开数字。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["Antigravity", "Google", "Remote Agents", "swarm", "编码 Agent", "额度"]
+readingTime: "8 分钟"
+sourceUrl: "https://antigravity.google/docs/remote-agents"
+sourceName: "Google Antigravity 官方文档 Remote Agents（antigravity.google，2026-12-06 核查）；发布口径为 Varun Mohan（@_mohansolo）12 月 5 日公开帖与 12 月 6 日 500 万周活重置帖；定价为 Google AI 订阅页口径（Pro 19.99 美元/月，Ultra 99.99/199.99 美元/月）"
+featured: true
+---
+
+## 发生了什么：远程会话从「能跑」变成「能管」
+
+12 月 5 日 01:11 UTC，Antigravity 负责人 Varun Mohan 发布「周末大更新」，原话是已抹平本地 Agent 与远程 Agent 的差距：远程 Agent 现在有了浏览器使用、定时动作、/swarm 等。次日 06:05（北京时间），他又宣布 Antigravity 达到 500 万周活跃用户并全员重置 Gemini 额度——500 万是 Google 自报口径，重置本身已由多个追踪站交叉确认，本站重置雷达已入账。
+
+远程 Agent 的形态本身不是新闻：会话跑在 Google 管理的隔离云环境里，关浏览器、合上笔记本也继续跑，可从网页、App 或 CLI 监控。这一版的增量在于「可管理性」：以前远程会话更像一个黑盒长任务，现在开发者能在同一个沙盒里开终端、看 diff、装依赖、跑定时任务、组并行团队。AlphaSignal 12 月 5 日的汇总将其数成九项新增，与官方文档逐项对应如下。
+
+<Callout title="口径说明">
+  本文功能与限制数字全部来自 Google Antigravity 官方 Remote Agents 文档（12 月 6 日核查）；500 万周活、10 万+ Google 员工每日使用、/swarm 五周内部测试均为 Google 自报口径，非第三方审计。额度「远快于单会话」为 Google 博客与文档的官方警告原文口径；Pro/Ultra 价格为 Google AI 订阅页 2026 年 11 月核查口径，Google 至今未公布任何一档的数值额度上限。
+</Callout>
+
+## 第一笔账：九项新增，逐项对到文档
+
+| 新增项 | 官方文档口径 | 审计注 |
+| --- | --- | --- |
+| 交互终端 | Overview 面板开 shell，可与 `.agents/environment.json` 的后台终端并行操作 | 真对齐：可在沙盒内复现失败命令、看日志 |
+| Git 源代码控制 | Review 面板内看 diff、暂存/丢弃、提交、推送 | 真对齐：代码离开沙盒前有审查路径 |
+| Setup 脚本 | 仓库 `.agents/environment.json` 的 `install` 命令，或项目级 `env-setup.sh`；`/env-setup` 可代写 | 真对齐：每个新会话是全新环境，脚本是可复现性的唯一来源 |
+| 80+ 插件 | Marketplace 一键 OAuth（Firebase、Vercel、Supabase、Cloudflare、Stripe、Notion 等）；OAuth 凭据静态加密 | 数量为发布口径；新插件只对新会话生效 |
+| 托管凭据 | Network secrets 不进入沙盒，代理仅对白名单主机注入（Bearer/自定义头/Basic/cookie/查询参数）；环境变量则直接可读 | 关键区别：API 密钥必须走 Network secrets，走环境变量等于明文进沙盒 |
+| 内置浏览器 | 云内浏览器 Agent 可开页、操作应用、看控制台与网络活动；桌面网页可直播观看 | 真对齐本地浏览器能力 |
+| 自定义技能 | 个人技能文件夹经 Customizations > Skills 上传（单技能 ≤2 MiB、≤100 文件），跨远程会话可用 | 本地已装技能不自动迁移，须逐个上传 |
+| 定时自动化 | `/automation` 配置周期提示词，本机关机也跑 | 与 /swarm 叠加时是额度风险放大器（见第三笔账） |
+| /swarm | 共享消息板上的并行团队，各工人在隔离工作区，验证者跑测试挑战 diff | 11 月 10 日预览功能，本次是「搬进远程」，非首发 |
+
+资源上限同样写在文档里：上传文件单文件 ≤8 MiB、每项目 ≤50 文件且 ≤100 MiB、账户总计 ≤2 GiB；同一项目内私有仓库必须同属一个 GitHub 用户或组织，多组织私有仓要拆项目。Google 自报其内部每天有 10 万+ 员工使用 Antigravity 与 Gemini 4，/swarm 的设计来自五周内部测试（多包迁移、跨子系统根因调查）——这是厂商口径的测试基数，不是公开基准。
+
+审计结论一：九项里终端、Git、setup 脚本、浏览器四项是真正的本地对齐；插件与技能是「市场对齐、存量不对齐」——本地装好的 MCP 服务器、插件、技能一律不进云（见第二笔账），迁移成本按存量逐项计。
+
+## 第二笔账：「抹平差距」在 CLI 里还剩一张缺席清单
+
+官方文档的 Current limitations 一节与发布口径形成对照：远程会话没有 Auto 权限预设；CLI 的 `--remote-agent` 会话里以下功能全部不可用——print 模式与 `--conversation-path`、`GEMINI_API_KEY` 认证（必须 Google 账号登录）、代码搜索 `/codesearch`、`/diff`、`/fork`、`/rewind`、`/btw`、语音听写与语音模式、`!` 本地 shell、以及本地安装的 MCP 服务器/插件/技能。源代码控制 UI、交互终端标签、预览与浏览器直播在 CLI 里也不显示。
+
+| 能力 | 本地会话 | 远程会话（文档口径） |
+| --- | --- | --- |
+| 终端 / Git 审查 / 浏览器直播 | 有 | App 与桌面网页有，CLI 无 UI |
+| /diff /fork /rewind | 有 | 无 |
+| 代码搜索 | 有 | 无 |
+| 本地 MCP / 插件 / 技能 | 有 | 无（仓库 `.agents/skills` 与上传技能有） |
+| Auto 权限预设 | 有 | 无 |
+| 未提交的本地检出、本地工具链 | 有 | 无（须用 Remote Control 驱动自己的机器） |
+
+准入同样有门槛：远程 Agent 仅限 Google AI Pro 与 Ultra 的个人账号，免费档、AI Plus、Workspace 与 Cloud 商业账号不可用，且为渐进推出——同一档位用户拿到功能的时间不同。CLI 最低版本门槛在第三方汇总中为 1.4.12，官方文档另注 1.5.4+ 会自动提示账号权限刷新（旧版本登录后需登出重登）。
+
+审计结论二：「抹平差距」对 App 与网页用户基本成立，对 CLI 重度用户不成立：缺的恰是回滚与分叉这类「出错时」的工具，而远程长任务恰恰最需要它们。CLI 用户把远程会话当作「长跑执行器」可以，当作本地会话的等价替代不行。
+
+## 第三笔账：Turbo 默认 + /swarm + 定时任务，额度账没有公开数字
+
+这是本次更新最需要算清的一笔，三条事实叠加：
+
+其一，权限默认值。远程会话默认权限预设是 Always proceed (Turbo)：沙盒内命令不问批准直接执行。文档提供 Default（敏感操作先问）与 Request review（每条命令都问）两档，但默认是 Turbo，且远程权限与本机权限分开设置——在本机调好的谨慎档位不会自动带进云。
+
+其二，/swarm 的官方警告。Google 博客与文档明确写道：swarm 的额度消耗远快于单会话，因为每个工人都是独立 Agent；成员额度耗尽时暂停而非重试；空闲 Agent 在消息板上零 token 等待。也就是说，成本随工人数线性放大，而官方没有给出任何倍数数字。Orchestrator（Carbon 规划、Hydrogen 执行的任务内切换）在 Terminal-Bench 4.0 上「快 19%、省 24% 额度」是 Google 自报的厂商基准（11 月 30 日帖），口径是单模型 Carbon 基线，不能用来推算 swarm 的账单。
+
+其三，价格与上限的错位。Pro 为 19.99 美元/月，Ultra 为 99.99 美元（5 倍 Pro 额度）与 199.99 美元（20 倍）两档；付费档每 5 小时刷新直至周上限。但 Google 至今未公布任何一档的数值上限，官方只说额度「与 Agent 实际完成的工作量相关」；超额可购 AI credits，且有 Never/Always 的超额开关——开关在 Always 时，无人值守的定时 swarm 会在额度耗尽后继续花钱，而不是停下等你。
+
+| 风险组合 | 触发方式 | 实际后果 |
+| --- | --- | --- |
+| Turbo 默认 + 80+ 插件 OAuth | 远程会话连了 Stripe/GitHub 等插件后无人值守运行 | Agent 可执行凭据权限内的一切动作，无逐条批准 |
+| /swarm + 定时自动化 | 每晚自动组队跑迁移/维护 | 额度按工人数放大消耗，周上限可能在周中耗尽 |
+| 超额开关 Always + 上述两者 | 额度耗尽后自动购 credits 继续 | 账单在无人值守时增长，上限只剩支付方式本身 |
+| 环境变量放密钥 | 把 API key 存为 env var 而非 Network secret | 沙盒内任何代码可读明文，隔离只剩主机白名单这一层（且这一层也不存在） |
+
+审计结论三：这套组合的正确用法是「先设防、再放手」——远程权限改 Default、超额开关保持 Never、密钥只走 Network secrets、定时任务先单 Agent 跑一周测出真实消耗再考虑 swarm。500 万周活带来的全员重置（12 月 6 日 06:05 北京时间）恰好给了所有人一次免费实测窗口：重置后 5 小时刷新周期内跑一次代表性 swarm，看额度面板掉多少，再决定要不要把它放进定时任务。
+
+## 可直接复用的远程会话安全配置
+
+```json
+// .agents/environment.json —— 仓库级 setup：装依赖 + 起后台 dev server
+{
+  "install": "npm ci && npm run build --if-present",
+  "terminals": [
+    { "name": "dev", "command": "npm run dev -- --host 0.0.0.0 --port 3000" }
+  ]
+}
+```
+
+```bash
+# 远程会话放手前检查单（每项都在官方文档中有对应设置）
+# 1. 权限：Settings > Permissions > Remote 改为 Default（不要用默认 Turbo）
+# 2. 密钥：Settings > Environment 用 Network secrets + 主机白名单，禁止 env var 放 key
+# 3. 超额：AI Credit Overages 保持 Never，先测真实消耗再决定
+# 4. 技能：本地技能逐个经 Customizations > Skills 上传（单技能 ≤2 MiB / ≤100 文件）
+# 5. 入口：agy update && agy --remote-agent（CLI 无 /diff /fork /rewind，重要任务先在 App 侧留审查路径）
+```
+
+## 结论
+
+周末大更新的真实增量是「远程会话变得可管理」：终端、Git 审查、setup 脚本与浏览器直播让云端长任务第一次有了本地级的检查点，/swarm 与定时自动化则把并行团队从「盯着跑」推进到「睡着跑」。代价同样具体：CLI 缺席清单未清、准入锁在 Pro/Ultra 个人账号、默认 Turbo 不问批准、而额度上限没有公开数字——19.99 美元的 Pro 档能跑多少 swarm，官方不说，只能靠 12 月 6 日这次全员重置后的实测来回答。先设防、再放手，是这笔账唯一负责任的算法。
