@@ -1,0 +1,85 @@
+---
+title: "Deno 卖身账：Cloudflare 约 $26.5M 现金买下 12 人团队，买的不是运行时是 celld——Deploy 2027 年 4 月关停，运行时只剩一年维护期"
+description: "10 月 9 日 Ryan Dahl 宣布整个 Deno 团队加入 Cloudflare，Cloudflare 11 月 5 日提交的 10-Q 给出了价格：约 2,650 万美元现金，几乎等于 Deno 两轮融资总额 2,590 万。本文按官方公告、SEC 文件与仓库提交数据对账三件事：Cloudflare 到底买了什么、三个截止日期各自意味着什么、以及 Agent 开发者为什么该关心 Durable Objects 的自托管路线。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["Deno", "Cloudflare", "Workers", "Durable Objects", "celld", "Agent 运行时", "收购"]
+readingTime: "7 分钟"
+sourceUrl: "https://deno.com/blog/cloudflare"
+sourceName: "Deno 官方公告《Deno is joining Cloudflare》（Ryan Dahl，2026-10-09）；收购价格引 Cloudflare 2026-11-05 提交 SEC 的 Form 10-Q；提交量数据引 Vela Partners 对 denoland/deno 的仓库统计（2026-11-27 采集）"
+featured: true
+---
+
+10 月 9 日，Node.js 之父 Ryan Dahl 在 Deno 官网发了一句话的公告：**整个 Deno 团队加入 Cloudflare**。这条消息 12 月 5 日又在 Hacker News 被重新翻出来讨论（「Deno 3 号员工写讣告」），因为时钟已经走掉两个月。本文把官方公告、Cloudflare 的 SEC 文件和仓库的真实提交数据放在一起对账：这笔交易买的是什么、三个截止日期分别卡住谁、以及它和 AI Agent 基础设施有什么关系。
+
+<Callout type="info" title="核心结论速览">
+Cloudflare 买的不是 Deno 运行时，而是 Deno 8 月 5 日发布的 **celld**——一个可自托管的 Workers/Durable Objects 编程模型实现。价格约 **$26.5M 现金**（10-Q 口径），与 Deno 两轮融资总额 $25.9M 几乎持平，团队现为 12 人。三个日期要分开记：**Deno Deploy 2027 年 4 月关停**（付费用户有迁移支持，免费用户没有）；**运行时维护到 2027 年 10 月**（每月仅修复与安全更新，新功能 PR 直接关闭不合并）；JSR 与 rusty_v8 继续。对 Agent 开发者，真正的信号是 Dahl 把 Durable Objects 明确定位为「agent harness」的底座——便宜的无服务器执行 + 持久状态 + WebSocket，并计划让它可自托管。
+</Callout>
+
+## 第一笔账：$26.5M 买到了什么
+
+公告当天双方都没谈价格。价格出现在 Cloudflare 11 月 5 日提交 SEC 的季度报告里：**2026 年 10 月 8 日以约 2,650 万美元现金收购 Deno Land Inc.**，收购会计处理「仍在进行中」，未披露分配方式。对照 Deno 的融资史：
+
+| 日期 | 事件 | 金额 | 领投 |
+| --- | --- | --- | --- |
+| 2021-03-29 | 种子轮（公司宣布） | $4.9M | 无领投（Shasta、Mozilla 等） |
+| 2022-06-21 | A 轮 | $21M | Sequoia |
+| 2026-10-08 | 被 Cloudflare 收购 | 约 $26.5M 现金 | — |
+
+两轮共融资 $25.9M，收购价 $26.5M——**账面略高于全部融资金额**，但这不等于投资人回本：10-Q 没有披露这笔钱在股东、员工与期权之间的分配，估值从未公开。团队规模也值得写清楚：公司页面现列 12 人。The Register 把这笔交易称为「为 Dahl 和他的 12 位同事的 acquihire（人才收购）」；收购前仓库约 10.8 万 stars（收购日前存续星数 108,119）。
+
+Cloudflare 首席工程师 Kenton Varda 在联合博文中说得异常直白：celld 是「Workers 与 Durable Objects 的实现，设计目标是与我们自己的完全兼容，同时专注于可自托管与可扩展。这正是我们一直想做而没做的，而 Deno Land 替我们做了」。背景是：Cloudflare 开源的 workerd 运行时里 Durable Objects 只有一个本地测试用的单实例实现，撑不起生产级自托管；而大客户（如 Shopify）当年要求有「逃生舱」才肯用 Workers。**所以这笔交易的标的排序是：celld 的自托管能力 > 12 人团队 > Deno 运行时本身。**
+
+## 第二笔账：三个截止日期，卡住三类人
+
+Dahl 的公告给了四项具体承诺，拆开看是三个不同的时钟：
+
+| 组件 | 承诺 | 截止 | 对谁是硬约束 |
+| --- | --- | --- | --- |
+| Deno Deploy（托管） | 继续运行六个月后关停；**仅付费用户**有迁移到 Workers 的支持 | 2027 年 4 月 | 所有 Deploy 应用；免费层（每月 100 万请求、20 GiB 流量、10 个应用）无迁移支持 |
+| Deno 运行时 | 每月修复与安全更新，**无新功能**；功能 PR 关闭不合并（2.9.x LTS） | 2027 年 10 月后官方停止开发 | 自托管 Deno 服务；代码 MIT 许可可 fork |
+| JSR 注册表 | 继续运行，基础设施迁往 Cloudflare | 无关停日期 | JSR 包使用者 |
+| rusty_v8 | 继续支持，并推进整合进 workerd | 无 | 嵌入 V8 的 Rust 项目 |
+
+两个细节容易被忽略。其一，**运行时在公告前已经减速**：仓库月提交量从 2026 年 6 月的 496 次降到 7 月 278、8 月 144、9 月 34；收购前 50 天合并 99 个 PR，收购后 50 天只合并 21 个。2.9.8（10 月 21 日）之后到 11 月底没有新版本——「一年维护期」是真实承诺，但节奏已经是维护节奏。其二，**接棒者尚不存在**：10 月 14 日社区提出把运行时移交 OpenJS Foundation 这类基金会，Cloudflare 的 James Snell（同时是 Node.js TSC 成员）回复「有可能，有流程」；10 月 21 日维护者 Iwańczuk 说「正在推进基金会事宜，暂无消息」。RedMonk 10 月 27 日记录了两个社区 fork（Ende 已发首版，Dodo 未发）。在基金会或 fork 真正接棒之前，2027 年 10 月之后的安全补丁没有着落——这是自托管 Deno 的团队现在就该写入风险登记册的一条。
+
+Dahl 在 Hacker News 线程里回答「谁决定放弃运行时」时说这是「共同决定，我同意」：Deno 被 Node 兼容性的引力捕获，「为什么要重写一个 Node？它好好的。边际的性能、体验或安全收益不够。」这句话解释了 Deno 2 把「兼容 Node 与 npm」列为第一卖点之后的产品逻辑终点：**当你的差异化是兼容竞品，竞品本身就是你的上限。**
+
+## 第三笔账：为什么 Agent 开发者该关心
+
+公告里与 AI 直接相关的一段常被略过，原文是：Durable Objects 把「便宜的无服务器执行、持久状态、WebSocket 与高级 JavaScript 接口」组合在一起，**特别适合 agent harness（智能体运行框架）**，这正是 celld 聚焦 Durable Objects 的原因；Dahl 还公开留了邮箱，邀请「在自有基础设施上大规模运行 Agent 的团队」联系他。
+
+把这条放进 2026 年的 Agent 基础设施版图看，逻辑是连贯的：
+
+| Agent 运行需求 | Durable Objects 模型 | 传统容器路线 |
+| --- | --- | --- |
+| 每会话独立状态 | 一个对象 = 一份持久状态，按 ID 路由 | 自建会话存储与一致性 |
+| 长连接与流式输出 | 原生 WebSocket，可休眠唤醒 | 长连接网关自运维 |
+| 闲置成本 | 无请求不计费（模型层面） | 实例常驻成本 |
+| 自托管逃生舱 | celld/workerd 合并后一等公民（承诺中） | 天然可自托管 |
+
+需要标注口径：上表是编程模型的特性对照，不是价格对照——Cloudflare 没有在公告中给出自托管版的任何定价或时间表，Varda 只说「未来几个月公布更多细节」。把「可自托管」写进选型表时，状态应标为**承诺中、未交付**；今天能实际自托管的是 celld 本体（8 月 5 日首发，HN 286 分），它与 workerd 的合并由 Dahl 与 Belder 牵头，尚无里程碑日期。
+
+## 可直接复用的迁移清单（Deploy 用户）
+
+```bash
+# 1. 盘点：列出所有 Deploy 项目与环境变量（关停前完成）
+deno deploy --help 2>/dev/null || echo "改用控制台导出项目清单"
+
+# 2. 识别硬迁移项：Deno KV / KV Queues / Deno.cron 在 Workers 侧
+#    分别对应 KV / Queues / Cron Triggers，但 API 不兼容，需改代码
+grep -rn "Deno.openKv\|Deno.cron\|kv.enqueue" ./src || echo "无 KV/cron 依赖，迁移面较小"
+
+# 3. 运行时依赖检查：npm: 与 node: 兼容层在 Workers 上不存在
+grep -rn "from \"npm:\|from \"node:" ./src | head -20
+```
+
+迁移的难点不在代码而在数据：Deno KV、KV 队列与 `Deno.cron` 没有一键等价物，公告只承诺给付费用户「迁移支持」，没有发布迁移工具。免费层用户还有四个月窗口，顺序应是先盘点数据、再选目的地、最后迁代码——反过来做会在 4 月撞上数据导出问题。
+
+<Callout type="warn" title="口径与风险">
+本文价格（$26.5M）来自 Cloudflare 10-Q 的「约」数，分配方式未披露，不要写成「投资人回本」。提交量与 PR 数据来自第三方对公开仓库的统计（2026-11-27 采集），口径为非合并提交、排除机器人。基金会接棒与 celld/workerd 合并均无官方日期，文中已标为未交付承诺。Deploy 关停「2027 年 4 月」由公告的「六个月」与 Deno 定价页/文档的月份表述共同确定，具体日未公布。
+</Callout>
+
+## 一句话带走
+
+Cloudflare 用约等于 Deno 全部融资额的现金，买走了「让 Workers 模型可自托管」这块拼图和 12 个做这件事的人；Deno 运行时则进入有明确终点的维护期。对今天的选型：Deploy 应用按 2027 年 4 月倒排迁移，运行时自托管按 2027 年 10 月后无官方补丁做预案，而 Agent 底座选型里，Durable Objects 的自托管路线值得跟踪——但在合并交付前，它只是一个承诺。
