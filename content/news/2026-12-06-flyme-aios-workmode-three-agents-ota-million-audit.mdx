@@ -1,0 +1,86 @@
+---
+title: "Flyme AIOS 审计账：一个系统入口塞进三大 Agent——工作模式、百万台 OTA 与「交付作品」的证据缺口"
+description: "亿咖通旗下 Flyme AIOS 宣布 OTA 升级：Flyme AI 助手新增「工作模式」，在同一系统级入口内接入腾讯云 WorkBuddy、阿里千问办公与百度搭子三大第三方 Agent，用户提交材料与目标即可生成文档、报告、演示文稿乃至交互式网页。本文按亿咖通 PR Newswire 官方新闻稿与中文发布逐项对账：三大 Agent 各自多给了什么、百万台月活的口径、远程操控电脑的授权边界，以及价格、数据流向与质量基准三项未公布的账。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["Flyme AIOS", "亿咖通", "WorkBuddy", "千问办公", "百度搭子", "AI Agent", "OTA"]
+readingTime: "8 分钟"
+sourceUrl: "https://www.tradingview.com/news/prnewswire:39983119fcdcc:0-flyme-aios-integrates-three-leading-ai-agents-into-flyme-ai-assistant-in-major-over-the-air-update/"
+sourceName: "亿咖通 ECARX 官方新闻稿（PR Newswire，2026-12-03）"
+featured: true
+---
+
+## 发生了什么：手机系统开始当 Agent 的「应用商店」
+
+亿咖通（ECARX，纳斯达克：ECX）于 12 月 3 日在伦敦通过 PR Newswire 发布官方新闻稿：Flyme AIOS 将进行重大 OTA 升级，把腾讯云 WorkBuddy、阿里千问办公（QwenWork）、百度搭子（DuMate）三大第三方 AI Agent 集成进 Flyme AI 助手，OTA 计划 2026 年 12 月初起在中国 rollout。中文发布于 12 月 4 日在珠海发出，称新版本已陆续开启推送，本次更新涉及设备的月活跃规模超百万台；IT之家同日附出 AI 助手 v13.2.0 更新日志，Flyme 12.7 用户可经「AI 助手 App > 设置 > 检查更新」或系统应用更新获取。
+
+架构分工写得很清楚：Flyme AI 助手本体是端侧的原生 Agent，处理语音/文字的日常轻量需求（信息查询、手机状态操控等）；切到「工作模式」后，复杂多步任务交给云端三大 Agent——用户提交材料、描述目标与交付要求，Agent 拆解任务，调用联网检索、文档解析、表格数据分析，交付可直接使用或继续编辑的文档、报告、演示文稿甚至交互式网页。官方定位是把移动 AI 从「获得答案」推进到「交付作品」。
+
+<Callout type="warn" title="先分清：「首个同时接入三大 Agent」是厂商口径，百万台也是厂商口径">
+中文发布称 Flyme AIOS「率先成为在系统级移动办公模式中同时接入三大头部第三方 AI Agent 的操作系统」，并给出「涉及设备月活跃规模超百万台」——两者均来自亿咖通自己的发布材料，未经第三方统计验证。本文把接入事实与功能分工当作可核查机制，把「首个」与「百万台」当作厂商口径的量级信号；官方稿未公布机型清单、推送批次日期、三大 Agent 的价格与额度规则。
+</Callout>
+
+## 对账一：三大 Agent 分工账——不是三选一的同质货
+
+官方材料给三大 Agent 的差异化能力各写了一句，审计价值就在这三句里：
+
+| Agent | 官方给出的差异化能力 | 审计含义 |
+| --- | --- | --- |
+| 腾讯云 WorkBuddy | 支持远程操控已授权连接的本地电脑，用移动终端操作电脑端助理处理本地任务 | 唯一触及本地文件系统的能力，授权范围与撤销路径是安全审计重点 |
+| 阿里千问办公 | 将资料与分析转化为完整办公成果，支持一键生成并公开发布可交互网页 | 「公开发布」意味着产物有对外可见面，发布前审查与默认可见范围需核对 |
+| 百度搭子 | 连接百度全系生态，包括百度搜索、秒哒、文心快码 | 生态绑定最深，检索与代码能力来自百度自有栈，跨生态数据流向要看其条款 |
+
+系统侧的增量也不止工作模式。v13.2.0 更新日志（IT之家转引）还包括：录音转写（多角色声音识别、多人语音转文本与谈话摘要）、以网页形式分享对话内容、完善手机状态控制（关机/重启、亮度、音量）、通知播报可指定蓝牙设备、车钥匙控制能力说明、全局语音气泡 UI 更新。11 月的 OTA 已先行铺了技能市场、130 多项原生手机能力与个性化记忆（官方稿口径）——工作模式是叠在这层系统能力之上的云端扩展。
+
+## 对账二：入口账——系统级入口改变了什么，没改变什么
+
+Flyme 的打法是「开放入口」：系统提供统一界面与原生交互，专业能力由第三方 Agent 提供，生态伙伴获得一个新分发渠道，官方称后续将扩展到更多专业 Agent 与场景，并探索智能硬件与车载座舱部署。背景上，亿咖通已于 2026 年 9 月 30 日完成对 Flyme 软件业务的全资收购（经湖北启光科技，Flyme AIOS 与 Flyme Auto 全部 IP 归亿咖通）；亿咖通自称技术已部署于全球超 1,200 万辆汽车、合作 18 家车企 28 个品牌——车载是这套入口叙事的长期落点，手机 OTA 是当下的验证场。
+
+入口统一解决的是切换成本：材料不必在多个 App 间搬运。但三笔账官方稿没有算：
+
+1. **数据流向账**：工作模式下提交的材料、文档与表格被送往所选第三方 Agent 处理，官方稿未说明数据在 Flyme 与各 Agent 之间的传输、留存与训练使用条款，用户选 Agent 时等于同时选了一套数据政策。
+2. **价格与额度账**：三大 Agent 在 Flyme 入口内的计费方式（免费额度、订阅、按量）未公布，「交付作品」的单位成本无法测算。
+3. **质量账**：没有任务完成率、文档质量或时延的任何基准数据；「复杂任务」目前是能力清单，不是实测结论。
+
+## 对账三：远程操控账——最强能力也是最大授权面
+
+WorkBuddy 的远程操控本地电脑是三项差异化能力里唯一能动本地文件的：用户完成设备授权连接后，可通过移动终端远程操作电脑端助理处理本地任务。官方稿只写了「device connection and authorisation」这一层。按 Agent 部署的通行审计标准，这里至少要核四件事：授权是按设备、按目录还是按任务粒度；远程会话是否有本地可见的活动指示与一键断开；电脑端助理能执行的动作集（读文件、写文件、运行程序）边界；以及授权撤销后已同步数据的去向。这些在官方稿中均未展开——不是说做得不好，而是证据还没给。
+
+## 可直接复用的 Agent 路由纪律：入口统一，授权分级
+
+在官方细则明朗前，企业与重度用户可以先按下面的分级把系统级 Agent 入口用起来：
+
+```yaml
+# 系统级 Agent 入口的路由与授权分级示例
+agent_routing:
+  default_mode: native_assistant        # 轻量查询/设备操控留在端侧原生助手
+  work_mode:
+    - task_type: [spreadsheet_analysis, report_draft]
+      agent: qwen_work                  # 文档/表格交付类
+      data_class_max: internal          # 内部资料可进, 客户数据需脱敏
+    - task_type: [web_research, code_assist]
+      agent: baidu_dumate               # 检索与代码生态类
+      data_class_max: public
+    - task_type: [local_file_task]
+      agent: workbuddy_remote_pc        # 唯一可触本地文件系统
+      requires:
+        device_authorization: per_device
+        directory_allowlist: ["~/work/shared"]   # 白名单目录外只读或拒绝
+        session_indicator: visible_on_pc         # 远程会话必须本地可见
+        revoke_path: one_tap_disconnect
+  publish_gate:
+    interactive_webpage: human_review_before_public   # 公开发布前人工过目
+  audit_log: [agent_selected, materials_sent, deliverable_id, authorization_scope]
+```
+
+再补一条数据纪律：同一任务换 Agent 等于换数据处理方，材料分级要在选择 Agent 之前完成，而不是交付之后补记。
+
+## 注脚：还没给的东西
+
+1. **机型与批次未公布**：官方稿只说 12 月初起在中国 rollout、中文稿说已陆续推送；具体机型、批次日期与 Flyme 版本覆盖面（已知 12.7 可更新）没有完整清单。
+2. **价格与额度缺席**：三大 Agent 在系统入口内的收费与免费额度未公布，无法与各自独立 App 的价格对照。
+3. **数据条款未随稿发布**：材料送往第三方 Agent 的留存、训练使用与跨境处理条款不在官方稿内，需以各 Agent 的服务条款为准。
+4. **「首个」与「百万台」待第三方验证**：均为厂商口径；后续若有第三方统计或车载座舱的实际部署公告，这两个数字的证据等级会升级。
+5. **证据更新点**：OTA 实际覆盖机型与三大 Agent 的系统内定价公布之时，是这笔入口账从「能力清单」变成「可测算产品」的时点。
+
+来源：亿咖通 ECARX 官方新闻稿《Flyme AIOS Integrates Three Leading AI Agents into Flyme AI Assistant in Major Over the Air Update》（PR Newswire，2026-12-03，本文 sourceUrl）；中文发布（2026-12-04，珠海）与 IT之家 v13.2.0 更新日志转引用于版本与功能细节交叉核对。文中「首个」「超百万台」等数字已标注为厂商口径。

@@ -24,7 +24,7 @@ export interface ResetTrack {
   events: ResetEvent[];
 }
 
-export const RESET_LAST_CHECKED = '2026-12-06T07:00:00+08:00';
+export const RESET_LAST_CHECKED = '2026-12-06T08:30:00+08:00';
 
 export const RESET_TRACKS: ResetTrack[] = [
   {
@@ -54,7 +54,7 @@ export const RESET_TRACKS: ResetTrack[] = [
   {
     id: 'antigravity',
     name: 'Gemini · Antigravity',
-    lastReset: '2026-12-01T14:19:00+08:00',
+    lastReset: '2026-12-06T06:05:00+08:00',
     paceDays: 3.4,
     paceNote: '近 5 次间隔中位 3.4 天（全时中位约 7 天）',
     sourceName: 'Antigravity Reset 追踪站（源自 @_mohansolo 公开帖）',
@@ -68,6 +68,7 @@ export const RESET_TRACKS: ResetTrack[] = [
       { date: '2026-11-24', note: '跨层级模型升级时重置' },
       { date: '2026-11-26', note: '感恩节全体重置' },
       { date: '2026-12-01', note: '全体重置（3.8 Flash / Argon 下线）' },
+      { date: '2026-12-06', note: '全体重置（500 万周活）' },
     ],
   },
 ];
