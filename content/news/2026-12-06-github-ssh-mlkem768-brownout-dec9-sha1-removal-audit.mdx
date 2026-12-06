@@ -1,0 +1,87 @@
+---
+title: "GitHub SSH 后量子审计账：12 月 9 日第二次 brownout 只打两类旧算法、ML-KEM 混合交换已上线——但认证侧还没有 PQC，Ed25519 别被社区指南吓着换"
+description: "GitHub 官方时间表：2026 年 12 月 9 日对 ssh-rsa（SHA-1 签名）与 diffie-hellman-group-exchange-sha256 做第二次 brownout，2027 年 1 月 13 日正式移除；后量子混合密钥交换 mlkem768x25519-sha256 已于 10 月 14 日启用。本文对账：brownout 到底打谁、密钥交换与认证两条线的 PQC 进度差、以及社区指南建议换掉 Ed25519 与 GitHub 官方口径之间的分歧，附今晚就能跑的检查与配置。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["GitHub", "SSH", "后量子密码", "ML-KEM", "OpenSSH", "开发者安全"]
+readingTime: "6 分钟"
+sourceUrl: "https://github.blog/changelog/2026-09-22-security-improvements-for-ssh/"
+sourceName: "GitHub Changelog 2026-09-22；检查命令与验证脚本形态引 Bauer 2026-12-04 社区指南"
+featured: false
+---
+
+## 发生了什么：三天后第二次 brownout，旧算法进入倒计时
+
+GitHub 在 2026 年 9 月 22 日的 Changelog 中公布了 SSH 安全改进的完整时间表，本周进入关键节点：
+
+- **2026 年 10 月 14 日（已生效）**：新上传的 RSA 密钥必须至少 3072 位（签名与认证均适用）；后量子混合密钥交换 `mlkem768x25519-sha256` 在 github.com 与 GitHub Enterprise Cloud with Data Residency（美国区除外）启用。
+- **2026 年 11 月 4 日（已过）**：对 `ssh-rsa` 签名类型（RSA + SHA-1）与 `diffie-hellman-group-exchange-sha256` 密钥交换的第一次 brownout（临时停用演练）。
+- **2026 年 12 月 9 日（本周三）**：第二次 brownout，对象同上。
+- **2027 年 1 月 13 日**：正式移除这两类算法。
+
+<Callout title="口径说明">
+  时间表、算法范围与版本要求为 GitHub 官方口径。社区指南（Bauer 2026-12-04）在此基础上建议进一步换掉 Ed25519 认证密钥——那是作者的个人前瞻判断，不是 GitHub 的要求；GitHub 官方原文称其支持的 Ed25519 与 ECDSA 密钥「强、安全，且将无限期继续可用」。本文把两条口径分开写，不混为一谈。
+</Callout>
+
+## 第一笔账：brownout 只打两类人，HTTPS 用户完全不受影响
+
+先划清影响面。GitHub 官方明确：受影响的只有用 SSH 协议连 Git 的用户（以及 GitHub Enterprise Server 上的未认证 Git 协议用户）；远程地址以 `https://` 开头的，什么都不用做。
+
+被打的两个对象也要分清，这是最容易误读的地方：
+
+| 对象 | 是什么 | 12 月 9 日会怎样 | 你该做什么 |
+| --- | --- | --- | --- |
+| `ssh-rsa` 签名类型 | RSA 密钥用 SHA-1 签名（不是「RSA 密钥本身」） | brownout 期间被拒 | 确认客户端用 `rsa-sha2-256/512` 签名即可，无需换密钥 |
+| `diffie-hellman-group-exchange-sha256` | 老式 DH 密钥交换 | brownout 期间被拒 | 升级到支持强密钥交换的客户端版本 |
+| Ed25519 / ECDSA 密钥 | 现代认证密钥 | 不受影响 | 官方口径：继续可用，无需动作 |
+| HTTPS 远程 | 不走 SSH | 不受影响 | 无 |
+
+官方特别提醒了命名陷阱：密钥类型 `ssh-rsa`（泛指一切 RSA 密钥）与签名类型 `ssh-rsa`（特指 SHA-1 签名）同名不同义。所有 RSA 密钥都能做 SHA-2 签名，只要 SSH 程序支持并默认选用，同一把旧 RSA 密钥就能继续用——brownout 打的是老客户端的签名选择，不是你的密钥文件。
+
+## 第二笔账：密钥交换已进 PQC，认证侧还停在经典算法
+
+SSH 有两条独立的安全线，本次进度完全不同：
+
+| 维度 | 密钥交换（保密性） | 认证（身份签名） |
+| --- | --- | --- |
+| 现状 | `mlkem768x25519-sha256` 混合 PQC 已上线 | 无 PQC 选项 |
+| 机制 | ML-KEM-768 + X25519 混合，任一不破则会话保密 | Ed25519 / ECDSA / RSA-SHA2 |
+| 客户端行为 | 配置优先时自动选用，老客户端自动回退 | 不变 |
+| 例外 | Data Residency 美国区未启用 ML-KEM | 新 RSA 密钥 ≥3072 位（10 月 14 日起） |
+
+这意味着「后量子迁移」在 GitHub SSH 上只完成了一半：会话内容有了抗量子保密层，但「你是谁」的签名仍是经典算法。社区指南把这一点列为第二脆弱面，并建议把认证密钥换成 ECDSA P-384 或 RSA-3072——理由是前瞻性的（为未来认证侧 PQC 铺路、降低单一算法暴露）。审计口径要说清：GitHub 官方对新密钥的推荐仍是 Ed25519 优先，并明言其将无限期可用；换不换 P-384 是个人风险偏好，不是合规动作。今晚真正有时限的只有 brownout 那两类旧算法。
+
+## 今晚就能跑的检查与配置
+
+两条命令先定性你在哪一类（社区指南的检查形态，输出判读为本文整理）：
+
+```bash
+# 1) 密钥交换检查：输出应含 mlkem 或 sntrup，否则你的客户端没在用 PQC 混合交换
+ssh -v -o ControlPath=none -T git@github.com 2>&1 | grep "kex: algorithm"
+
+# 2) 认证检查：看服务端接受的密钥类型；RSA 须确认客户端以 SHA-2 签名
+ssh -v -o ControlPath=none -T git@github.com 2>&1 | grep "Server accepts key"
+```
+
+若密钥交换没命中 PQC，多数情况是客户端版本或系统级 crypto 策略在压默认顺序。在 `~/.ssh/config` 里为 github.com 显式指定优先顺序即可（老客户端不支持 ML-KEM 时会自动回退，不会断连）：
+
+```ini
+Host github.com
+    KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
+```
+
+版本底线（GitHub 官方表，满足即可稳健支持 RSA-SHA2 与强密钥交换）：OpenSSH 7.2p1、Go SSH 0.16.0、libssh2 1.11.0、PuTTY 0.82。低于底线又无法升级的，官方给的出路是改用 Ed25519 或 ECDSA 密钥。
+
+改完用一键验证收口（判读逻辑：kex 命中 mlkem/sntrup 且认证密钥达标才 PASS；Ed25519 用户按官方口径可把 auth 条件视为通过，脚本中 P-384/RSA-3072 的门槛来自社区指南的前瞻口径）：
+
+```bash
+ssh -v -o ControlPath=none -T git@github.com 2>&1 | grep -E "kex: algorithm|Server accepts key"
+# 期望：kex: algorithm: mlkem768x25519-sha256
+# 认证行出现 Ed25519/ECDSA/RSA-SHA2 均可；若仍出现 ssh-rsa(SHA-1) 或 DH group-exchange，12 月 9 日会断
+```
+
+注意两个边界：一是 Data Residency 美国区尚未启用 ML-KEM，该区用户 kex 查不到 mlkem 是官方状态、不是故障；二是 brownout 只在 12 月 9 日当天临时停用，真正的移除在 2027 年 1 月 13 日——12 月 9 日连不上的人，1 月 13 日后将永久连不上。
+
+## 结论：有时限的动作只有一个，其余是选择题
+
+审计结论分三层：第一，12 月 9 日的 brownout 只打 SHA-1 签名与老 DH 交换两类存量，绝大多数现代客户端（OpenSSH 7.2p1 以上）零动作自动过关，HTTPS 用户完全无关。第二，PQC 在 GitHub SSH 上只落地了密钥交换一半，认证侧尚无后量子选项，任何「已完成全量 PQC 迁移」的说法都不成立。第三，换不换 Ed25519 是社区前瞻与官方口径的分歧项——官方说无限期可用，社区指南建议提前换 P-384；本文的建议是先把 brownout 检查跑完，认证密钥的迁移等 GitHub 给出 PQC 认证路线再做不迟。下一步看 2027 年 1 月 13 日移除后，GitHub 是否公布认证侧的 PQC 时间表。
