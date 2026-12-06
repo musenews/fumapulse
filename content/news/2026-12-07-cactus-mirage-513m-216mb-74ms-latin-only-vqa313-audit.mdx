@@ -1,0 +1,60 @@
+---
+title: "Mirage 审计账：22 MB 塞下 VLM+OCR+分割+决策，74 ms 跑完一张图——但只认拉丁字母，VQA 只有 31.3 分"
+description: "Cactus Compute 11 月 6 日发布的 Mirage 登上 12 月 7 日 Hacker News 首页：51.3M 参数、2-bit 量化后文件 21.6 MB，单次前向输出场景、物体框、分割掩码、OCR、空间关系与结构化决策，厂商口径在 Galaxy S26 NPU 上端到端 74 ms、CPU 107 ms。审计要点不在体积：它的 OCR 只读拉丁字母（306 个字符），场景描述只有 7 种欧洲语言；厂商自测里把 Mirage 的 JSON 喂给 Qwen3-0.6B 做 VQAv2 只得 31.3/100，去掉推理轨迹反而 33.1；发布页没有公布检测 mAP、分割 IoU 或 OCR 准确率任何一项标准基准。"
+date: "2026-12-07"
+category: "基础模型"
+tags: ["Mirage", "Cactus Compute", "端侧视觉", "OCR", "量化", "VLM"]
+readingTime: "6 分钟"
+sourceUrl: "https://cactuscompute.com/blog/mirage"
+sourceName: "Cactus Compute 官方发布页（2026-11-06，含架构、量化与 VQA 实验口径）；权重与下载量来自 Hugging Face Cactus-Compute/mirage 仓库页（2026-12-07 抓取）；HN 首页热度为社区口径"
+featured: true
+---
+
+12 月 7 日 Hacker News 首页第 23 位是「Mirage: VLM and OCR and Detection and Segment and Decide in 22 MB」。这不是新发布——Cactus Compute 的发布页日期是 11 月 6 日——它靠「一个模型干五件事、文件只有 22 MB」在端侧讨论里二次发酵。把发布页的数字逐项拆开看，体积账是真的，能力账要打折，而且折扣点对中文用户格外具体。
+
+## 第一笔账：21.6 MB 是怎么压出来的，74 ms 是谁测的
+
+厂商口径的硬数字：51.3M 参数，2-bit Cactus Quants 量化后文件 21.6 MB（标题取整 22 MB）；Galaxy S26 上 NPU 端到端 74 ms、CPU 107 ms。压缩不是无损魔法：多数矩阵 2-bit，token 嵌入与 mHC 路由矩阵保留 4-bit，HConvGLU 带状卷积与部分浮点张量保留 FP16。编码器只在 256 个图像单元上做注意力，HConvGLU 每块卷积存 512×65 个权重、约为全连接 512×512 的八分之一，解码器 8 层。也就是说，22 MB 是「架构先瘦身、再低比特量化」的叠加结果，不是把一个大 VLM 硬压小。
+
+| 项目 | 数值 | 来源层级 |
+| --- | --- | --- |
+| 参数 / 文件 | 51.3M 参数，21.6 MB（2-bit） | 官方发布页 |
+| 端到端延迟 | S26 NPU 74 ms / CPU 107 ms | 厂商口径，单机型 |
+| 输出 | 场景、物体、掩码、OCR、关系、决策的 JSON 记录 | 官方发布页 |
+| OCR 字符集 | 拉丁字母 306 字符 | 官方发布页明示 |
+| 描述语言 | 英/德/法/西/意/荷/波兰语 7 种 | 官方发布页明示 |
+| VQA 自测 | Qwen3-0.6B 读 Mirage 记录：31.3/100 | 厂商实验，256 题 |
+| HF 下载量 | 近一月 112,429 次（12-07 抓取） | Hugging Face 仓库页 |
+
+单次前向出结构化 JSON 是它真正的产品形态：物体名由语言解码器生成、不受固定检测类别表限制，同一实体的多个实例共享 `id`，掩码可选轮廓/分片/位图，`extract` 接口还能按你给的枚举、计数范围或文本字段直接填表。对机器人、穿戴与离线相机应用，「感知层一次调用拿全字段」确实省掉检测+OCR+分割三条流水线的拼接成本。
+
+```python
+# pip install -U cactus-compute（首次调用下载引擎与权重并缓存）
+import cactus
+
+vision = cactus.Mirage()
+
+# 只要物体与文字，掩码用多边形，框坐标为 0–1000 相对尺度
+result = vision.describe(
+    "photo.jpg",
+    sections=["objects", "text"],
+    fields=["bbox", "score", "mask"],
+    mask_format="polygons",
+)
+
+# 结构化决策：从给定枚举里选一个，并返回概率
+form = vision.extract("photo.jpg", {
+    "sign": {"enum": ["stop", "yield", "speed limit"]}
+})
+print(form["form"]["sign"])
+```
+
+<Callout type="warning">
+  中文场景先停一停：Mirage 的 OCR 只读拉丁字母（95 个可打印 ASCII、À–ÿ 与 Latin Extended-A 共 306 字符），场景描述只有 7 种欧洲语言，没有中文、日文或韩文。中文标签、票据、路牌照片上它的文字字段基本不可用；发布页示例的识别文本里还有一处重音错误。拿它做中文文档理解前，先用自己的图片跑一遍官方浏览器演示。
+</Callout>
+
+## 第二笔账：31.3 分的 VQA 与缺席的基准
+
+厂商自己做了一个诚实的实验：把 Mirage 的 JSON 记录（附完整推理轨迹）交给从未见过像素的 Qwen3-0.6B，在 VQAv2 验证集 256 道题（128 张图）上答题，得 31.3/100；换成另一张图的记录得 22.2（说明记录确实带信息）；去掉推理轨迹得 33.1——轨迹没有可靠增益，厂商明说这一点，后续换更大文本模型也没有一致提升。31.3 分的绝对水平很低，它证明的是「结构化感知记录可被文本模型消费」这条接口路线，不是问答能力。记录里没写到的细节，文本模型永远拿不到，这是该架构的硬边界。
+
+更该注意的是缺席项：发布页与模型卡没有公布检测 mAP、分割 IoU、OCR 准确率或任何公开基准分数，只有体积、延迟与上述 VQA 探索。74 ms 是单一机型（S26）的厂商口径，换到中低端安卓或旧 iPhone 上要自己测。结论收窄：Mirage 适合「英文环境、端侧离线、需要物体+掩码+简单决策结构化输出」的原型验证，21.6 MB 与单次前向是实打实的工程卖点；把它当通用 VLM 平替、或用于中文 OCR 与高精度检测，现阶段证据不支持——先用自己的图片集测 OCR 与漏检率，再决定是否接入。

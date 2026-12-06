@@ -1,0 +1,46 @@
+---
+title: "Intel 超线程勘误审计账：RPL081 标「No Fix」上了热搜——但 81 条勘误里 57 条都是这个标签，BIOS 仍可缓解"
+description: "Intel 11 月 2026 年规格更新（文档 740518 第 033 版）新增勘误 RPL081：开启超线程时，一个逻辑线程的长延迟指令可能延迟同核另一线程的执行，「系统软件可能行为异常」，状态为 No Fix；同一描述以 ADL095、MTL085、ARL080 出现在 12 代、Meteor Lake 与 Core Ultra 200U 文档。审计结论：No Fix 指英特尔不计划改硅片，不是「无解」——条目原文写明 BIOS 可能缓解；该表 81 条勘误中 57 条全线 No Fix（本文逐行统计）；Intel 未公布触发指令、延迟量级与发生频率，条目未附 CVE 或安全公告编号，实际影响目前无公开证据。"
+date: "2026-12-07"
+category: "芯片与算力"
+tags: ["Intel", "超线程", "勘误", "RPL081", "CPU", "BIOS"]
+readingTime: "6 分钟"
+sourceUrl: "https://edc.intel.com/content/www/us/en/design/products/platforms/details/raptor-lake-s/13th-generation-core-processor-specification-update/errata-details/"
+sourceName: "Intel 官方规格更新 740518-033 勘误详情与汇总表（2026-11-01 版，2026-12-07 抓取）；跨家族编号与传播过程引 Notebookcheck 2026-12-04、VideoCardz 2026-12-06 报道；HN 热度为社区口径"
+featured: false
+---
+
+「Intel 确认超线程缺陷、无法修复」12 月 6 日登上 Hacker News 与多家硬件媒体头条。回溯一手文档，这条新闻的事实骨架成立，但「无法修复」四个字被读错了层级：Intel 在 11 月 1 日版规格更新里新增了一条功能勘误，并按惯例把它标为 No Fix——这个标签在同一张表里出现了 57 次。
+
+## 第一笔账：RPL081 原文说了什么，没说什么
+
+13/14 代 Core 规格更新（文档 740518，第 033 版，2026 年 11 月）修订记录写明「Added Erratum: RPL081」。条目全文三行：问题——开启 Intel HT 时，某逻辑线程可能因同核对等线程产生的长延迟指令与特定微架构条件而执行延迟；影响——系统软件可能不按预期行为；变通——「BIOS 可能缓解此勘误」。汇总表里 RPL081 在 8 条处理器线上全部为 No Fix。同一段描述以不同编号出现在四个家族的文档中：
+
+| 家族 | 勘误编号 | 状态 | 备注 |
+| --- | --- | --- | --- |
+| Alder Lake（12 代 Core） | ADL095 | No Fix | 规格更新第 042 版 |
+| Raptor Lake / Refresh（13/14 代、Core Series 1/2、Xeon E 2400/6300） | RPL081 | No Fix（8 线全） | 文档 740518-033 |
+| Meteor Lake（Core Ultra 100） | MTL085 | No Fix | 笔记本平台 |
+| Arrow Lake-U（Core Ultra 200U） | ARL080 | No Fix | 基于 Meteor Lake 的更新设计，保留超线程 |
+| Arrow Lake-S/H/HX、Lunar Lake | 不适用 | — | 性能核已取消超线程，无此触发条件 |
+
+Intel 没公布的东西决定了这条新闻的实际分量：没有触发指令清单、没有延迟周期数、没有发生频率、没有受影响软件名单，条目也未附 CVE 或 Intel 安全公告（INTEL-SA）编号——它被归类为功能勘误而非安全漏洞。截至 12 月 7 日，没有公开报告把日常应用或游戏的可见异常归因于 RPL081。超线程的同核资源争用本身是 SMT 的固有代价，Intel 把某种特定争用模式登记为勘误，说明它偏离了规格预期，但偏离多少，文档没有量化。
+
+```bash
+# 先确认自己的机器是否在清单内、超线程是否开启（Linux）
+lscpu | grep -E 'Model name|Thread\(s\) per core|Core\(s\) per socket'
+grep -m1 microcode /proc/cpuinfo   # 记录当前微码版本，便于对照厂商 BIOS 更新说明
+
+# Windows：设置 → 系统 → 关于 查看处理器型号；
+# 任务管理器 → 性能 → CPU 查看「逻辑处理器」数是否为物理核心数 2 倍
+```
+
+<Callout type="warning">
+  不要因为这条新闻就去关超线程：Intel 没有建议禁用 HT，关掉会直接损失多线程吞吐，换来的却是针对一个未量化、可能从未在你的负载上触发的延迟模式。正确动作是等主板厂商的 BIOS 更新并看其说明是否提及 RPL081/ADL095 等编号；若你的工作负载对尾延迟极敏感（实时音频、工业控制），再用自己的负载做开/关 HT 的对照测试，用数据而不是头条做决定。
+</Callout>
+
+## 第二笔账：「No Fix」在 Intel 表格里是常态，不是绝症
+
+把汇总表逐行数一遍：740518-033 共 81 条勘误（RPL001–RPL081），其中 57 条在全部 8 条处理器线上都是 No Fix，另有若干条为部分 No Fix。Intel 在表头说明其口径：部分勘误计划在未来步进修复，其余通过文档或规格变更交代。No Fix 的准确含义是「不计划为此改硅片」，与「无法缓解」是两回事——RPL081 的变通行明确留了 BIOS 缓解的可能，历史上大量 No Fix 勘误最终由 BIOS/微码或软件规避收尾。这条新闻 12 月 4 日由 Notebookcheck 首报、12 月 6 日扩散到 HN（社区汇总称周日上午 177 分），传播中「unfixable」的修辞跑在了文档前面。
+
+给受影响用户的可执行结论只有三条：一，查型号是否在上表四家族内、HT 是否开启；二，盯主板厂商 BIOS 更新日志里是否出现对应勘误编号，有则更新；三，没有可复现的异常就什么都不用做。等 Intel 或厂商公布触发条件与量化影响后，这笔账再重算——在那之前，RPL081 是一条值得登记、但不值得恐慌的勘误。
