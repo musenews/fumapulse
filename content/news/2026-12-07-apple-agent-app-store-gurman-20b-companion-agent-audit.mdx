@@ -1,0 +1,62 @@
+---
+title: "苹果 Agent 商店审计账：Gurman 爆内部讨论「装 App 附带 Agent」，但苹果已确认的只有 iOS 27.3 的 App Intents 预览"
+description: "彭博社 Gurman 12 月 6 日报道苹果内部讨论为 AI Agent 建一座 App Store：下载 iPhone 应用时附带安装其配套 Agent，模式类似今天的 iMessage 扩展，意在守住每年 200 亿美元以上的 App Store 业务。审计要点是把三层拆开：已确认的是 iOS 27.3 beta 的 Siri AI 开发者预览与 App Intents、2027 年春开始接受集成审核；Agent 商店本身仍是内部讨论，苹果未宣布产品、名称与日期，其自研通用 Agent 按 Gurman 估计不早于 2027 年底。"
+date: "2026-12-07"
+category: "AI 基础设施"
+tags: ["Apple", "AI Agent", "App Store", "App Intents", "Siri AI", "Gurman"]
+readingTime: "6 分钟"
+sourceUrl: "https://www.iclarified.com/104130/apple-considers-an-app-store-for-ai-agents-gurman"
+sourceName: "iClarified 对彭博社 Mark Gurman 2026-12-06 报道的转述（苹果官方未宣布）；已确认部分为 iOS 27.3 beta 的 Siri AI 开发者预览口径"
+featured: false
+---
+
+12 月 6 日，彭博社的 Mark Gurman 报道称，苹果内部讨论过为 AI Agent 专门建一座 App Store。讨论中的一种形态是：用户下载 iPhone 应用时，应用的配套 AI Agent 一并自动安装，就像今天有些应用附带 iMessage 扩展一样，Siri 再与这些 Agent 对接。把报道与苹果已落地的开发者材料对齐，这条新闻的「含金量」分布很不均匀：商店形态是讨论，App Intents 通道是实物。
+
+## 第一笔账：报道说了什么，没说什么
+
+Gurman 的商业逻辑很直白：把 Agent 与应用捆绑分发，苹果可以延续现有 App Store 商业模式；他把这门生意估在每年 200 亿美元以上，并指出若用户从传统应用转向 Agent，相关收入面临风险。报道同时给出内部张力：软件主管 Craig Federighi 据报反对推倒重建 iOS，现行 AI 概念建在既有系统之上；CEO John Ternus 则私下施压要求更快、更进取的 AI 路线。
+
+必须强调的边界：这是一篇基于消息源的内部讨论报道。苹果没有宣布任何 Agent 商店产品，没有名称、没有发布日期、没有定价。把标题写成「苹果将推出 Agent 商店」就是口径错误——准确的说法是「苹果讨论过一种把 Agent 随应用分发的商店形态」。
+
+| 事项 | 状态 | 依据 |
+| --- | --- | --- |
+| Agent 版 App Store | 内部讨论，未宣布 | Gurman 2026-12-06 报道 |
+| 下载应用附带安装配套 Agent | 讨论中的一种形态 | 类比 iMessage 扩展 |
+| App Store 年收入规模 | 200 亿美元以上 | Gurman 报道口径 |
+| Siri AI 开发者预览 | 已在 iOS 27.3 beta 提供 | 苹果开发者材料口径 |
+| 集成接受 App Store 审核 | 计划 2027 年春开始 | 报道转述的苹果计划 |
+| 苹果自研通用 Agent | 不早于 2027 年底（估计） | Gurman 此前估计，2026 年 11 月岗位描述为据 |
+
+<Callout type="warning">
+  讨论不等于产品：本条新闻里唯一已经交付到开发者手中的，是 iOS 27.3 beta 的 Siri AI 预览与 App Intents——开发者把具体动作与内容暴露给助手。Agent 商店、附带安装与审核细则都还没有官方文本，引用时请保留「据报道」「讨论中」的限定词。
+</Callout>
+
+## 第二笔账：已确认的通道长什么样
+
+已落地的部分其实勾勒了商店形态的技术前置：App Intents 让应用把「可被助手调用的动作」结构化暴露出来。报道给的例子是购物应用：Siri 能找到用户保存的商品，再经消息应用分享出去。这意味着分发单位正在从「应用界面」细化到「可调用动作」——如果未来真有 Agent 商店，它卖的很可能不是聊天机器人，而是带权限边界的动作包。
+
+苹果自研 Agent 的方向也有据可查：2026 年 11 月的一则岗位描述写明，其通用 Agent 要能导航应用、浏览网页、编写与调试代码，在多工具间规划任务、逐步选工具，并把子任务交接给专用 Agent。这与「第三方应用附带 Agent」的讨论拼在一起，图景是双层的：系统级 Agent 做调度，应用级 Agent 做领域动作，商店做分发与审核。
+
+### 可直接复用的接入模式
+
+下面是一个 App Intents 的示例模式（按苹果开发者文档的通用结构改写参数即可）：把应用内的一个动作声明为可被助手调用的意图，带结构化参数与结果。正式接入请以 iOS 27.3 beta 的开发者文档为准，并注意 2027 年春审核开放的时间点。
+
+```swift
+import AppIntents
+
+// 示例模式：把「查找已保存商品」暴露为可被 Siri 调用的动作
+struct FindSavedItemIntent: AppIntent {
+    static var title: LocalizedStringResource = "查找已保存商品"
+
+    @Parameter(title: "关键词")
+    var query: String
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        // 替换为应用自身的查询逻辑，返回结构化结果供助手转述或转交
+        let result = SavedItemsStore.shared.firstMatch(for: query)
+        return .result(value: result ?? "未找到匹配的已保存商品")
+    }
+}
+```
+
+结论收窄：这条新闻的硬信息是两条时间线——App Intents 通道已在 beta 中、2027 年春进审核；Agent 商店与苹果自研 Agent 都还停在讨论与估计层。对开发者而言，现在能动手的是把高频动作做成 App Intents；对观察者而言，200 亿美元的守城逻辑解释了为什么苹果宁可把 Agent 塞进商店形态，也不愿让分发权旁落。
