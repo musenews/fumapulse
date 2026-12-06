@@ -1,0 +1,90 @@
+---
+title: "腾讯 Apexio-1.0 审计账：常驻 PerAction 把慢思考 token 砍约 74%、真机长程 95%——但 95% 只有 4 轮，DINOv3 编码器还要向 Meta 申请"
+description: "腾讯 Robotics X、福田实验室与混元团队 12 月 3 日开源 Hy-Embodied-Apexio-1.0：感知行动层常驻 ≥15 Hz，慢思考 Sys2 只在预测误差或子目标完成时被 Router 唤醒。仓库口径称真机 4 轮长程成功率 95%、Sys2 每分钟输入 token 比 5 秒固定轮询少约 74%，RoboTwin 2.0 平均 79.4%。本文对账三件事：4 轮的分母、74% 的基线、以及「Apache-2.0 开源」里 DINOv3 门控与 HY 社区许可的实际边界。"
+date: "2026-12-06"
+category: "具身智能"
+tags: ["腾讯", "Apexio", "具身智能", "VLA", "开源", "RoboTwin"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/Tencent-Hunyuan/Hy-Embodied-Apexio-1.0"
+sourceName: "腾讯 Robotics X GitHub 仓库 README 与技术报告口径（2026-12-03 代码与预训练权重发布；数字为厂商自评，未见独立复现）"
+featured: false
+---
+
+## 发生了什么：把慢思考踢出控制环，只在出事时叫醒
+
+腾讯 Robotics X、福田实验室与腾讯混元团队 12 月 3 日发布并开源 Hy-Embodied-Apexio-1.0（Apexio），代码在 GitHub、预训练权重在 Hugging Face。它的卖点不是又一个更大的 VLA，而是分层：感知与行动常驻运行，负责规划的慢思考只在需要时被唤醒，底层执行交给机器人自己的高频控制器。
+
+三层分工按仓库 README 的说法是：
+
+- **PerAction（常驻，≥15 Hz）**：一个混合 Transformer（MoT）主干里放三个专家——与目标无关的感知专家、带目标条件的行动专家（输出动作块与子目标进度）、以及预测动作后果的预测专家；Event Trigger 把偏差和阶段完成信号报给 Router。
+- **Cognition（按需）**：Router 把常规请求交给 Sys1、复杂请求交给 Sys2。Sys2 负责推理与子目标规划，Sys1 把每个子目标和当前画面编码成 32 个缓存的目标 token，放在控制环之外。Sys2 可以是任意 OpenAI 兼容的视觉语言模型或 Agent 框架，经网关接入。
+- **Execution（反射式）**：高频机体控制，本版直接用机器人自带的底层控制器。
+
+<Callout title="口径说明">
+  本文全部数字来自仓库 README 与其引用的技术报告表（厂商自评口径），未见第三方独立复现。仓库 12 月 6 日核查时为 19 stars、1 fork、3 次提交，社区热度尚低；「95%」「74%」是发布方在自家真机与自家基线上的结果，不是行业横评结论。
+</Callout>
+
+## 第一笔账：95% 的分母只有 4 轮
+
+仓库 Results 一节给出的真机数字是：连续运行 4 轮长程试验成功率 95%（对比 Harness VLA 80%），30 分钟长跑 3/3 成功（对比 1/3）；按需唤醒的精度 95%、事件召回 100%（轮询基线最高 57%）；双臂技能真机 83.3%，比 π0.5 高 16.6 个百分点。
+
+这组数字的审计问题不在真假，而在分母：README 只写「4-round trials」，没有在正文给出每轮的任务数、失败定义和重试规则。95% 若来自 20 次尝试就是 19/20，若来自 100 次就是 95/100，置信区间完全不同；3/3 的 30 分钟长跑样本更小，一次失败就变成 67%。在技术报告 PDF 之外，仓库正文没有把这些分母摊开，读者无法复算。RoboTwin 2.0 的 79.4% 相对可核：50 个双臂任务、clean-only 协议，并区分 C2C（干净场景训测）与 C2R（干净训练、随机化测试）；但要注意其评测细节——Cognition-Sys2 用 `gemini-nano-banana-2.1` 在任务开始时先把画面里的干扰物移除一次，也就是说 79.4% 是「闭源大模型预处理过画面」条件下的成绩，与纯本地栈的成绩不是一回事。
+
+## 第二笔账：74% 省的是和「5 秒傻轮询」比的 token
+
+「认知成本降低约 74%」的基线写得很清楚：与每 5 秒固定调用一次 Sys2 的轮询系统相比，Apexio 的 Sys2 每分钟输入 token 少约 74%，且两者长程成功率同为 95%。这正是架构的真实价值——事件触发替代定时轮询，预测误差小、子目标没完成时就不花大模型的钱。
+
+但审计时要把基线看清：5 秒轮询是一个容易被打败的基线，它的事件召回最高只有 57%，本身就不是生产级方案；74% 是「相对傻轮询」的节省，不是相对其他事件驱动方案的节省。换算成可复用的账：若你的 Sys2 单价为每千 token 若干元，轮询方案每小时的输入量 ≈ 720 次调用 × 单次输入，Apexio 方案 ≈ 0.26 倍这个量——省钱幅度随你的单次输入长度线性放大，但前提是 Event Trigger 的 95% 精度/100% 召回在你的场景里成立。触发器漏报一次，省下的 token 会变成一次任务失败。
+
+## 第三笔账：延迟表是在 RTX 5090 D v2 上测的，不是机器人机载算力
+
+| 档位 | PerAction 参数 | 视觉编码器 | 动作（4 步去噪） | 全环（含 1 步预测） |
+| --- | --- | --- | --- | --- |
+| nano | 0.47B | DINOv3 ViT-B/16 | 7.8 ms | 9.7 ms |
+| s | 1.46B | DINOv3 ViT-L/16 | 17.5 ms | 20.6 ms |
+| m | 3.26B | DINOv3 ViT-L/16 | 28.1 ms | 34.9 ms |
+
+注：纯模型前向中位数，NVIDIA RTX 5090 D v2、bf16、batch 1、3 路画面、编译后；后果预测复用感知 KV 缓存，单独耗时 nano/s/m 分别约 2.3/4.4/7.4 ms。Sys1 为 HY-Embodied-0.5（4B 总参数、2.2B 激活），在控制环外缓存。
+
+这张表的读法：28.1 ms 对应约 35 Hz 的动作产出，配合 ≥15 Hz 的常驻环在桌面显卡上没问题；但机器人机载算力通常远低于 5090 D v2，README 没有给出 Jetson 级别设备的延迟，m 档上机后还能否守住 15 Hz 需要实测，不能按桌面数字直接外推。nano 档 7.8 ms 的余量最大，是上机验证的合理起点。
+
+## 第四笔账：「Apache-2.0 开源」的实际边界
+
+许可证是这篇最需要逐行看的地方。仓库 License 一节的口径是分层的：代码与已发布的 PerAction 权重为 Apache-2.0；`*-hy05` 权重（包括 RoboTwin 后训练权重）的 Sys1 派生自 HY-Embodied-0.5，因此同时受腾讯 HY 社区许可约束；视觉编码器 DINOv3 受 Meta 的 DINOv3 许可约束，且其 Hugging Face 仓库是门控的——要先申请 `facebook/dinov3-vitl16-pretrain-lvd1689m`（nano 用 ViT-B 版）的访问权，再 `hf auth login` 才能重建编码器。GitHub 页面的许可证元数据则显示为 Other（NOASSERTION），与 README 的 Apache-2.0 表述不一致，商用前应以仓库 LICENSE 文件与各权重模型卡为准逐个核对。可选的训练期世界模型可视化还加载 RAEv2 的 CC BY-NC 4.0 权重（默认关闭），非商用。
+
+换句话说：代码可以商用，但「下载权重即跑通」不成立——DINOv3 申请是硬门槛，hy05 权重的社区许可条款也要单独读。仓库提供了无 GPU 的完整闭环演示（模拟机器人 + 本地页面看延迟瀑布与触发信号），适合先验证架构再申请权重。
+
+## 可直接复用的验证路径
+
+```bash
+# 1) 无 GPU 先跑通架构闭环（Python >= 3.10）
+pip install -e packages/apexio
+python tools/launch_demo.py
+# 打开 http://127.0.0.1:8800 看相机画面、每步延迟瀑布、Event Trigger 信号
+
+# 2) 有 GPU 且已获 DINOv3 访问权后，加载预训练权重
+pip install -e packages/apexio -e packages/apexio-peraction
+hf auth login
+```
+
+```python
+import numpy as np
+from apexio_peraction import PerActionInferenceEngine
+
+engine = PerActionInferenceEngine.from_pretrained(
+    "tencent/Hy-Embodied-Apexio-1.0-m-hy05-RoboTwin",
+    device="cuda:0",
+)
+result = engine.predict(
+    images={"head": head_rgb, "left_wrist": lw_rgb, "right_wrist": rw_rgb},
+    state=np.zeros(14, dtype=np.float32),
+    instruction="adjust the bottle",
+)
+actions = result.actions  # (15, 14)，原始机器人单位
+```
+
+复现 RoboTwin 数字时，仓库为 Cursor、Claude Code、Codex 准备了分步指南（部署、后训练、评测复现、排障），可以让编码 Agent 先读 AGENT_README 再动手；评测口径记得对齐 50 任务 clean-only 与 Sys2 预处理这一步，否则数字对不上不是你的问题。
+
+## 结论：架构账成立，数字账待复现
+
+Apexio 真正值得写的是账本结构：把昂贵的慢思考从 15 Hz 控制环里拿出来，用预测误差和子目标进度做事件触发，token 账和延迟账因此可以分开算——这是具身系统从演示走向连续运行的必经设计，腾讯把接口和代码一起开源，争的是默认栈位置。需要保留的是三笔未结清的账：95% 的分母与失败定义未在仓库正文公开、74% 只对傻轮询基线成立、延迟只测了桌面卡。下一步看两件事：技术报告之外的独立复现是否出现，以及 DINOv3 门控是否让社区真正跑得起来——19 stars 的冷启动说明，热度还没跟上架构的野心。
