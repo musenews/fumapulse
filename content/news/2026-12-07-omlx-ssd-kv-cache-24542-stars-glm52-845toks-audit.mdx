@@ -1,0 +1,63 @@
+---
+title: "oMLX 审计账：Mac 本地推理把 KV 缓存落到 SSD，重启也不丢——GLM-5.2 没装原生内核慢 30 倍，24,542 星的门槛在 Xcode"
+description: "jundot/omlx 在 12 月 6 日 GitHub Trending 汇总中达 24,542 星（社区汇总口径，+81/日）：它把 vLLM 式分页 KV 缓存做成内存热层 + SSD 冷层（safetensors 落盘），前缀命中时从磁盘恢复而非重算，服务重启后仍可复用，正对本地编码 Agent 长上下文反复重算的痛点。官方 README 的硬数字是：GLM-5.2 在 M3 Ultra 上有原生内核时融合 DSA 预填充约 845 tok/s、无内核回退通用路径约 29 tok/s（项目口径，约 30 倍）；默认最大并发 8、内存上限为系统 RAM 减 8GB、SSD 缓存自动预算为可用空间与既有缓存之和的 50%。代价同样写在明处：需要 macOS 15+ 与 Apple Silicon，原生内核需完整 Xcode，绑非回环地址且无 API key 时直接拒绝启动。"
+date: "2026-12-07"
+category: "开源生态"
+tags: ["oMLX", "MLX", "本地推理", "KV 缓存", "Apple Silicon", "编码 Agent"]
+readingTime: "6 分钟"
+sourceUrl: "https://github.com/jundot/omlx"
+sourceName: "jundot/omlx 官方仓库 README（2026-12-06 抓取，含安装、缓存架构与 CLI 配置）；星数与日增来自 2026-12-06 GitHub Trending 社区汇总（Medium Day 297）并单独标注"
+featured: false
+---
+
+12 月 6 日 GitHub Trending 恢复更新后，本地推理占了榜单的中心：Strata、oMLX、Unsloth、llama.cpp 同日出现。其中 oMLX（jundot/omlx）走的是另一条路——它不比「谁的 tok/s 更高」，而是把编码 Agent 在本地最痛的那一笔账做成了产品：Claude Code、Codex 这类工具每轮对话都带几万 token 上下文，普通本地服务在前缀一变就把 KV 缓存整段重算，长会话几轮后首 token 延迟涨到几十秒。oMLX 的回答是把 KV 缓存分层落盘，让旧上下文跨请求、跨重启复用。
+
+## 第一笔账：缓存分层到底省什么——热层 RAM、冷层 SSD、重启可恢复
+
+官方 README 对架构的描述是可核查的：块式分页 KV 管理（借鉴 vLLM），带前缀共享与 Copy-on-Write；热层在内存保留高频块，冷层把溢出块以 safetensors 格式写入 SSD，下一次请求前缀命中时从磁盘恢复而非从头预填充，且服务重启后依然有效。连续批处理走 mlx-lm 的 BatchGenerator，最大并发可调（CLI 默认 8）。可选的 Affine4/Affine8 KV 压缩提供 4-bit/8-bit 缓存格式。把关键参数摆成表：
+
+| 参数 | 值 | 来源层级 |
+| --- | --- | --- |
+| 星数 / 日增 | 24,542 星，+81/日（12-06） | 社区 Trending 汇总，非官方 |
+| 最大并发请求 | 默认 8，可调 | 官方 README CLI 配置 |
+| 内存上限 | 默认系统 RAM − 8GB | 官方 README 多模型服务 |
+| SSD 缓存自动预算 | 可用空间与既有缓存之和的 50%，不随缓存增长收缩 | 官方 README CLI 配置 |
+| GLM-5.2 预填充（M3 Ultra） | 有原生内核约 845 tok/s，无内核回退约 29 tok/s | 项目口径（README 明示） |
+| 运行门槛 | macOS 15.0+、Python 3.11–3.13、Apple Silicon M1–M5 | 官方 README |
+| 许可 | Apache 2.0 | 官方仓库 |
+
+845 ÷ 29 ≈ 29.1 倍——README 说「约 30 倍」是实算，不是修辞。但这笔账的另一面是：GLM-5.2、MiniMax M3、Qwen3.5 这几个家族没有原生内核就静默回退到慢路径且更吃内存（README 引用了 issue #2137）。也就是说，oMLX 的性能上限与「装没装对」强绑定：官方 DMG 预编译了内核，Homebrew 需 `--with-custom-kernel` 且要完整 Xcode（含 Metal 工具链），裸 `pip install -e .` 直接跳过内核。装完先验内核状态，别等跑慢了再猜：
+
+```bash
+# 安装（需要完整 Xcode 才能带原生内核；没有 Xcode 用官方 DMG）
+brew tap jundot/omlx https://github.com/jundot/omlx
+brew install jundot/omlx/omlx --with-custom-kernel
+
+# 验证原生内核真的加载了（README 给的自检命令）
+python -c "from omlx.custom_kernels import native_kernel_status; print(native_kernel_status())"
+
+# 启用 SSD 冷层 + 热层上限 + 并发（编码 Agent 长会话推荐起点）
+omlx serve --model-dir ~/models \
+  --paged-ssd-cache-dir ~/.omlx/cache \
+  --hot-cache-max-size 20% \
+  --max-concurrent-requests 16
+# 固定 SSD 预算而非 auto 50%：追加 --paged-ssd-cache-max-size 20GB
+```
+
+<Callout type="warning">
+  避坑：oMLX 绑非回环地址（局域网或 0.0.0.0）且未设主 API key 时直接拒绝启动，这是设计而非 bug；「允许无 key 推理」选项会让任何能连上服务器的人使用推理、MCP 工具与网页搜索，管理端点仍需 key。局域网部署先设 key 再改 host，或两者一起保存。SSD 冷层默认关闭，不加 `--paged-ssd-cache-dir` 就没有重启恢复。
+</Callout>
+
+## 第二笔账：它和 Ollama / LM Studio / llama.cpp 的分工
+
+oMLX 不是「又一个 MLX 包装器」：它的服务面同时兼容 OpenAI 与 Anthropic API（含 `/v1/messages`、流式 usage、llama.cpp 式预填充进度），多模型同服带 LRU 淘汰、模型钉住与 per-model TTL，还能一键给 OpenClaw、Codex、Copilot、Mistral Vibe 等工具写好接入配置。实验性的多 Mac 推理可把一个模型按 MLX pipeline rank 切到内存不等的多台 Mac（Ring 或 Thunderbolt RDMA/JACCL），另有 Prefill Accelerator 用第二台机器跑长提示的前几层——这些都在 README 标为 experimental，附物理硬件验证清单，不应当成生产能力。
+
+| 维度 | oMLX | 典型本地服务（Ollama/LM Studio 类） |
+| --- | --- | --- |
+| KV 缓存 | 热 RAM + 冷 SSD 两层，重启可恢复 | 进程内缓存，前缀变化即重算 |
+| 批处理 | 连续批处理（mlx-lm BatchGenerator） | 多为单请求队列 |
+| API 面 | OpenAI + Anthropic 双兼容 | 以 OpenAI 兼容为主 |
+| 模型类型 | LLM/VLM/OCR/嵌入/重排同服 | 以 LLM 为主 |
+| 代价 | 仅 Apple Silicon + macOS 15+，内核需 Xcode | 跨平台，安装更省事 |
+
+结论收窄到可执行的判断：如果你的本地工作流是「Mac 上跑编码 Agent、长上下文、反复改同一批文件」，oMLX 的 SSD 冷层正对这个成本结构，值得装 DMG 版试一周并用内置 benchmark 对比开/关冷层的首 token 延迟；如果只是偶尔聊天或需要跨平台，成熟的通用服务更省心。845 tok/s 是项目在 M3 Ultra 上的口径，不是你的机器的承诺——内置基准测的是你自己的预填充/生成速度与部分前缀命中，这才是该信的数字。
