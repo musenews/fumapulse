@@ -1,0 +1,101 @@
+---
+title: "Play Integrity 锁机审计账：HN 740 分热议 GrapheneOS 被银行拒之门外——卡住的不是安全强度，是「谷歌认证」四个字"
+description: "12 月 5 日 Hacker News 首页 740 分热议 Play Integrity 将 GrapheneOS 锁出银行应用。本文按 Google 官方判定文档与 GrapheneOS 认证兼容指南对账：MEETS_DEVICE_INTEGRITY 要求硬件证明启动的是谷歌认证的厂商镜像，GrapheneOS 只能拿到基础级；其官方封禁名单已列 24 款应用，含大众汽车、myGov 与 Singpass。但同一块硬件的标准证明 API 本可白名单放行 GrapheneOS 官方签名密钥，封禁是应用选择只认谷歌认证的结果，而非设备不够安全。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["Play Integrity", "GrapheneOS", "Android", "硬件证明", "平台治理"]
+readingTime: "7 分钟"
+sourceUrl: "https://grapheneos.org/articles/attestation-compatibility-guide"
+sourceName: "GrapheneOS 官方认证兼容指南（grapheneos.org，2026-12-06 核查）；判定定义为 Google Play Integrity 官方文档；热度为 Hacker News 2026-12-05 首页口径（The Context 简报汇总）"
+featured: false
+---
+
+## 发生了什么：740 分的 HN 热帖问「谁有权决定你的手机可信」
+
+社区热度口径（标注平台与时间）：2026 年 12 月 5 日 Hacker News 首页共 87 条上榜，其中「Play Integrity locks GrapheneOS out of banking apps」获 740 分，成为当日工业类最高热度之一。争议的事实面并不复杂：越来越多银行、政府身份与车联网应用在启动时调用 Google Play Integrity API 询问设备是否可信，运行 GrapheneOS 的手机被判定不合格，应用直接拒绝服务或锁掉关键功能。
+
+GrapheneOS 是基于 Android 的加固系统：重新锁定引导加载程序、完整验证启动、沙箱化 Google Play。它被拒绝的理由不是检测到恶意软件，而是它没有获得 Google 的系统认证许可。理解这场争议，需要先把 Google 的三级判定读准。
+
+<Callout title="口径说明">
+  三级判定定义引自 Google Play Integrity 官方文档（2026-12-06 核查）。封禁名单与替代方案引自 GrapheneOS 官方认证兼容指南（同日核查），该指南立场明确站在 GrapheneOS 一侧，本文将其主张标注为一方口径，并以 Google 文档的判定条件作交叉核对。740 分为 HN 首页社区热度，非任何官方数据。
+</Callout>
+
+## 第一笔账：三级判定里，中间一级才是真正的门槛
+
+| 判定标签 | Google 官方定义要点 | GrapheneOS 结果 |
+| --- | --- | --- |
+| MEETS_BASIC_INTEGRITY | 通过基础系统完整性检查；引导可锁可不锁，系统可未认证；Android 13 起仅要求证明根由 Google 提供 | 可获得（可选标签，需开发者主动开启） |
+| MEETS_DEVICE_INTEGRITY | 真实且经认证的 Android 设备；Android 13 起硬件证明引导已锁定且运行的是认证的厂商镜像 | 无法获得：镜像未经 Google 认证 |
+| MEETS_STRONG_INTEGRITY | 在设备级之上再加一年内全分区安全更新 | 无法获得：以设备级为前提 |
+
+关键细节在默认行为：deviceRecognitionVerdict 默认只返回 MEETS_DEVICE_INTEGRITY，基础级与强级都是开发者需主动开启的可选标签。也就是说，一个只做默认校验的应用，问的其实是「这台手机运行的是不是 Google 认证过的厂商系统」，而非「这台手机是否被攻破」。GrapheneOS 即使引导锁定、补丁最新、硬件证明完整，也过不了这一问——因为问题里包含认证身份，而非仅安全状态。
+
+审计结论一：封禁的触发点是判定语义，而非安全事件。把默认判定当作「防作弊开关」的应用，实际执行的是「只认认证系统」策略；两者在 Google 文档里是同一行代码，效果却完全不同。
+
+## 第二笔账：封禁名单已扩到 24 款，车与政务身份在列
+
+GrapheneOS 官方指南维护了一份「用 Play Integrity 封禁 GrapheneOS 的应用」名单，12 月 6 日核查共 24 款：
+
+| 类别 | 代表应用 | 影响面 |
+| --- | --- | --- |
+| 政务与身份 | myGov（澳大利亚）、gov.br（巴西）、IO 与 PosteID（意大利）、Singpass（新加坡）、SwissID | 数字身份钱包与政务服务入口被锁 |
+| 支付与银行 | mada Pay、PhonePe、Mollie、BKK Faber-Castell、TK-App | NFC 支付与银行登录受限（PhonePe 需走 Beta 通道） |
+| 车联网 | Volkswagen、My SEAT | 远程锁车、预热与电量查看不可用 |
+| 生活服务 | McDonald's 国际版、Strava、Dott、Treatwell Connect、Ticketcorner | 点单、运动、出行与票务功能被拒 |
+
+Google Wallet 的碰一碰支付是另一类硬封禁：它需要非认证系统无法产生的证明，没有设置可绕过。名单的构成说明，封禁已从极客圈的银行应用扩散到政务身份与汽车——这些恰是用户没有替代入口的刚需服务。
+
+审计结论二：当政务身份与车钥匙都以同一判定为门槛时，「换个应用」不再是出路。用户实际面临的选择是放弃加固系统，或放弃数字身份与车联网功能，二选一的成本由平台判定语义决定，而非由任何一方的风险评估决定。
+
+## 第三笔账：同一块硬件本可给出更强的证明
+
+GrapheneOS 指南的核心主张是：Android 标准硬件证明 API 自 Android 8 起即为强制要求，它能验证硬件、固件、系统与应用的真实性，并给出验证启动密钥指纹，应用可据此白名单放行 GrapheneOS 官方发布签名密钥。指南进一步指出，Play Integrity 的强级判定本身就建立在硬件密钥证明之上，直连硬件证明反而能支持后装系统、读取硬件证明的补丁级别，并支持绑定式安全而非仅根式安全；除定期拉取吊销列表外，无需依赖 Google 服务。
+
+| 对比项 | Play Integrity（默认判定） | 标准硬件证明 API |
+| --- | --- | --- |
+| 信任根 | Google 认证注册表 | 设备硬件密钥库加应用自选白名单 |
+| 后装系统 | 认证外一律不合格 | 可按签名密钥指纹放行 |
+| 服务依赖 | 依赖 Google Play 服务与判定服务器 | 仅需定期拉取吊销列表 |
+| 补丁级别 | 强级以一年内更新为门槛 | 可直接读取硬件证明的补丁级别并自定策略 |
+| 降级路径 | 无 | 可先硬件证明、失败再回退 Play Integrity |
+
+指南也承认例外：少数低质量设备出厂时硬件证明实现有缺陷，Play Integrity 却仍误判其通过认证；对这类设备，推荐双轨并行、任一通过即放行。Google 官方则提供了密钥证明库与示例，工程上并非无路可走。
+
+审计结论三：技术上存在更强且更开放的证明路径，封禁的持续存在是集成惯性与责任外包的结果——应用把「谁可信」整包交给 Google 的注册表，省去了自维护白名单的成本，代价是把认证外的全部系统一并排除。这一判断中「更强」为 GrapheneOS 一方主张，但「硬件证明可白名单放行后装系统」与 Google 文档的判定条件互不矛盾，可交叉成立。
+
+## 可直接复用的双轨校验配置
+
+面向应用开发者的最小双轨策略（伪代码，表达判定顺序而非完整实现）：
+
+```kotlin
+// 1. 先走标准硬件证明：验证证书链后检查启动状态
+val bootState = attestation.verifiedBootState // Verified 或 SelfSigned
+val bootKey = attestation.verifiedBootKey.toHex()
+val grapheneKeys = fetchSignedKeys("https://grapheneos.org/attestation.json")
+
+val hardwarePass = when (bootState) {
+    Verified -> true
+    SelfSigned -> bootKey in grapheneKeys // 白名单放行官方签名
+    else -> false
+}
+
+// 2. 硬件证明不可用时（如低质量设备实现缺陷）再回退 Play Integrity
+val pass = hardwarePass || playIntegrityVerdict.contains("MEETS_DEVICE_INTEGRITY")
+```
+
+面向 GrapheneOS 用户的自查顺序：
+
+```bash
+# 在目标应用的同一资料中安装沙箱化 Google Play 后再试
+# 若仍被拒，查 GrapheneOS 官方封禁名单确认是否在列：
+# https://grapheneos.org/articles/attestation-compatibility-guide
+# 在列则无本机设置可解，改用银行网页版并向开发者提交支持请求
+```
+
+### 避坑清单
+
+- 刷机前先查名单：银行、政务身份与车联网应用逐项核对官方封禁名单，在列即无解，不要指望改设置绕过。
+- Google Wallet 碰一碰支付在非认证系统上永久不可用，依赖它的用户需预留实体卡或替代支付。
+- 沙箱化 Google Play 必须与目标应用在同一资料中，跨资料安装是银行应用启动失败的常见假因。
+- 开发者侧不要把默认判定当防作弊开关：默认问的是认证身份，需要防作弊请开启基础级并叠加硬件证明白名单。
+- 向封禁方反馈时附认证兼容指南链接：争点在判定语义，空喊「不安全」会被客服话术挡回。

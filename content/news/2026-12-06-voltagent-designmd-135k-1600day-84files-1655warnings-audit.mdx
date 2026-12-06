@@ -1,0 +1,86 @@
+---
+title: "awesome-design-md 热议审计账：13.5 万星登顶今日热榜再增 1,600 星——84 份品牌规范 0 份能干净通过官方 linter"
+description: "VoltAgent 的 awesome-design-md 在 12 月 6 日 GitHub Trending 恢复后以 135,102 stars、单日新增约 1,600 星居首，收录 84 份从真实网站逆向的 DESIGN.md 品牌规范。本文按仓库与第三方全量审计对账：74 份带 YAML token 可编译为 Tailwind 主题，10 份旧格式导出为空；84 份全部通过硬错误检查却无一干净通过，累计 1,655 条 linter 警告，且 83 份引用专有字体、单文件平均约 3,700 词，免费的代价是上下文与字体回退。"
+date: "2026-12-06"
+category: "开源生态"
+tags: ["awesome-design-md", "DESIGN.md", "VoltAgent", "编码 Agent", "社区热议", "开源"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/voltagent/awesome-design-md"
+sourceName: "VoltAgent/awesome-design-md 官方仓库（GitHub，MIT）；热度为 2026-12-06 GitHub Trending 社区聚合口径，全量 linter 审计为第三方实测（HoangYell，84 份文件）"
+featured: false
+---
+
+## 发生了什么：Trending 冻结两周后恢复，DESIGN.md 居首
+
+GitHub Trending 自 11 月 23 日至至少 12 月 4 日一直显示同一组 16 个仓库，12 月 6 日恢复为 14 个新榜单，仅 Cursor 的 plugins 与冻结期重叠。社区聚合口径（标注平台与时间）：12 月 6 日榜单上 VoltAgent/awesome-design-md 以 135,102 stars、单日新增约 1,600 星居首，领先 mattpocock/skills 的约 1,125 星与 thesysdev/openui 的约 964 星。仓库为 MIT 许可证，收录 84 份 DESIGN.md，分别逆向自 Linear、Stripe、Apple、Claude、Vercel 等真实网站的设计语言，另含 1996 年 Dell 这类怀旧样本。
+
+DESIGN.md 是 Google Stitch 提出的纯文本设计系统约定：把颜色、字阶、间距、组件状态与明确禁令写进项目根目录的一份 Markdown，让编码 Agent 生成界面时有据可依，而非靠一句「做得像 Linear」猜测。VoltAgent 的贡献是把这套格式做成可直接取用的品牌目录，并配套 getdesign.md 网站与 getdesign CLI 一键安装。
+
+<Callout title="口径说明">
+  星数与单日增量为 2026-12-06 社区聚合口径，随时间漂移，只作热度锚点。84 份文件、46,710 行、1,655 条警告等数字来自第三方对全仓运行 Google Labs 官方 @google/design.md v0.4.0 linter 的实测，非 VoltAgent 官方口径；仓库自述的品牌数与审计口径存在漂移（见下文），引用时请以审计日期为准。
+</Callout>
+
+## 第一笔账：84 份规范里只有 74 份是机器可编译的
+
+| 维度 | 新格式（74 份） | 旧格式（10 份） |
+| --- | --- | --- |
+| 结构 | YAML frontmatter token 加 11 个无编号章节，版本标记 alpha | 编号 9 章节纯散文，无 YAML |
+| 导出结果 | 可编译为 Tailwind v4 主题、CSS 变量或 W3C token | 导出为空主题块，token 全部丢失 |
+| 涉及品牌 | Linear、Stripe、Claude 等主流样本 | kraken、lamborghini、lovable、mastercard、runwayml、sanity、spotify、starbucks、tesla、theverge |
+| 已知缺口 | 43 份在 Known Gaps 章节自认缺口 | 无 token 层，Agent 只能读散文猜数值 |
+
+以 linear.app 为例，新格式把画布色钉在 #010102 而非纯黑、卡片分四级阶梯、强调色 #5e6ad2 只许用于主按钮与焦点环、80px 标题配负字距——这类精确值正是散文式「极简风」给不出的。导出命令可直接生成 Tailwind 主题变量，工程上可复用。
+
+审计结论一：目录的真实可用面是 74 份而非 84 份。选到旧格式品牌时，导出链路静默产出空主题，页面会回退到默认样式且不报错——采用前先确认目标文件带 YAML frontmatter，是这套免费目录的第一道门槛。
+
+## 第二笔账：0 份干净通过，1,655 条警告分三类
+
+第三方全量审计显示，84 份文件硬错误为 0，但干净通过数为 0，警告共 1,655 条：
+
+| 警告类型 | 数量 | 含义 |
+| --- | --- | --- |
+| 孤儿 token | 716 | frontmatter 声明了颜色与间距 token，却无任何组件配方引用 |
+| 未识别组件子键 | 709 | VoltAgent 使用 border、description 等丰富键，Google linter 只认 8 个键 |
+| WCAG 对比度告警 | 201 | 真实品牌按钮未达 4.5 比 1，如 Linear 悬停态 2.87 比 1、Claude 主按钮 3.28 比 1 |
+
+此外还有三处仓库漂移：全仓已无任何 preview.html 预览文件（预览迁至 getdesign.md 网站），但根 README 与贡献指南仍在宣传预览文件；README 列 83 个品牌、GitHub 有 84 个目录、CLI 列表有 86 个，三处计数互不一致；贡献指南明文拒绝新的 DESIGN.md 拉取请求，两个修复文档与新增技能的 PR 均已关闭未合并。
+
+审计结论二：警告的主体不是「写错了」，而是两套模式不兼容——VoltAgent 的富键表达超出了 Google linter 的校验面。把警告数当质量分会误判；正确的用法是只盯两类真问题：对比度告警决定无障碍是否达标，孤儿 token 决定导出主题是否完整。品牌色原样照搬必然继承品牌的无障碍短板，商用前需自行调暗或加深。
+
+## 第三笔账：免费的真成本是字体与上下文
+
+| 成本项 | 具体形态 | 口径 |
+| --- | --- | --- |
+| 专有字体 | 83/84 份引用品牌专有字体且多无回退栈，导出 CSS 直接写死字体名 | 全量审计；Linear Display 等无授权不可分发 |
+| 上下文占用 | 单文件平均约 3,701 词、约 29.4 KB，最大约 44 KB | 全量审计；每轮提示约烧 4,000 至 6,000 token |
+| 商标风险 | 高度复刻他人视觉识别可能触及商标与商业外观 | 社区榜单评述提示；仓库声明不拥有品牌视觉 |
+| 同质化 | 大家都抄同几家 admired 站点，网页趋同 | 社区榜单评述提示 |
+
+审计结论三：DESIGN.md 的正确姿势是「选一份、改字体、裁 token」，不是整文件塞进每轮对话。先把专有字体换成可分发的回退栈，再删掉与当前页面无关的组件 token，最后在 AGENTS.md 里显式指向该文件——文件放进目录并不会自动被 Agent 读取，这一步漏掉等于没装。
+
+## 可直接复用的安装与校验配置
+
+```bash
+# 1. 拉取一份品牌规范到项目根目录
+npx getdesign add linear.app --out ./DESIGN.md
+
+# 2. 校验 token 引用与 WCAG 对比度（先看告警再决定是否照搬品牌色）
+npx @google/design.md lint ./DESIGN.md
+
+# 3. 编译为 Tailwind v4 主题变量
+npx @google/design.md export ./DESIGN.md --format css-tailwind > src/styles/brand-theme.css
+```
+
+在 AGENTS.md 中补一行指向，否则 Agent 不会主动读它：
+
+```markdown
+- 界面生成前先读项目根目录 DESIGN.md：颜色、字阶、间距只许取其中 token；字体已替换为可分发回退栈，禁止改回品牌专有字体名。
+```
+
+### 避坑清单
+
+- 先查格式再导出：目标文件无 YAML frontmatter 即旧格式，导出为空主题，换一份新格式品牌或手动补 token。
+- 字体必须先行替换：83 份文件引用专有字体，导出的 CSS 写死字体名时页面会回退到系统衬线且不报错。
+- 对比度告警逐项过：品牌按钮未达 4.5 比 1 是常态，商用页面需调色达标，不能以「原品牌就这样」免责。
+- 裁剪后再进上下文：整文件平均约 3,700 词，只保留当前页面用到的颜色与组件 token。
+- 当教学参考不当克隆模板：高度复刻他人视觉识别有商标与同质化风险，借结构与阶梯、换自有品牌色更稳妥。
