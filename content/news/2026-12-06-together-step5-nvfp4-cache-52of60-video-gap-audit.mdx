@@ -1,0 +1,112 @@
+---
+title: "Together 上 Step 5 审计账：与官方同价 $1/$2.70、缓存第三跳才稳命中、NVFP4 端点没有自己的跑分——还有一个视频输入缺失的硬伤"
+description: "阶跃 Step 5 已上线 Together Serverless Inference（stepfun-ai/Step-5，NVFP4 量化）：输入 $1.00、缓存 $0.10、输出 $2.70，与阶跃官方定价分毫不差。Together 12 月 5 日实测给出了可复算的缓存账：60 次跟进请求 52 次读到约 95% 缓存，但前两跳常落空；89.4 万 Token 的针尖请求花 $0.8942。本文对账同价之下真正不同的四件事：量化与跑分的归属、缓存预热、推理回传的二次计费、以及 Together 版没有视频输入。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["Together AI", "StepFun", "Step 5", "NVFP4", "API 价格", "提示缓存"]
+readingTime: "7 分钟"
+sourceUrl: "https://www.together.ai/blog/step-5-api"
+sourceName: "Together AI Step 5 API 指南（2026-12-05 实测数据）；量化与上架口径引 Together 文档 Changelog，官方价对照阶跃定价页"
+featured: false
+---
+
+阶跃星辰的 Step 5 正式版 12 月 2 日本站已算过官方账（600B 总参、27B 激活、1M 上下文、$1.00/$2.70）。本周的新变量是渠道：**Together AI 已把 Step 5 上架 Serverless Inference**，模型串 `stepfun-ai/Step-5`，文档 Changelog 明确写了部署形态——**NVFP4 量化**、文本与图片输入、函数调用，定价输入 $1.00、输出 $2.70、缓存输入 $0.10（每百万 Token）。Together 12 月 5 日用真实请求跑了一组可复算的实测并公开了 usage 明细。这篇只算一件事：**同价之下，换渠道到底换来了什么、丢掉了什么。**
+
+<Callout type="info" title="核心结论速览">
+Together 版与阶跃官方**同价**，省钱不靠单价靠缓存形态：跟进请求第三跳起稳定读到约 95% 缓存，38,752 Token 的跟进请求实测 $0.0059，比首跳 $0.0389 便宜约 85%；但前两跳常 0 命中、缓存约一小时过期，冷启动预算必须按全价算。三个硬伤要写进选型表：端点是 NVFP4 量化部署，而 AA 40 分等跑分是阶跃官方口径，Together 未给量化端点做质量评测；推理内容回传进历史会被二次计费且 19 次工具回复里 6 次为 null；**Together 版只有文本与图片输入，官方版的视频输入没有**。视频任务留官方，文本 Agent 长上下文任务可以认真考虑 Together。
+</Callout>
+
+## 第一笔账：同价，但缓存的「预热曲线」决定真实账单
+
+三档价格与官方完全一致，差异全在缓存行为。Together 的提示缓存是自动的：请求以相同前缀开头时，共享部分按 $0.10 计费。他们的实测设计是九组序列，每组首跳约 39,000 Token 新参考文本，跟进请求同前缀加短问题、间隔 3–11 秒，共 60 次跟进：
+
+| 指标 | 实测结果 |
+| --- | --- |
+| 跟进请求总数 | 60 次 |
+| 读到约 95% 缓存的 | 52 次 |
+| 0 命中的 | 8 次（全部是各组第 1–2 跳） |
+| 第 3 跳起的命中率 | 45/45 全部命中 |
+| 缓存有效期 | 约 1 小时（尽力而为） |
+
+把两次真实 usage 拆开复算（单价：未命中 $1.00/M、命中 $0.10/M、输出 $2.70/M，输出含推理 Token）：
+
+| 请求 | 输入构成 | 输出 | 成本复算 |
+| --- | --- | --- | --- |
+| 首跳 | 38,757 全未命中 | 62 | 38,757×$1.00/M + 62×$2.70/M = **$0.0389** |
+| 跟进跳 | 38,752（其中命中 36,864） | 123（推理 93） | 1,888×$1.00/M + 36,864×$0.10/M + 123×$2.70/M = **$0.0059** |
+
+跟进跳比首跳便宜约 **85%**，且输出里 93/123 是推理 Token——推理计入输出价这条与官方一致。放大到文档问答场景（Together 给出的官方算例，本文已复算）：20 万 Token 文档首读加 2,000 输出为 $0.2054，同文档换问题按 95% 命中为 $0.0344，省约 83%。他们还跑了一次 894,064 Token 的针尖测试（事实埋在文本中部）：模型以 48 个输出 Token 正确返回，账单 $0.8942，其中 $0.8941 是输入——1M 上下文在 Together 端点上是真能塞满的，但塞满一次就是近 0.9 美元，缓存复用前先想清楚这段上下文会被问几次。
+
+预算口径因此要分三档写：**冷启动与前两跳按全价、第三跳起按 95% 命中、一小时以上间隔按重新冷启动**。按「平均命中率」做预算会在流量稀疏时系统性低估。
+
+## 第二笔账：NVFP4 端点借用了官方跑分，质量要自己验
+
+Together 指南里 Step 5 对 Preview 的对比表全部标注为阶跃自报口径：Artificial Analysis Intelligence Index 40 对 29（每任务输出 Token 少 53%）、Terminal-Bench 4.1 成功率 44.4% 对 33.8%（少 63%）、DeepSWE 74.8% 对 62.0%（少 45%）。这些数字的归属是阶跃的评测，不是 Together NVFP4 端点的评测。Together 自己在端点上做的验证是功能冒烟级：工具调用样本跑 20 次，19 次首跳正确发出带完整查询的 `run_sql` 调用并在第二跳收尾；图片样本正确读出看板四列标题；89.4 万 Token 针尖命中。这些证明端点**能用**，不证明量化后**同分**。
+
+NVFP4 是 4 位浮点量化，600B 权重压到约四分之一显存占用，这正是 Serverless 能以 $1 输入价跑 27B 激活 MoE 的原因。量化对长上下文检索、工具调用格式稳定性的影响通常小，但「通常」不能写进生产预算。正确做法是把阶跃的 40 分当作**上限参照**，用自己的任务集在 Together 端点上跑一轮回归：固定 50–100 条真实 Agent 任务，对比官方端点与 Together 端点的成功率、每任务 `completion_tokens` 总和与工具调用格式错误率，再决定流量切分。
+
+## 第三笔账：推理回传的二次计费与 null 字段
+
+Together 端点把推理放在回复的 `reasoning_content` 字段，usage 的输出计数包含推理 Token。两个实测细节会直接变成账单与 bug：
+
+- **回传即二次计费**：工具调用循环的标准写法是把助手回复原样追加进历史。追加进去的推理内容在下一跳按**输入价**再收一次。推理越长、多步越多，这笔「历史税」越大。优化手段是只回传工具调用结构、截断或丢弃推理文本——但要先验证丢弃后多步一致性不下降。
+- **字段可为 null**：19 次工具调用回复中 13 次带 `reasoning_content`，6 次为 null。任何假设「推理字段恒存在」的解析代码都会在约三分之一的工具回复上踩空。流式模式下推理增量先于正文增量到达，前端要分开渲染。
+
+下面这段可直接复用的调用骨架把三条都处理了：前缀放参考资料（吃缓存）、问题放最后、推理不回传、null 安全：
+
+```python
+from together import Together
+
+client = Together()  # 读取 TOGETHER_API_KEY 环境变量
+MODEL = "stepfun-ai/Step-5"
+
+def ask(reference: str, question: str, tools: list) -> str:
+    # 参考资料固定放前缀：第三跳起约 95% 命中缓存（$0.10/M）
+    messages = [
+        {"role": "system", "content": reference},
+        {"role": "user", "content": question},
+    ]
+    for _ in range(5):  # 模型调用上限，防工具循环失控
+        resp = client.chat.completions.create(
+            model=MODEL, messages=messages, tools=tools)
+        reply = resp.choices[0].message
+        if not reply.tool_calls:
+            return reply.content
+        turn = reply.model_dump(exclude_none=True)
+        turn.pop("reasoning_content", None)  # 不回传推理，避免二次计费
+        messages.append(turn)
+        for call in reply.tool_calls:
+            result = run_tool(call.function.name, call.function.arguments)
+            messages.append({"role": "tool",
+                             "tool_call_id": call.id,
+                             "content": result})
+    return "工具循环未在 5 跳内收尾，请检查任务拆分"
+
+def run_tool(name: str, arguments: str) -> str:
+    raise NotImplementedError("替换为你的只读工具实现")
+```
+
+## 第四笔账：同货架横向比，Step 5 不是最便宜的那档
+
+把 Together 同期货架上四个 1M 上下文模型按同一口径排开（价格引 Together 文档 Changelog 现行条目），Step 5 的位置很清楚：
+
+| 模型（Together） | 输入 | 缓存 | 输出 | 3:1 混合价* | 量化 |
+| --- | --- | --- | --- | --- | --- |
+| DeepSeek-V4.1-Flash-1017-fast | $0.60 | $0.012 | $2.40 | $1.05 | FP8 |
+| 腾讯 Hy4 | $0.834 | $0.042 | $2.501 | $1.25 | NVFP4 |
+| **Step 5** | **$1.00** | **$0.10** | **$2.70** | **$1.43** | **NVFP4** |
+| Qwen4-Max | $1.425 | $0.071 | $4.275 | $2.14 | 未标注 |
+
+*混合价 = (3×输入 + 1×输出) / 4，每百万混合 Token，本文复算。
+
+读法：Step 5 的输出价比 Qwen4-Max 低约 37%，但缓存价是 Hy4 的约 2.4 倍、DeepSeek fast 档的约 8 倍——**上下文越长、复用越多，Step 5 的缓存劣势越明显**；反之输出密集型任务（长代码生成、长推理）Step 5 占优。选型顺序应该是先看任务的输入输出比与缓存复用率，再看单价表。
+
+最后是模态硬伤：阶跃官方 Step 5 支持文本、图片、**视频**输入（最大输出 64K）；Together 版只有文本与图片，指南未声明最大输出上限。视频理解任务直接留官方端点；长输出任务在 Together 上线前先实测输出截断点，不要默认它与官方同为 64K。Together 模型页标注 Serverless 99.9% SLA，但高需求时仍受速率限制约束（指南指向其 rate limits 页），生产流量要配重试与退避。
+
+## 结论
+
+Together 版 Step 5 的定位是**同价换形态**：用 NVFP4 量化换来 Serverless 免运维与 OpenAI 兼容接口，用自动缓存换来第三跳起约 85% 的跟进折扣；代价是跑分要自证、视频输入缺失、推理回传要管住。适合已经在 Together 上跑多模型路由的团队把 Step 5 作为输出密集型 Agent 的一档候选；单模型重度用户且需要视频或官方支持的，继续直连阶跃。两条线价格相同，切换成本主要在验证，不在账单。
+
+---
+
+*数据口径：价格、缓存实测、工具调用与针尖结果引 Together AI Step 5 指南（请求于 2026-12-05 执行，本文已逐项复算）；NVFP4 与上架信息引 Together 文档 Changelog；跑分对比为阶跃自报口径，Together 未对量化端点做质量评测；官方模态与 64K 输出上限引阶跃官方文档（本站 12 月 2 日 Step 5 正式版报道）。横向价格为 Changelog 现行条目，下单前请复核定价页。*
