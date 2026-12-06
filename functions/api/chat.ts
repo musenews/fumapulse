@@ -355,150 +355,224 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   };
 
   const candidates = buildFallbackOrder(body.model);
-  let upstream: Response | null = null;
-  let usedModel: AllowedModel = candidates[0];
-  let usedProvider: 'gemini' | 'deepseek' = 'gemini';
-  let lastStatus = 502;
-  let lastErrMsg = '上游服务暂不可用';
-
-  for (const model of candidates) {
-    const isDeepseek = model === 'deepseek-chat';
-    if (isDeepseek && !deepseekKey) continue;
-    if (!isDeepseek && !apiKey) continue;
-    if (isDeepseek && hasInlineAttachment) {
-      lastErrMsg = 'DeepSeek 不支持图片/PDF/音频附件，请切换 Gemini 模型';
-      continue;
-    }
-    const url = isDeepseek
-      ? `${deepseekBase}/chat/completions`
-      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: isDeepseek
-          ? {
-              Authorization: `Bearer ${deepseekKey}`,
-              'Content-Type': 'application/json',
-            }
-          : {
-              'x-goog-api-key': apiKey,
-              'Content-Type': 'application/json',
-            },
-        body: JSON.stringify(isDeepseek ? deepseekPayload : geminiPayload),
-      });
-
-      if (res.ok && res.body) {
-        upstream = res;
-        usedModel = model;
-        usedProvider = isDeepseek ? 'deepseek' : 'gemini';
-        break;
-      }
-
-      lastStatus = res.status;
-      const errText = await res.text().catch(() => '');
-      try {
-        const parsed = JSON.parse(errText) as {
-          error?: { message?: string } | string;
-        };
-        lastErrMsg =
-          (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ||
-          errText.slice(0, 200) ||
-          `HTTP ${res.status}`;
-      } catch {
-        lastErrMsg = errText.slice(0, 200) || `HTTP ${res.status}`;
-      }
-
-      if (![429, 500, 502, 503, 504, 404].includes(res.status)) {
-        break;
-      }
-    } catch (err) {
-      lastErrMsg = err instanceof Error ? err.message : '网络请求异常';
-    }
-  }
-
-  if (!upstream || !upstream.body) {
-    const friendly =
-      lastStatus === 429
-        ? '今日免费额度暂时拥挤或触发限流，请稍等片刻再试。'
-        : `月球信号暂时波动（${lastStatus}）：${lastErrMsg}`;
-    return jsonError(request, lastStatus === 429 ? 429 : 502, friendly);
-  }
-
+  const requestedModel = candidates[0];
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
-  const upstreamReader = upstream.body.getReader();
-  const requestedModel = candidates[0];
+
+  // Timeouts: a hung upstream must never leave the client stuck on
+  // "思考中" forever. Connect waits at most CONNECT_TIMEOUT_MS per
+  // candidate; a mid-stream silence longer than STALL_TIMEOUT_MS ends
+  // the attempt. Heartbeats keep the SSE connection visibly alive so
+  // proxies do not silently drop it while the model thinks.
+  const CONNECT_TIMEOUT_MS = 15_000;
+  const STALL_TIMEOUT_MS = 30_000;
+  const HEARTBEAT_MS = 8_000;
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const emit = (obj: Record<string, unknown>) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
       };
+      const heartbeat = setInterval(() => {
+        try {
+          emit({ type: 'ping' });
+        } catch {
+          // stream already closed
+        }
+      }, HEARTBEAT_MS);
 
-      emit({
-        type: 'meta',
-        model: usedModel,
-        fallback: usedModel !== requestedModel,
-      });
+      let lastStatus = 502;
+      let lastErrMsg = '上游服务暂不可用';
+      let delivered = false;
 
-      let buffer = '';
       try {
-        while (true) {
-          const { done, value } = await upstreamReader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
+        emit({ type: 'ping' });
 
-          const lines = buffer.split(/\r?\n/);
-          buffer = lines.pop() ?? '';
+        for (const model of candidates) {
+          const isDeepseek = model === 'deepseek-chat';
+          if (isDeepseek && !deepseekKey) continue;
+          if (!isDeepseek && !apiKey) continue;
+          if (isDeepseek && hasInlineAttachment) {
+            lastErrMsg = 'DeepSeek 不支持图片/PDF/音频附件，请切换 Gemini 模型';
+            continue;
+          }
+          const url = isDeepseek
+            ? `${deepseekBase}/chat/completions`
+            : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
 
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line.startsWith('data:')) continue;
-            const jsonStr = line.slice(5).trim();
-            if (!jsonStr || jsonStr === '[DONE]') continue;
-
-            try {
-              if (usedProvider === 'deepseek') {
-                const chunk = JSON.parse(jsonStr) as {
-                  choices?: Array<{ delta?: { content?: string } }>;
-                };
-                const text = chunk.choices?.[0]?.delta?.content;
-                if (typeof text === 'string' && text.length > 0) {
-                  emit({ type: 'delta', text });
-                }
-              } else {
-                const chunk = JSON.parse(jsonStr) as {
-                  candidates?: Array<{
-                    content?: {
-                      parts?: Array<{ text?: string; thought?: boolean }>;
-                    };
-                  }>;
-                };
-                const parts = chunk.candidates?.[0]?.content?.parts ?? [];
-                for (const part of parts) {
-                  if (part.thought) continue;
-                  if (typeof part.text === 'string' && part.text.length > 0) {
-                    emit({ type: 'delta', text: part.text });
+          const connectAbort = new AbortController();
+          const connectTimer = setTimeout(() => connectAbort.abort(), CONNECT_TIMEOUT_MS);
+          let res: Response;
+          try {
+            res = await fetch(url, {
+              method: 'POST',
+              signal: connectAbort.signal,
+              headers: isDeepseek
+                ? {
+                    Authorization: `Bearer ${deepseekKey}`,
+                    'Content-Type': 'application/json',
                   }
+                : {
+                    'x-goog-api-key': apiKey,
+                    'Content-Type': 'application/json',
+                  },
+              body: JSON.stringify(isDeepseek ? deepseekPayload : geminiPayload),
+            });
+          } catch (err) {
+            clearTimeout(connectTimer);
+            lastStatus = 504;
+            lastErrMsg =
+              err instanceof Error && err.name === 'AbortError'
+                ? `${model} 连接超时`
+                : err instanceof Error
+                  ? err.message
+                  : '网络请求异常';
+            continue;
+          }
+          clearTimeout(connectTimer);
+
+          if (!res.ok || !res.body) {
+            lastStatus = res.status;
+            const errText = await res.text().catch(() => '');
+            try {
+              const parsed = JSON.parse(errText) as {
+                error?: { message?: string } | string;
+              };
+              lastErrMsg =
+                (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ||
+                errText.slice(0, 200) ||
+                `HTTP ${res.status}`;
+            } catch {
+              lastErrMsg = errText.slice(0, 200) || `HTTP ${res.status}`;
+            }
+            if (![429, 500, 502, 503, 504, 404].includes(res.status)) {
+              break;
+            }
+            continue;
+          }
+
+          emit({
+            type: 'meta',
+            model,
+            fallback: model !== requestedModel,
+          });
+
+          const reader = res.body.getReader();
+          let buffer = '';
+          let gotDelta = false;
+          let stalled = false;
+
+          try {
+            while (true) {
+              const readPromise = reader.read();
+              const timeoutPromise = new Promise<'stall'>((resolve) =>
+                setTimeout(() => resolve('stall'), STALL_TIMEOUT_MS),
+              );
+              const result = await Promise.race([readPromise, timeoutPromise]);
+              if (result === 'stall') {
+                stalled = true;
+                void reader.cancel().catch(() => {});
+                break;
+              }
+              const { done, value } = result;
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+
+              const lines = buffer.split(/\r?\n/);
+              buffer = lines.pop() ?? '';
+
+              for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line.startsWith('data:')) continue;
+                const jsonStr = line.slice(5).trim();
+                if (!jsonStr || jsonStr === '[DONE]') continue;
+
+                try {
+                  if (isDeepseek) {
+                    const chunk = JSON.parse(jsonStr) as {
+                      choices?: Array<{ delta?: { content?: string } }>;
+                    };
+                    const text = chunk.choices?.[0]?.delta?.content;
+                    if (typeof text === 'string' && text.length > 0) {
+                      gotDelta = true;
+                      emit({ type: 'delta', text });
+                    }
+                  } else {
+                    const chunk = JSON.parse(jsonStr) as {
+                      candidates?: Array<{
+                        content?: {
+                          parts?: Array<{ text?: string; thought?: boolean }>;
+                        };
+                      }>;
+                    };
+                    const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+                    for (const part of parts) {
+                      if (part.thought) continue;
+                      if (typeof part.text === 'string' && part.text.length > 0) {
+                        gotDelta = true;
+                        emit({ type: 'delta', text: part.text });
+                      }
+                    }
+                  }
+                } catch {
+                  // ignore non-JSON SSE heartbeat lines
                 }
               }
-            } catch {
-              // ignore non-JSON SSE heartbeat lines
             }
+          } catch (err) {
+            lastErrMsg = err instanceof Error ? err.message : '流式传输中断';
+            if (gotDelta) {
+              emit({ type: 'error', message: '回复中途信号中断，请重试。' });
+              delivered = true;
+            }
+            continue;
           }
+
+          if (stalled) {
+            lastStatus = 504;
+            lastErrMsg = `${model} 回复超时`;
+            if (gotDelta) {
+              emit({ type: 'error', message: '回复中途超时了，请重试。' });
+              delivered = true;
+              break;
+            }
+            continue;
+          }
+
+          if (gotDelta) {
+            emit({ type: 'done' });
+            delivered = true;
+            break;
+          }
+          // Stream ended with no visible text (e.g. only thought parts):
+          // treat as a failed attempt and try the next candidate.
+          lastErrMsg = `${model} 未返回内容`;
         }
-        emit({ type: 'done' });
+
+        if (!delivered) {
+          const friendly =
+            lastStatus === 429
+              ? '今日免费额度暂时拥挤或触发限流，请稍等片刻再试。'
+              : `月球信号暂时波动（${lastStatus}）：${lastErrMsg}`;
+          emit({ type: 'error', message: friendly });
+        }
       } catch (err) {
-        emit({
-          type: 'error',
-          message: err instanceof Error ? err.message : '流式传输中断',
-        });
+        try {
+          emit({
+            type: 'error',
+            message: err instanceof Error ? err.message : '流式传输中断',
+          });
+        } catch {
+          // stream already closed
+        }
       } finally {
-        controller.close();
+        clearInterval(heartbeat);
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
       }
-    },
-    cancel() {
-      void upstreamReader.cancel();
     },
   });
 

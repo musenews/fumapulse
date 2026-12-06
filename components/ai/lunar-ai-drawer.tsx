@@ -282,38 +282,45 @@ ${candText}
 只输出一个 JSON 对象，不要输出任何其他文字：{"index":候选编号,"text":"正确选项原文"}`;
 
     const callModel = async (tryModel: string): Promise<QuizAnswer | null> => {
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: tryModel,
-          messages: [{ role: 'user', text: prompt }],
-        }),
-      });
-      if (!res.ok || !res.body) return null;
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let full = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() ?? '';
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr) continue;
-          try {
-            const ev = JSON.parse(jsonStr) as { type: string; text?: string };
-            if (ev.type === 'delta' && ev.text) full += ev.text;
-          } catch {
-            // ignore malformed SSE chunk
+      // Hard cap per attempt so a stalled stream cannot hang the quiz:
+      // on timeout this returns null and the caller falls through to
+      // the next model, then to the local answer.
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 40_000);
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: tryModel,
+            messages: [{ role: 'user', text: prompt }],
+          }),
+        });
+        if (!res.ok || !res.body) return null;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let full = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const jsonStr = line.slice(5).trim();
+            if (!jsonStr) continue;
+            try {
+              const ev = JSON.parse(jsonStr) as { type: string; text?: string };
+              if (ev.type === 'delta' && ev.text) full += ev.text;
+            } catch {
+              // ignore malformed SSE chunk
+            }
           }
         }
-      }
       const jsonMatch = full.match(/\{[\s\S]*\}/);
       if (!jsonMatch) return null;
       const parsed = JSON.parse(jsonMatch[0]) as {
@@ -341,6 +348,11 @@ ${candText}
         score: chosen.score,
         viaAI: true,
       };
+      } catch {
+        return null;
+      } finally {
+        window.clearTimeout(timer);
+      }
     };
 
     try {
@@ -514,6 +526,19 @@ ${candText}
       const controller = new AbortController();
       abortRef.current = controller;
 
+      // Watchdog: if the stream goes silent (dead connection, stalled
+      // upstream), abort instead of leaving the UI on "思考中" forever.
+      // Server heartbeats arrive every ~8s while healthy, so 25s of
+      // silence means the connection is truly stuck.
+      let lastChunkAt = Date.now();
+      let watchdogFired = false;
+      const watchdog = window.setInterval(() => {
+        if (Date.now() - lastChunkAt > 25_000) {
+          watchdogFired = true;
+          controller.abort();
+        }
+      }, 5_000);
+
       try {
         // Keep heavy binary inline attachments only on the last 2 turns so follow-ups stay snappy
         const payloadMessages = nextHistory.slice(-14).map((m, idx, arr) => {
@@ -560,10 +585,13 @@ ${candText}
 
         const decoder = new TextDecoder();
         let buffer = '';
+        let sawDelta = false;
+        let sawError = false;
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          lastChunkAt = Date.now();
           buffer += decoder.decode(value, { stream: true });
 
           const lines = buffer.split(/\r?\n/);
@@ -593,12 +621,14 @@ ${candText}
                   ),
                 );
               } else if (ev.type === 'delta' && ev.text) {
+                sawDelta = true;
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantId ? { ...m, text: m.text + ev.text } : m,
                   ),
                 );
               } else if (ev.type === 'error' && ev.message) {
+                sawError = true;
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantId
@@ -612,8 +642,31 @@ ${candText}
             }
           }
         }
+        if (!sawDelta && !sawError) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId && !m.text
+                ? { ...m, text: '模型这次没有返回内容，换个问法或稍后再试。', error: true }
+                : m,
+            ),
+          );
+        }
       } catch (err) {
-        if ((err as { name?: string })?.name !== 'AbortError') {
+        if (watchdogFired) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId
+                ? m.text
+                  ? { ...m, text: `${m.text}\n\n（信号中断，回复可能不完整）` }
+                  : {
+                      ...m,
+                      text: '月球信号超时了（25 秒没收到新内容），检查一下网络再发一次。',
+                      error: true,
+                    }
+                : m,
+            ),
+          );
+        } else if ((err as { name?: string })?.name !== 'AbortError') {
           const msg = err instanceof Error ? err.message : '网络异常，请稍后再试';
           setMessages((prev) =>
             prev.map((m) =>
@@ -622,6 +675,7 @@ ${candText}
           );
         }
       } finally {
+        window.clearInterval(watchdog);
         abortRef.current = null;
         setStreaming(false);
       }
