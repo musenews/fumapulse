@@ -1,0 +1,85 @@
+---
+title: "Gemini 4 持久缓存审计账：被逐出内存的前缀能在 SSD 躺 12 小时——95% 折扣不变，但「12 小时」是上限不是承诺，store=False 也关不掉它"
+description: "Google 12 月 4 日在 Gemini API 更新日志中上线 durable implicit caching：Gemini 4 被逐出内存的隐式缓存前缀可转入加密 SSD 最长保留 12 小时、无额外存储费，SSD 命中与内存命中同享 95% 缓存折扣。本文按官方缓存文档对账：4,096 token 门槛、内存 24 小时与 SSD 12 小时两层上限、ZDR 项目被排除，以及 store=False 仍会写 SSD 这条隐私暗坑。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["Gemini API", "Gemini 4", "上下文缓存", "durable implicit caching", "API 成本", "ZDR"]
+readingTime: "6 分钟"
+sourceUrl: "https://ai.google.dev/gemini-api/docs/changelog"
+sourceName: "Google Gemini API 官方更新日志 2026-12-04 条目（Durable implicit caching）· 官方 Context caching 文档（ai.google.dev/gemini-api/docs/caching）交叉核对"
+featured: false
+---
+
+## 发生了什么：缓存多了一层「冷藏柜」
+
+Google 在 12 月 4 日的 Gemini API 更新日志里加了一条：Gemini 4 模型被逐出内存（RAM）的隐式缓存前缀，现在可以转存到加密的持久存储（SSD），最长保留 12 小时，目的是提高缓存命中率，且不收额外存储费。持有已批准零数据保留（ZDR）例外的项目不在此列，继续只用内存缓存。
+
+背景先说清：Gemini 4 只有隐式缓存，没有显式 `cachedContents` 那种可钉住、可设 TTL 的缓存。请求前缀（系统指令、工具定义、参考文档等）只要与近期请求从第一个 token 起完全一致、且超过模型门槛，命中的输入 token 就按缓存价计费。12 月 4 日之前，前缀被逐出内存就没了；之后，它可能先在 SSD 里躺一阵。
+
+<Callout title="口径说明">
+  本文数字全部来自 Google 官方更新日志与缓存文档（12 月 6 日核查）。隐式缓存官方明示为 opportunistic（机会性）：不保证保留窗口、不保证省钱。12 小时是 SSD 层的保留上限，不是「存满 12 小时」的承诺；内存层上限为 24 小时，同样是 best-effort。价格按官方定价页口径：Gemini 4 缓存输入价为标准输入价的 5%（即 95% 折扣），SSD 命中与内存命中同价。
+</Callout>
+
+## 第一笔账：两层上限与 95% 折扣到底值多少钱
+
+官方缓存文档把机制写得很细，值得逐项对账：
+
+- **门槛**：Gemini 4 四个型号（Neon、Carbon、Hydrogen、Argon）隐式缓存最低输入均为 4,096 token，低于门槛不缓存。
+- **折扣**：Gemini 4 缓存输入 token 便宜 95%，且 Standard、Flex、Batch、Priority 四档全适用；Gemini 3.8/3.6 Flash 为 90%。
+- **两层保留**：缓存条目先在内存，best-effort TTL 最长 24 小时；被逐出后，Gemini 4 可转入 SSD 最长再放 12 小时（Gemini 3 及更早只留在内存）。两层都可能因容量与路由提前逐出，官方直言「预热或周期性保活请求不保证前缀留存」。
+- **隔离与加密**：条目按项目隔离、永不跨项目复用；SSD 数据用 Google 默认加密，付费服务数据不用于训练。
+
+把折扣换算成钱：以 Carbon 标准价每百万输入 token 4.00 美元、缓存价 0.20 美元计（官方 12 月 1 日定价条目），一段 10 万 token 的固定前缀（长系统提示加工具定义加参考文档，Agent 场景很常见）全价是 0.40 美元，命中缓存是 0.02 美元，单次省 0.38 美元。SSD 层的价值不在折扣率（与内存相同），而在命中概率：隔几小时才来一轮的低频 Agent、夜间批处理、用户隔天回来续聊的会话，之前大概率冷启动全价，现在多了一次以 5% 价格命中的机会。但请注意审计结论：官方不公布命中率提升幅度，「提高命中率」是定性目标，任何预算模型里都不应把 12 小时当作确定性 TTL 去乘以调用量。
+
+| 项目 | 内存层（原有） | SSD 持久层（12 月 4 日新增） |
+| --- | --- | --- |
+| 适用模型 | Gemini 2.5 及更新全部型号 | 仅 Gemini 4 |
+| 保留上限 | 最长 24 小时（best-effort） | 被逐出后最长 12 小时（best-effort） |
+| 缓存折扣 | Gemini 4 为 95% | 与内存命中相同，95% |
+| 存储费 | 无 | 无额外存储费 |
+| 保证程度 | 无保证，容量/路由决定逐出 | 无保证，上限不是承诺 |
+| ZDR 例外项目 | 可用 | 不可用，保持纯内存 |
+
+## 第二笔账：三条容易踩的暗坑
+
+**第一，`store=False` 关不掉 SSD。** 官方文档专门用 callout 说明：在 Interactions API 上设置 `store=False` 只是关闭服务端会话存储，隐式缓存（包括 Gemini 4 的 SSD 持久层）照常工作。也就是说，你以为「不存会话」等于「不落盘」，实际前缀仍可能在加密 SSD 里躺到 12 小时。合规上真正的开关是 ZDR 例外：拿到批准的项目自动退出 SSD 层。做数据驻留评估时，这条要写进清单。
+
+**第二，前缀顺序比缓存层数更决定成败。** Gemini 4 按固定四段顺序序列化请求：模型配置（含 `thinking_level`，排第一，改它会让整个前缀失效）、工具与函数声明（排在 `system_instruction` 之前）、系统指令、对话历史与用户输入。从第一个 token 起逐字匹配，第一个不同 token 之后全部失效。实操含义：会话中途改 `thinking_level` 等于清缓存；增删或重排非延迟工具会连带打掉系统指令与全部历史；把时间戳、UUID、会话 ID 写进系统指令是自杀式写法，应放到最后一条用户消息里。12 月 3 日上线的 `system_input`（会话中途改系统指令且不失效缓存，本站已另文覆盖）正是为绕开第三段失效而生，与 SSD 层是两件不同的事，不要混为一谈。
+
+**第三，命中要自己验，别靠感觉。** 官方建议读响应元数据：Interactions API 看 `usage.total_cached_tokens` 与 `usage.total_input_tokens` 的比值。没有这个回读，你无法区分「SSD 救回了命中」与「本来就没命中」，更无法向财务证明缓存省了钱。
+
+## 可直接复用的验证脚本
+
+下面这段按官方缓存文档的示例改写：同一段超过 4,096 token 的固定前缀发两次，第二次读回命中率。把前缀换成你自己的系统提示与工具定义，隔几小时再跑第三次，就能测出 SSD 层对你的流量形状到底有没有用。
+
+```python
+from google import genai
+
+client = genai.Client()
+
+# 固定前缀：系统指令 + 工具定义 + 参考文档，必须逐字稳定且 > 4,096 token
+shared_prefix = open("agent_prefix.txt", encoding="utf-8").read()
+system_instruction = "Answer using only the reference material above."
+
+def ask(question: str) -> tuple[str, float]:
+    resp = client.interactions.create(
+        model="gemini-4-neon",
+        system_instruction=system_instruction,
+        input=f"{shared_prefix}\n\nQuestion: {question}",
+    )
+    cached = resp.usage.total_cached_tokens or 0
+    total = resp.usage.total_input_tokens or 1
+    return resp.output_text, cached / total
+
+# 第一次：填充缓存（大概率 0% 命中）
+_, rate1 = ask("Summarize the escalation policy.")
+# 第二次：同前缀，应命中内存层
+_, rate2 = ask("What is the SLA response time?")
+print(f"call1 hit={rate1:.1%}  call2 hit={rate2:.1%}")
+# 审计用法：间隔 3-6 小时后重跑 ask()，命中率不归零才说明 SSD 层对你有效；
+# 若项目已批准 ZDR 例外，SSD 层不存在，间隔命中应按纯内存预期评估。
+```
+
+## 结论
+
+这笔账的定性很简单：Google 给 Gemini 4 的隐式缓存加了一层免费的冷存储，折扣率没变（95%），变的是低频、长间隔流量多了一次低价命中的机会。采信方式应是「机会性红利」而非「确定性降本」：预算仍按无缓存全价做，命中省下的部分记为浮动收益，并用 `total_cached_tokens` 逐月回读验证。隐私侧记住两句话：`store=False` 不等于不落盘，真正的退出开关是 ZDR 例外。至于命中率到底能涨多少，官方没有给数——谁给你报一个百分比，谁就是在编。

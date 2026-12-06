@@ -1,0 +1,72 @@
+---
+title: "Nemotron Bolt E2B 审计账：2GB 装下 5B 模型——工具调用赢了原厂 Gemma，长上下文检索却输给 Qwen3.5-2B 近 13 分"
+description: "NVIDIA 12 月 4 日在 Hugging Face 上架 Nemotron-3.5-Bolt-E2B-2GB：以 Gemma-4-E2B-it 为底座、用自家 E4B 当教师蒸馏出的 5B 总参、2B 有效参数小模型，Q4_K_M 量化、64K 上下文、OpenMDW-1.1 许可。本文按官方模型卡对账：指令遵循与工具调用多项胜过原厂与 Qwen3.5-2B，但 Tau2 与 RULER 64K 两项关键短板被对手拉开，量化还吃掉 RelyToolBench 近 8 分。"
+date: "2026-12-06"
+category: "开源生态"
+tags: ["NVIDIA Nemotron", "Bolt E2B", "Gemma 4", "端侧模型", "llama.cpp", "OpenMDW"]
+readingTime: "6 分钟"
+sourceUrl: "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB"
+sourceName: "NVIDIA Hugging Face 官方模型卡 nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB（GA 2026-12-04，含完整基准表与 Quick Start）"
+featured: false
+---
+
+## 发生了什么：NVIDIA 把 Gemma 4 的最小档又蒸馏了一遍
+
+NVIDIA 于 12 月 4 日在 Hugging Face 发布 Nemotron-3.5-Bolt-E2B-2GB（GA）。它的底座不是自研架构，而是 Google 的 Gemma-4-E2B-it：NVIDIA 用自家更大的 Bolt-E4B 作教师、通过 on-policy distillation（同策略蒸馏）做后训练，训练环境与 E4B 的 GRPO 训练相同，工具链为 NeMo RL 与 NeMo Gym，后训练数据截止 2026 年 5 月。定位写得很直白：低内存、低首 token 延迟的本地语音与设备助手、交互式 persona、嵌入式界面，强调多轮工具调用、指令遵循与输入 grounding。
+
+规格账先摆齐：总参数 5B、有效参数 2B（E2B 即 effective 2B，权重体积按 5B 算、每 token 计算量按约 2B 算，这是 Gemma 家族的命名口径，选型时别把「2B」当成 2B 权重的内存占用）；本仓库为 Q4_K_M 量化 GGUF 版，另有 BF16 全精度仓库；上下文输入输出各最高 64K；纯文本进出（注意：BF16 兄弟仓库走 Gemma4 条件生成实现，含视觉组件，本 2GB 版模型卡明确为 Text/text）；许可 OpenMDW-1.1，底座 Gemma 4 为 Apache 2.0，模型卡声明可商用与非商用。推荐采样温度 1.0、top_p 0.95，思考开关与会话模式都通过 chat template 参数控制。
+
+<Callout title="口径说明">
+  本文跑分全部来自 NVIDIA 官方模型卡自测表（BF16 与 Q4_K_M 两组，含 Gemma4-E2B-it 与 Qwen3.5-2B 对照），无第三方复跑。模型卡注脚：除 RoleBench Custom、EQ-Bench v3、RULER (64K) 外均在推理模式下评测；RoleBench Custom 为对 Gemma4-E4B-it 的胜率口径，与其他分数不可直接横比。内存体积为按参数量测算（社区测算：5.12B 参数 BF16 约 10.25GB、4-bit 约 2.56GB），实际 GGUF 文件大小以下载页为准。
+</Callout>
+
+## 第一笔账：赢在哪，输在哪
+
+模型卡的对照表信息量很大，审计结论可以收成三句：指令遵循与工具调用是真赢，长上下文检索与真实 Agent 任务是真输，量化损耗集中在工具调用上。
+
+赢的证据（Q4_K_M 组，Bolt-E2B 对 Gemma4-E2B-it 对 Qwen3.5-2B）：BFCL-v3 工具调用 62.26 对 59.74 对 56.41；IHEval 72.97 对 57.97 对 42.51，领先原厂 15 分；IFBench 49.83 对 35.88 对 46.04；InverseIFEval 38.31 对 31.10 对 10.60；RelyToolBench（原生函数调用）29.98 对 22.24 对 11.28；MultiChallenge 多轮 33.69 对 28.76 对 30.16。蒸馏确实把 E4B 教师的「听话与调工具」能力压进了小一号的身体里，这与它的设备助手定位严丝合缝。
+
+输的证据同样刺眼：Tau2-Bench（零售/航司类真实多轮 Agent 任务）32.83 对 25.42 对 35.85，Qwen3.5-2B 反超；RULER 64K 长上下文检索 79.18 对 77.92 对 92.02，Qwen 领先近 13 分——64K 窗口「能装下」不等于「找得到」，做长文档问答或大工具集路由的场景，这条短板直接决定选型；RAGTruth 69.88 对 65.40 对 73.77，同样是 Qwen 领先。EQ-Bench v3 情感类 29.56 也低于原厂 Gemma 的 31.50。
+
+量化损耗要单独记一笔：从 BF16 到 Q4_K_M，RelyToolBench 从 37.73 跌到 29.98（约 −7.8 分），MultiChallenge 从 36.13 跌到 33.69，GaRAGe 从 32.94 跌到 29.49；但 IFBench 反而微涨（49.08→49.83）。也就是说，「2GB 版」为体积付出的代价主要由工具调用精度承担——恰好是它的主打卖点。内存允许时优先 BF16 仓库（约 10GB 量级），2GB 版只适合内存硬约束的设备。
+
+| 基准（Q4_K_M） | Bolt-E2B | Gemma4-E2B-it（原厂） | Qwen3.5-2B | 审计读法 |
+| --- | --- | --- | --- | --- |
+| BFCL-v3 工具调用 | 62.26 | 59.74 | 56.41 | 蒸馏增益成立 |
+| IHEval | 72.97 | 57.97 | 42.51 | 大幅领先 |
+| IFBench 指令遵循 | 49.83 | 35.88 | 46.04 | 领先 |
+| RelyToolBench | 29.98 | 22.24 | 11.28 | 领先，但较 BF16 跌 7.8 分 |
+| Tau2-Bench 真实 Agent | 32.83 | 25.42 | 35.85 | 输给 Qwen |
+| RULER 64K 长文检索 | 79.18 | 77.92 | 92.02 | 输给 Qwen 近 13 分 |
+| RAGTruth | 69.88 | 65.40 | 73.77 | 输给 Qwen |
+
+## 第二笔账：部署条件与两个小坑
+
+部署路径是 llama.cpp：模型卡给出 Docker 镜像 `ghcr.io/ggml-org/llama.cpp:server-cuda13-b11459`、上下文 `-c 65536`、必须加 `--jinja`（chat template 依赖 Jinja 渲染，思考与会话模式开关都靠它，漏加会直接让控制参数失效）。两个小坑值得记：一是模型卡摘要表里 Deployment 写着「llama.cpp (recipe pending)」，但同页 Quick Start 已给出完整命令，文档内部口径不一致，照 Quick Start 走即可；二是支持操作系统仅列 Linux，硬件兼容列 Ampere A100、Blackwell、Hopper H100-80GB——端侧定位却只列数据中心卡，消费级与 ARM 设备要自己实测。vLLM 路径需加 `--enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4` 三个参数，模型卡有示例。
+
+```bash
+# 按 NVIDIA 模型卡 Quick Start：下载 Q4_K_M 并用 llama.cpp 起服务
+export MODEL_REPO=nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB
+export MODEL_FILE=Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf
+export MODEL_DIR="$PWD/bolt-models"
+
+hf download "$MODEL_REPO" "$MODEL_FILE" --local-dir "$MODEL_DIR"
+
+docker run --rm --gpus all \
+  -p 8000:8000 \
+  -v "$MODEL_DIR:/models:ro" \
+  ghcr.io/ggml-org/llama.cpp:server-cuda13-b11459 \
+  -m "/models/$MODEL_FILE" \
+  --alias nemotron-bolt \
+  --host 0.0.0.0 --port 8000 \
+  -c 65536 -ngl 999 --jinja
+
+# 验收要点（别只测聊天）：
+# 1) 用自家工具集跑 50 条多轮工具调用，对比 BF16 版的调用成功率（量化损耗主战场）
+# 2) 塞 48K-64K 长文档做定点检索，对照 RULER 79 分的预期，别拿它做长文问答主力
+# 3) 语音助手场景关思考（enable_thinking=False）测首 token 延迟，再决定默认模式
+```
+
+## 结论
+
+Bolt-E2B 是一次定位诚实的小模型蒸馏：它不宣称全面最强，而是把「听话、调工具、反应快」做进 2GB 量级的体积里，模型卡自测也确实支持这三项。选型规则可以写成一句：本地设备助手、语音交互、嵌入式工具路由，优先它（内存够就上 BF16）；长文档检索、RAG、Tau2 式复杂多轮办事，Qwen3.5-2B 的同档对照分数更硬。最后提醒许可口径：OpenMDW-1.1 不是 Apache 2.0，商用前请法务过一遍 OpenMDW 条款与 Gemma 4 底座的双重约束，别只看「可商用」三个字。
