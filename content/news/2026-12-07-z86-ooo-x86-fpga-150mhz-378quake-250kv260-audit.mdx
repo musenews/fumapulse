@@ -1,0 +1,97 @@
+---
+title: "z86 审计账：开源乱序 x86 在 FPGA 上跑出 Quake 37.8 FPS——但 250 美元的 KV260 只有 22.5 FPS，150 MHz 还高出最坏时序 43%"
+description: "nand2mario 的 z86 把 P6 风格乱序执行、完整 80 位 x87 与开源微码塞进 UltraScale+ FPGA，FULL 版在 150 MHz 下 DOOM 90.0 FPS、Quake 37.8 FPS。审计重点是分清三件事：250 美元板跑的是 LITE 版、最坏时序只到 104.7/114.7 MHz、平台固件并非全栈同一种开源许可。"
+date: "2026-12-07"
+category: "芯片与算力"
+tags: ["FPGA", "x86", "乱序执行", "开源硬件", "Pentium Pro", "Verilator"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/nand2mario/z86"
+sourceName: "nand2mario/z86 与 z86_pc 官方仓库 README、作者技术长文《Building z86》（2026-12-06 核查）"
+featured: true
+---
+
+## 发生了什么：一颗能启动 Windows 95/NT 与 Linux 的开源乱序 x86
+
+`z86` 是开发者 nand2mario 用 SystemVerilog 写出的 32 位 x86 处理器核，目标不是再做一颗顺序执行的复古兼容核，而是把 Intel P6 的三段式结构完整搬上 FPGA：顺序前端负责取指、变长解码、寄存器重命名与资源分配；乱序核心用保留站、重排序缓冲与多端口执行单元挖掘指令级并行；退休单元再按程序顺序提交结果、处理故障与分支恢复。仓库把自己描述为“据作者所知第一颗开源超标量乱序 x86 处理器”，实现 i686 与完整 80 位 x87 FPU，不支持 MMX/SSE，RTL 与微码均为 Apache 2.0。
+
+配套平台 `z86_pc` 把 CPU 核、ET4000 SVGA、Sound Blaster 16/OPL3、IDE、PS/2 与硬件调试器合成一台 Pentium Pro 级 PC。官方 README 列出的可启动系统包括 MS-DOS 6.22、FreeDOS、Windows 3.11、Windows 95 OSR2、Windows 98 SE、Windows NT 4.0 与 32 位 Linux 6.18。当前仓库已更新到 v0.2/v35 口径：预制 microSD 镜像 42 MiB 压缩、321 MiB 原始大小，一张卡同时包含 ZCU104 与 Kria KV260 的 bitstream。
+
+<Callout type="info">
+先把结论说清：z86 的价值不在“用 FPGA 替代现代 CPU”，而在补上开源硬件里长期缺席的一块——可读、可改、可验证的乱序 x86 RTL。性能数字必须按板卡与版本拆开看，250 美元的 KV260 与昂贵的 ZCU104 不是同一颗核心配置。
+</Callout>
+
+## 第一笔账：250 美元买到的是 LITE，不是 Pentium Pro 200
+
+z86 有两个编译期 profile。`Z86_PROFILE_FULL` 面向 ZCU104：4-1-1 解码、3 路重命名、40 项 ROB、16 项 5 端口保留站、16 KiB/16 KiB L1 与 512 KiB L2。`Z86_PROFILE_LITE` 面向 250 美元的 Kria KV260：1 解码/2 发射、8 KiB/8 KiB L1 与 256 KiB L2，但保留完整 80 位 x87。作者自己的定位很直白：LITE 在 150 MHz 下介于 Pentium 100 与 Pentium 133 之间，FULL 才接近 Pentium Pro 200。
+
+本站按仓库当前 v35 表复算相对值（真机中位数来自 Phil's Ultimate VGA Benchmark Database）：
+
+| 系统（150 MHz，除真机外） | 3DBench | PC Player | DOOM demo3 | Quake demo1 | 审计读法 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| z86 LITE（KV260） | 100.8 | 36.6 | 56.2 | 22.5 | Quake 为 Pentium 133 中位数的 93.0% |
+| Pentium 133 中位数 | 101.2 | 31.5 | 50.7 | 24.2 | LITE 的 VGA 项占优，纯 CPU/x87 的 Quake 仍略输 |
+| z86 FULL（ZCU104） | 154.7 | 61.8 | 90.0 | 37.8 | DOOM 为 Pentium Pro 200 的 126.4%，Quake 为 90.2% |
+| Pentium Pro 200 中位数 | 144.0 | 60.1 | 71.2 | 41.9 | FULL 靠集成零等待 VGA/DDR4 路径抬高 DOOM |
+
+这张表最容易被标题误读。DOOM 的 90.0 FPS 不能全部记在 CPU 头上，仓库明确写道 FULL 在 VGA 密集项上受益于集成显示路径；Quake 更能反映 CPU+x87 吞吐，FULL 的 37.8 FPS 仍低于真 Pentium Pro 200 的 41.9 FPS。换算每 MHz，FULL 的 Quake 是 0.252 FPS/MHz，真机是 0.2095 FPS/MHz，前者每时钟快约 20.3%，只是绝对时钟低 50 MHz。LITE 与 FULL 的差距同样硬：裸机 Dhrystone 中 FULL 为 1.0614 DMIPS/MHz，LITE 为 0.5195 DMIPS/MHz，前者约为后者的 2.04 倍。
+
+版本也要对齐。作者长文的 v0.1 表中 FULL 是 DOOM 84.8 FPS、Quake 35.2 FPS；当前仓库 v35 已升至 90.0 与 37.8 FPS，分别提高约 6.1% 与 7.4%。Linux CoreMark 也从 v0.1 的 383.34 升到 426.44，提高约 11.2%。引用旧截图或二手报道时，若还写 35 FPS，应标注那是 v0.1，不是当前仓库口径。
+
+## 第二笔账：150 MHz 是室温实机值，最坏时序只保证到 104.7/114.7 MHz
+
+FPGA 性能最怕把“能跑”写成“时序收敛”。z86 的 Vivado 2024.2.2 路由结果给出的最坏情况 Fmax 是：ZCU104 FULL 104.7 MHz，KV260 LITE 114.7 MHz；两者在室温实机上可靠运行到 150 MHz。也就是说，150 MHz 分别高出最坏工艺/电压/温度角约 43.3% 与 30.8%。这不是否定实机成绩，而是提醒读者：150 MHz 是作者板卡、室温与当前 bitstream 的实测上限，不是跨板卡、跨温度的保证值。复现时应先用 100 MHz 建立基线，再逐级升频并记录温度与稳定性。
+
+资源占用也决定了它不是“小核”。当前整机路由占用为：
+
+| 平台 | CLB LUT | LUT 占用 | RAMB36 等效 | URAM288 | 最坏 Fmax | 实机上限 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ZCU104 FULL | 184,958 | 80.3% | 147.5 / 312 | 24 / 96 | 104.7 MHz | 150 MHz |
+| Kria KV260 LITE | 95,617 | 81.6% | 109.0 / 144 | 16 / 64 | 114.7 MHz | 150 MHz |
+
+FULL 的 CPU+L2 单独占 168.8k LUT，LITE 为 79.5k LUT。两块板 LUT 都已用掉八成以上；LITE 的 BRAM 占用约 75.7%，比 FULL 的约 47.3% 更紧。想在 z86 旁再塞 AI 加速器、网络栈或更宽的内存控制器，不能只看剩余 LUT，还要同时看 BRAM、URAM 与布线拥塞。KV260 虽是 AMD 的 Vision AI 入门套件，z86 本身并不使用其 AI 推理定位；它把 FPGA 当作可重构的 PC 主板与 CPU 载体。
+
+## 第三笔账：CPU 与微码开源，不等于整机固件同一种许可
+
+z86 最有分量的工程资产有三件。第一是微架构：2,048 项 BTB、8,192 项 Gshare/Tournament 预测器、48B 指令流缓冲、40 项 ROB、16 项保留站、16-load/12-store MOB 与硬件页表遍历器。第二是微码：1,526 行三微操作符号汇编、12 个领域分组 `.asm` 文件、2K-triad MSROM 与误差小于 0.75 ULP 的 FPROM，作者称其为从零编写的 clean-room 微码。第三是验证方法：先用顺序 C 模拟器 `p6.c` 证明微操作语义，再用 86Box 做逐退休锁步协仿真，最后用仅约 470 LUT 的片上硬件调试器处理“开机 30–60 秒后才出现”的实机 bug。
+
+许可边界需要拆开写。z86 仓库 README 与 LICENSE 把 RTL 和微码置于 Apache 2.0；`z86_pc` 的固件来源则混合：`boot0.rom` 是 LGPL-2.1-or-later 的 Bochs BIOS，`boot1.rom` 是 ET4000 SVGA 所需的 legacy VGA BIOS。仓库同时说明，可运行时替换为 LGPL 的 Plex86/Bochs VGABIOS，以获得纯开源标准 VGA 路径。GitHub 仓库元数据把许可证显示为 Other/NOASSERTION，正是这种多来源组合的结果。做教学或二次开发时，应分别保留 CPU、微码、BIOS 与外设 IP 的来源与许可，不要把整机笼统标成“Apache 2.0 全开源”。
+
+还要看到指令集边界：z86 是 IA-32/i686，不是 x86-64；没有 MMX/SSE，Linux 也是 32 位 i686 构建。它能运行 CoreMark、CoreMark-PRO、Dhrystone 与 Whetstone，当前 FULL 在 150 MHz 下 CoreMark 426.44、CoreMark-PRO 107.68、Dhrystone 157.9 DMIPS，但这些是 FPGA 软核的教学与复古计算成绩，不应与现代桌面 CPU 或 AI 芯片直接比总吞吐。
+
+## 可直接复用的复现与验收清单
+
+先在无板卡环境跑通模拟与自检，再上板。仓库给出的最小路径如下；写入 microSD 前务必核对镜像 SHA-256，并确认目标设备不是系统盘。
+
+```bash
+# 1. 拉取完整 PC 平台（含 z86 子模块）
+git clone --recursive https://github.com/nand2mario/z86_pc.git
+cd z86_pc
+
+# 2. 无板卡先跑自检：分页 OS、硬件调试器、Linux 工具
+make test
+make hw-debug-test
+make -C linux check
+
+# 3. 微码与 RTL 静态检查
+make -C microcode check
+make rtl-lint
+
+# 4. 核对 v0.2 SD 镜像（写入前先确认 /dev/sdX 是目标卡）
+sha256sum z86-pc-v0.2-sdcard.img.xz
+# 期望：f42a5b58633e21db00e0cbb3712d376bdfceb6162a584d58b5fc99f1a6321780
+
+# 5. 上板后先看时钟档位与状态，再从 100 MHz 基线逐级升频
+z86-run --list-clocks
+z86-run --status
+z86-run --disk /root/dos.img --ram-mb 16 --clock 100
+z86-dbg status
+z86-dbg pipe
+```
+
+验收时建议固定四组记录：板卡与 bitstream 版本、时钟与室温、DOOM/Quake 的 demo 与分辨率、Linux 的编译参数。z86 的 Linux 成绩使用 GCC 14.3、`-march=pentiumpro -mfpmath=387 -mno-mmx -mno-sse` 与 128 MiB RAM；换编译器或内存后，数字不能直接横比。
+
+## 结论：它补的是教材与真 RTL 之间那道缝
+
+z86 的突破不在于把 1995 年的 PC 做得更快，而在于把乱序 x86 的“黑箱”拆开：寄存器重命名如何消除假依赖、40 项 ROB 如何精确退休、x87 栈如何重命名、自修改代码与分页故障如何在推测执行中保持精确、微码如何从符号汇编生成 ROM。作者还用真实 Pentium Pro 主机探针校准手册未写清的边角语义，并把 86Box 中发现的模拟器 bug 反向修回协仿真环境。这种“真机探针 + 顺序模拟器 + 锁步协仿真 + 片上调试器”的闭环，比单个 FPS 数字更值得硬件团队抄作业。
+
+边界同样清楚：250 美元 KV260 买到的是 LITE 档位，150 MHz 超出最坏时序保证，整机固件许可混合，指令集停在 i686 且无 MMX/SSE。把这四条写在前面，z86 仍然是近年来最值得读的开源 CPU 工程之一——不是因为它能替代现代处理器，而是因为它让乱序 x86 第一次有了可运行、可调试、可逐行追问的公开 RTL。

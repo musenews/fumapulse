@@ -1,0 +1,127 @@
+---
+title: "Infisical 审计账：Agent 能读审计日志了，密钥变更还能自动批准——Agent Vault 每万次 1 美元，真正的门槛在 30 天日志与 Full Access"
+description: "Infisical 在 12 月 4 日连发 v0.167.22 与 v0.167.23：MCP 新增审计日志、过期密钥与导入工具，Agent Vault 显示每会话 token 与估算成本，密钥变更策略加入自动批准。审计结论是把 MCP 当“以你的身份办事”与把 Agent Vault 当“不让 Agent 碰真密钥”严格分开，并先算清日志保留与身份计费。"
+date: "2026-12-07"
+category: "AI 基础设施"
+tags: ["Infisical", "MCP", "Agent Vault", "密钥管理", "审计日志", "AI Agent 安全"]
+readingTime: "8 分钟"
+sourceUrl: "https://github.com/Infisical/infisical/releases/tag/v0.167.23"
+sourceName: "Infisical GitHub v0.167.22/v0.167.23 发布说明、官方 MCP 与 Agent Vault 文档及定价页（2026-12-06 核查）"
+featured: false
+---
+
+## 发生了什么：同一周把“查账工具”和“自动批准”一起交给了 Agent 体系
+
+Infisical 是面向开发者、机器与 AI Agent 的开源安全基础设施，核心覆盖密钥管理、证书、特权访问与 Agent 凭证代理。12 月 6 日的 GitHub Trending 汇总把 Infisical 列入当日榜单，口径为 32,124 stars、单日新增约 499 stars；真正值得审计的不是星数，而是 12 月 4 日两个连续版本的权限变化。
+
+v0.167.22 新增三项 MCP 工具：环境与密钥导入、过期密钥查找，并让 Agent Vault 显示每个会话的 LLM token 用量与估算成本。v0.167.23 再加 MCP 审计日志工具、密钥变更策略的自动批准规则、只扫描 PR 新提交的密钥扫描，以及 KMS 的 RSA 2048 签名支持。换句话说，Agent 现在不只可以被审计，还可以被授权去读审计日志、找超过 90 天未变更的密钥、导入密钥，甚至在策略命中时让变更跳过人工队列。
+
+<Callout type="warn">
+Infisical 有两条完全不同的 Agent 路径。MCP server 是“Agent 以你的身份列出、读取和修改密钥”；Agent Vault 是“代理在网络边界替 Agent 附上真凭证，Agent 本人看不到密钥”。把两者混成一件事，是这次更新最容易踩的坑。
+</Callout>
+
+## 第一笔账：MCP 三档权限，Full Access 一次多出 11 个写工具
+
+官方 MCP 文档把授权分成三档。Describe Only 可见项目、环境、文件夹、密钥导入、密钥名称、洞察与审计日志，但不给密钥值；Read Only 在此基础上可读密钥值；Full Access 再增加创建项目与文件夹，以及创建、修改、删除密钥、环境和密钥导入。文档同时强调，访问档位只能收窄、不能放大用户本身的角色权限：你的角色读不了生产环境，Full Access 的 Agent 也读不了。
+
+| MCP 档位 | 能看到什么 | 能改什么 | 本站审计建议 |
+| --- | --- | --- | --- |
+| Describe Only | 项目、环境、文件夹、密钥名称、导入、过期密钥、审计日志；不含密钥值 | 无写工具 | 默认档位，适合盘点、查账与生成变更计划 |
+| Read Only | Describe Only 的全部内容 + 密钥值 | 无写工具 | 只给确需把值带入上下文的任务，并限定项目与环境 |
+| Full Access | Read Only 的全部内容 | 额外 11 个写工具：建项目/环境/文件夹、增删改密钥与导入 | 只给隔离项目或临时环境，生产变更另走审批 |
+
+新增的两个查账工具都有第二道门。`list-stale-secrets` 列出超过 90 天未变更的密钥，需要套餐具备 Secret insights，且角色拥有 Insights 的 Read 权限；`list-audit-logs` 读取 Secrets Management 项目审计日志，需要套餐具备 Audit logs，且角色拥有 Audit Logs 的 Read 权限。Agent 的读取与变更会记在你的用户名下，来源标为 `remote-mcp`；管理员撤销连接也会留下 Revoke MCP Connection 事件。
+
+这里有三处细节决定真实安全性。第一，MCP 客户端以你的身份行动，提示注入的后果取决于你给的档位与角色，而不是模型“懂不懂安全”。第二，组织级关闭 MCP 后，已连接客户端仍保持连接、只是每次工具调用失败；重新打开后无需再次登录即可恢复工作。关闭开关不是撤销，离职或事件处置必须逐个 revoke。第三，v0.167.23 的自动批准规则若与 Full Access 叠加，低风险变更可以提速，但生产密钥、跨环境导入与删除操作若被宽泛规则命中，人工审批就被策略绕开。自动批准应按环境、路径、操作类型与变更幅度分层，删除与生产写入默认不自动批准。
+
+PR 密钥扫描“只扫新提交”也要这样读：它能降低历史噪声、缩短反馈时间，但不会替你清掉基线分支里早已存在的密钥。正确组合是 PR 增量扫描 + 定期全仓/历史扫描 + 过期密钥清单复核。RSA 2048 支持则属于 KMS 签名兼容性补齐，不应被写成后量子迁移完成；同一版本只是新增了 post quantum readiness 文档页，发布说明没有给出可审计的算法与迁移承诺。
+
+## 第二笔账：Agent Vault 的请求单价很低，身份与日志才是账单主体
+
+Agent Vault 的模型更适合生产 Agent：Agent 通过代理访问 API、MCP server、数据库与 SSH，代理在转发前附上真凭证，Agent 只拿到响应。官方定价按 brokered request 计费——即代理实际附上凭证的请求——每月前 5,000 次免费，之后每 10,000 次 1 美元。Pro 包含无限项目、自托管代理、方法与路径规则、MCP 工具过滤、限时会话、OBO 用户访问与 30 天会话日志；Enterprise 增加自定义日志保留、自带 S3 日志存储与 SIEM 流式导出。
+
+本站按公开单价复算请求费（不含 Secrets Management 身份费）：
+
+| 每月 brokered requests | 请求费 | 说明 |
+| ---: | ---: | --- |
+| 5,000 | $0 | 免费额度内 |
+| 100,000 | $9.50 | 超出 95,000 次，按 $1/万次计 |
+| 1,000,000 | $99.50 | 超出 995,000 次 |
+| 10,000,000 | $999.50 | 超出 9,995,000 次 |
+
+真正容易低估的是 Secrets Management 的身份计费。Free 为 5 个身份、3 个环境、10 个 secret syncs，且无审计日志保留；Pro 年付 20 美元/身份/月、月付 23 美元，含 30 天审计保留；Advanced 年付 40 美元/身份/月、月付 46 美元，含动态密钥、网关、完整轮换与 90 天审计保留；审批工作流、审计日志流式导出、外部 KMS/HSM 与 SCIM 在 Enterprise。举例说，25 个身份的团队用 Pro 年付是每月 500 美元，Advanced 年付是每月 1,000 美元；这笔钱远高于 100 万次 Agent Vault 请求的 99.50 美元。评估时应先数清“人类 + 机器身份”，再谈请求单价。
+
+v0.167.22 给 Agent Vault 增加每会话 token 用量与估算成本，是治理上的进步：它把“这个 Agent 花了多少钱”从事后账单提前到会话视图。但发布说明与定价页没有承诺每会话硬预算、超额自动停机或按服务商的价格同步机制。成本可见不等于成本受控；生产环境仍应在代理层设置会话 TTL、目标主机/方法/路径白名单、MCP 工具过滤与外部预算告警。日志保留也要对齐事件发现周期：Pro 的 30 天与 Advanced 的 90 天若短于你的合规窗口，就必须导出到 SIEM 或自带存储，而不是等事故发生后才发现日志已过期。
+
+## 第三笔账：开源核心免费，治理能力按层解锁
+
+Infisical 的核心平台为 MIT 许可、可自托管；官方定价页同时把“supported self-hosting”列为需联系专家的授权服务。审计时应把三层分开：代码可自托管，不等于所有企业治理能力都免费；云端 Free 可跑通流程，不等于具备审计保留与审批；Agent Vault 能让 Agent 不持有密钥，不等于 MCP 的 Read/Full Access 也同样安全。
+
+| 能力 | Free/自托管核心 | Pro | Advanced | Enterprise |
+| --- | --- | --- | --- | --- |
+| Secrets 身份 | Free 5 个身份 | $20/身份/月（年付） | $40/身份/月（年付） | 定制 |
+| 审计保留 | 无 | 30 天 | 90 天 | 自定义 |
+| 动态密钥 | 无 | 无 | 有 | 有 |
+| 审批工作流（Secrets） | 无 | 无 | 无 | 有 |
+| SIEM 审计流 | 无 | 无 | 无 | 有 |
+| Agent Vault 会话日志 | 以自托管部署为准 | 30 天 | 30 天（Pro 口径） | 自定义/BYO S3 |
+
+这张表解释了为什么“开源”与“企业可用”之间还有一段距离。对个人与小团队，MIT 核心 + Describe Only MCP + Agent Vault 代理已经能显著降低 `.env` 泄漏风险；对受监管团队，决定采购的往往不是请求单价，而是审计保留、审批、SCIM、外部 KMS 与日志归属。把这几项写进验收清单，比比较功能列表更重要。
+
+## 可直接复用的最小权限配置
+
+下面这份清单把本次更新拆成可执行门槛：默认 Describe Only、生产写入不自动批准、Agent 调第三方 API 优先走 Agent Vault、日志保留先于功能开通。
+
+```python
+# Infisical 成本与门槛速算：只用官方公开单价，不含税费与企业定制价
+def agent_vault_cost(requests: int) -> float:
+    billable = max(0, requests - 5_000)
+    return billable / 10_000  # $1 per 10,000 brokered requests
+
+def secrets_cost(identities: int, plan: str, annual: bool = True) -> float:
+    prices = {
+        ("pro", True): 20, ("pro", False): 23,
+        ("advanced", True): 40, ("advanced", False): 46,
+    }
+    return identities * prices[(plan, annual)]
+
+for req in [5_000, 100_000, 1_000_000, 10_000_000]:
+    print(req, round(agent_vault_cost(req), 2))
+print("25 identities Pro annual:", secrets_cost(25, "pro"))
+print("25 identities Advanced annual:", secrets_cost(25, "advanced"))
+```
+
+```yaml
+# 建议的 Agent 接入策略（落地时映射到 Infisical 角色、MCP 授权与变更策略）
+mcp:
+  default_access_level: describe_only
+  read_only_projects: ["sandbox", "staging"]   # 生产默认不给密钥值
+  full_access: false                           # 需要写入时临时授权、事后 revoke
+  audit_source_filter: remote-mcp
+
+secret_change_policy:
+  auto_approve:
+    environments: ["dev", "staging"]
+    operations: ["create", "update"]           # delete 与 prod update 不自动批准
+  require_human_approval:
+    environments: ["prod"]
+    operations: ["update", "delete", "import"]
+
+agent_vault:
+  use_for_third_party_apis: true               # Agent 不持有真密钥
+  session_ttl: "job-length"                    # 会话与任务同寿命
+  allow_methods_paths: true                    # 按方法/路径收窄
+  mcp_tool_filtering: true
+  log_retention_days: 90                       # 低于合规窗口时导出 SIEM/S3
+
+scanning:
+  pull_request: new_commits_only               # 快速反馈
+  scheduled_full_history_scan: true            # 补齐基线与历史泄漏
+  stale_secret_threshold_days: 90
+```
+
+## 结论：这次更新的含金量在“可查账”，风险也在“可自动批准”
+
+Infisical v0.167.22/23 把 Agent 安全从口号推进到可操作层：过期密钥能列、审计日志能查、会话成本能看、PR 扫描更聚焦、撤销与组织开关有明确语义。它的正确用法不是给 Agent 一把更大的钥匙，而是把钥匙拆成三把：盘点用 Describe Only，调第三方 API 用 Agent Vault 代理，改生产密钥用人工审批与短时授权。
+
+若只记一个数字，记住 30 天：Pro 的审计与会话日志只保留 30 天，Advanced 到 90 天。Agent 权限开得越宽，日志保留与撤销纪律就越不能省。先把身份数、日志窗口、自动批准边界与 revoke 流程定下来，Infisical 这套更新才算真正上线；否则新增的审计工具只会让团队更清楚地看到一次本可避免的越权。
