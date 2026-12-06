@@ -1,0 +1,71 @@
+---
+title: "DeepMind Formal Papers 审计账：27,940 篇论文被 AI 翻成 Lean——内核全过、无 sorry，但官方第一句警告是「预期有错」"
+description: "Google DeepMind 12 月 4 日在 GitHub 开源 formal-papers：约 27,940 篇数学与计算机论文的 AI 生成 Lean 4 形式化、42 个分期仓库与共享库 PaperLib。本文按仓库 README 对账：证明经内核检查且无 sorry 是真，定理陈述可能写错、megatheorem 公理未证、差异注记不等于原论文有错，官方全部写在明处。"
+date: "2026-12-06"
+category: "前沿科研"
+tags: ["DeepMind", "Formal Papers", "Lean 4", "PaperLib", "形式化证明", "megatheorem"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/google-deepmind/formal-papers?ref=explainx"
+sourceName: "Google DeepMind formal-papers GitHub 仓库 README（2026-12-04 创建，Apache-2.0，含 Expect Mistakes 与 megatheorem 机制说明）· OfficeChai 2026-12-05 计数与结构报道交叉核对"
+featured: false
+---
+
+## 发生了什么：没有发布会，只有 42 个仓库
+
+Google DeepMind 2026 年 12 月 4 日在 GitHub 创建 formal-papers 主仓库（仓库页显示创建时间 2026-12-04T17:14:54Z、Apache-2.0 许可证），12 月 5 日被社区发现并计数：连同按发表年代拆分的 42 个 formal-papers 分期仓库（pre-1500 至 2026），合计约 27,940 篇数学与计算机论文的 Lean 4 形式化。DeepMind 没有配博客或论文，全部说明都在 README 里——这点本身就是审计信号：这是一个研究工件（experimental research artifacts，README 原话），不是产品发布，README 末尾亦明示「This is not an officially supported Google product」。
+
+结构分两层。底层是 PaperLib 共享库：形式化一篇论文通常先要补 Mathlib 里还没有的背景理论，PaperLib 把这批地基集中存放，建在 Mathlib、TauCeti、cslib 与 cslib-frontier 之上，官方自承它「更宽、更少策展」，上游库补齐后会逐步删除对应模块。上层是每篇论文一个独立的 Lake 包：自带 lakefile.toml、formalization.yaml 与 Papers 目录下的 Lean 文件，README 逐项映射原文编号结果到 Lean 声明。
+
+<Callout title="口径说明">
+  27,940 与「PaperLib 超过 85,000 个 Lean 文件」等规模数字来自 OfficeChai 12 月 5 日的社区计数（2026 年仓库约 5,483 篇、2021 年以来占九成以上），README 本身未公布总数，引用时请标注计数来源。仓库页抓取时点（12 月 6 日）显示 241 stars、18 forks、3 次提交——热度数字随时间变化，不作质量证据。
+</Callout>
+
+## 第一笔账：内核全过，到底保证了什么
+
+每篇形式化都要求编译通过且无 `sorry`（Lean 里表示未证步骤的占位符），lakefile 开启 warn.sorry 与 warningAsError，部分证明被当作警告即失败。这保证的是：证明从其陈述的定义与假设出发、经 Lean 4 内核逐步检查无跳步。它不保证陈述本身忠实于原论文——AI 若误读定义，可以完美证明一个错误的定理，或反驳一个原论文从未主张的命题。README 的「Expect Mistakes」一节把这条写在最前面：形式化、文档与逐篇注记均由 AI 自主生成，「we expect there to be mistakes」。
+
+第二层折扣叫 megatheorem：论文引用了需要大块缺失理论才能证的著名结果时，PaperLib 把它声明为带标签的私有公理（@[megatheorem]），依赖它的定理自动打上 megatheorem_corollary 标签。好处是公理对内核可见，`lake exe axioms` 与 `#print axioms` 能逐篇追踪到底欠了哪些未证假设，formalization.yaml 自动记录；日后有人真正证出该 megatheorem，公理自动解除、下游依赖自动消失。坏处同样写明：megatheorem 的陈述若写错，证明检查抓不到，下游全受影响。所以引用 PaperLib 引理时，公理清单就是欠条清单，必须随引用一起保存。
+
+| 宣称 | 仓库实证 | 审计结论 |
+| --- | --- | --- |
+| 约 27,940 篇形式化 | 42 个分期仓库；社区计数，README 未公布总数 | 规模属实（第三方计数）；1500 年前等早期仓库为空占位，实际最早为 2004 年 |
+| 机器检查、无 sorry | lakefile 开启 warn.sorry + warningAsError，内核检查 | 证明内部一致性成立；陈述忠实度不在保证范围 |
+| AI 发现了原论文的错 | README 明示差异注记「不应读作原论文有错」 | 不成立：注记多源于省略约定、隐含假设或 AI 翻译错误 |
+| 全部定理已证 | megatheorem 为未证公理，逐篇记录在 formalization.yaml | 条件性成立：欠条可见、可追踪，但引用前必须查公理 |
+| 可自由使用 | Apache-2.0；仅形式化宽松许可作品（CC BY/CC0/MIT/Apache/公有领域），不分发原文 | 代码可用；被形式化的论文版本可能不是最新 arXiv 版 |
+
+## 第二笔账：差异注记的真实成色
+
+每篇论文的 README 带 Formalization Notes，记录翻译时遇到的不一致。OfficeChai 统计 2023 年仓库 4,127 篇中 3,800 多篇带此类注记，并举了一个具体例子：一篇 2022 年贝叶斯动态推断预印本被标出两处可修复差异——原文反复对无界无限空间取最小值却未假设最小值存在，AI 给出趋近于零却永不达到的反例函数，改用下确界重述并证明；另一处是总览引入逐轮不同的概率核、正文却悄悄共用同一个，AI 构造两轮反例说明该假设必须显式写出。两处都不动摇原文主结果，属于审稿人常会放行的「显然约定」。
+
+这正是该库的真实价值与真实风险同体之处：价值是把每篇论文的隐含假设逼到明处、且可机器复查；风险是社交媒体把注记读成「AI 审计出几百年数学的错」，而 DeepMind 明确否认这一读法。覆盖面也有系统性偏差：只形式化宽松许可作品（以 arXiv 预印本为主），2021 年以来占九成以上，付费期刊文献基本不在内——它不是数学文献的全集，是近五年预印本的机器可读层。
+
+### 与同类动作的量级对比
+
+据社区汇总，OpenAI 10 月的形式化放量为 722 篇量级，Formal Papers 的 27,940 篇高出一个数量级以上；但两者证据形态不同：OpenAI 的四维庞加莱等 12 月成果以 PDF 加 LaTeX 交付，DeepMind 这次交付的是可执行 Lean 加公理报告。量级对比只能说明基建野心，不能说明单篇质量——单篇质量要靠下面这套复查动作逐篇验。
+
+## 怎么用：引用任何一篇之前跑这四步
+
+```bash
+# 以 README 快速入门示例 arXiv:2407.14091（formal-papers-2024）为例
+git clone --filter=blob:none --sparse https://github.com/google-deepmind/formal-papers-2024
+cd formal-papers-2024
+git sparse-checkout set arxiv/2407.14091
+cd arxiv/2407.14091
+
+# 拉取 Mathlib / TauCeti / PaperLib 预构建缓存后编译（sorry 会以错误失败）
+lake exe cache get
+lake build
+
+# 查公理欠条：整篇与单定理两个粒度，输出随引用一起归档
+lake exe axioms --root Papers
+lake exe axioms --module Papers.arxiv_2407_14091.MainTheorem
+
+# 可选：严格 linter 与模块系统检查
+lake exe runLinter --no-build Papers.arxiv_2407_14091.MainTheorem
+lake exe module-system Papers.arxiv_2407_14091.MainTheorem
+```
+
+复查顺序固定为：先 lake build 确认无 sorry 通过，再 lake exe axioms 看 megatheorem 欠条，再读该篇 README 的差异注记确认陈述版本与原文一致，最后才引用引理名。发现陈述错误走对应分期仓库的 Report Discrepancy 模板提 issue，仓库为原作者留了 author note 通道。
+
+结论收束为三句：Formal Papers 是目前规模最大的机器可查数学语料层，内核检查加公理追踪的设计把「证了什么、欠了什么」做成了可审计的账本，这是真进步；但陈述忠实度、megatheorem 正确性与版本新旧三项折扣官方全部自承，任何「AI 已验证 27,940 篇论文」的转述都超出了仓库自己的宣称。把它当训练与查证基建用、当权威结论引用前逐篇跑公理检查，才对得起 README 第一句警告。
