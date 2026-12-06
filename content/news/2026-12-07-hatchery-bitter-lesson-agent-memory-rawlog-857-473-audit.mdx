@@ -1,0 +1,68 @@
+---
+title: "Agent 记忆审计账：原始日志 + SQL 搜索在 DolphinBench 跑出 85.7%、成本 4.73 美元——但跨系统排名正被参赛方质疑"
+description: "Hatchery 12 月 2 日发表的《The bitter lesson for agent memory》12 月 6 日登上 Hacker News 热榜：不做任何抽取与整合、只让 Agent 对自己的不可变事件日志跑 SQLite FTS5 全文搜索与只读 SQL，在作者自测的 DolphinBench 上得 85.7%、总成本 4.73 美元，对照 Mem0 的 70.7% 与 96.21 美元。审计要点有二：所有数字均为作者自己的测量、未经同行评审，且 DolphinBench 图上一个系统的负责人已公开表示其系统被以错误配置运行、将重跑，跨系统排名应视为有争议；同一套原始日志从 GPT-6 Luna 换到 GPT-6.1 Sol 时涨到 93.8%、成本涨到 36.38 美元，强模型写 SQL 更好是这套方法随模型变强而变强的主因。"
+date: "2026-12-07"
+category: "AI 基础设施"
+tags: ["Agent 记忆", "Hatchery", "SQLite", "FTS5", "DolphinBench", "Mem0"]
+readingTime: "7 分钟"
+sourceUrl: "https://hatchery.build/blog/the-bitter-lesson-for-agent-memory"
+sourceName: "Hatchery 官方博客《The bitter lesson for agent memory》（Arjun Kumar，2026-12-02，含五项基准的作者自测数据与公开代码链接）；跨系统排名争议来自 12-04 对该文的逐项复核整理（引图上系统负责人 12-03 的公开回应）；HN 热度为社区口径（2026-12-06）"
+featured: true
+---
+
+12 月 6 日 Hacker News 上，「Agent 记忆：保留原始日志、搜索它、跳过摘要」一帖拿到约 929 分。帖子指向 Hatchery 的 Arjun Kumar 12 月 2 日发表的长文《The bitter lesson for agent memory》：把 Richard Sutton 的「苦涩教训」搬到记忆系统上，结论是抽取模型、向量库与闲时整合这套工程越做越多，未必打得过「什么都不抽、查询时让 Agent 自己搜原始日志」。这篇文章的价值不在口号，在它把五项基准的分数与成本一起摊开——也正因为摊开，审计的落点很清楚：方向证据较强，跨系统名次证据较弱。
+
+## 第一笔账：85.7% 与 4.73 美元是怎么来的
+
+被测系统没有编码步、也没有整合步：每一轮对话原文追加进 SQLite 事件日志，配 FTS5 全文索引；检索是闭环的——Agent 自己决定搜什么、读结果、再搜，直到够用。跨会话基准给了四个工具（列会话、FTS5 搜会话、读原文窗口、只读 SQL 查全局索引），单会话基准给了三个（看结构、FTS5 搜索、只读 SQL）。对照组是先抽取后注入的路线：Mem0 每轮把对话蒸馏成原子事实、向量化、查询时注入 top-k；Supermemory 批量抽取进时序图谱、闲时「做梦」整合。
+
+| 基准 / 系统 | 分数 | 成本 | 口径 |
+| --- | --- | --- | --- |
+| DolphinBench 原始日志（GPT-5.6 Luna） | 85.7% | 4.73 美元 | 作者自测，600 任务、约 50 万 token 历史 |
+| DolphinBench Graphon | 84.0% | 11.84 美元 | 该系统自报，作者转引 |
+| DolphinBench Mem0 | 70.7% | 96.21 美元 | 作者自测口径 |
+| LongMemEval V1 原始日志 | S 94.6% / M 92.2% | 未单列 | 作者自测 |
+| LongMemEval V2 原始日志 | 79.8% | 未单列 | 第二名，AgentRunbook-C 81.2% |
+| BEAM 原始日志 | 四种长度均领先（至 1000 万 token） | 未单列 | 作者自测 |
+
+「把压缩推迟到查询时」是这套设计的一句话原理：抽取式记忆要在问题出现之前猜哪些细节将来有用，猜错的细节就永久丢了；原始日志什么都不猜，问题来了再搜。作者给了一个具体的翻车对照：持续学习基准里一张库存表迁移后有三个价格列（`prc`、`prc_usd`、`prc_v2`），带做梦维基的 Sonnet 5.5 查了四次仍答错（笔记里没存对列），而只带原始日志的 Opus 5.5 先在日志里搜到迁移事件的位置、再一条 SQL 读准迁移后的尾巴，一次答对。
+
+<Callout type="warning">
+  名次先打折：以上全部是 Hatchery 作者自己的测量，未经同行评审；且 DolphinBench 图上一套系统的负责人已在 12 月 3 日公开表示其系统被以错误配置运行、团队将重跑。在重跑结果出来前，「原始日志打赢所有记忆系统」应读作「在作者的运行条件下领先，跨系统排名有争议」。相对更可信的是同一系统内部的对照：换模型、加不加做梦维基这类单变量比较不依赖对手的配置。
+</Callout>
+
+## 第二笔账：模型越强，这套方法越强——但成本也跟着涨
+
+单变量对照给出这篇文章最硬的一组数字。DolphinBench 上其他条件不变，模型从 GPT-6 Luna 升到 GPT-6.1 Terra 再到 GPT-6.1 Sol，原始日志的准确率从 87.2% 升到 90.5% 再到 93.8%，成本从 2.47 美元升到 20.32 再到 36.38 美元；历史越长，强模型的增益越大：BEAM-10M 上 Luna 到 Sol 涨 13.8 个百分点（53.2% 到 67.0%），BEAM-100K 只涨 6.4 个点。作者的解释是强模型写 SQL 更好，检索质量直接变成回忆分数。这意味着记忆工程的「正确工程量」随模型换代而缩水：今天为弱模型做的抽取与整合，明年可能就是负资产，换模型时应重测记忆层而不是默认沿用。
+
+做梦式闲时整合的账更微妙。持续学习基准（40 个带中途架构迁移的 SQL 任务）上，原始日志把 Opus 5.5 的平均奖励从 0.422 抬到 0.768；再加做梦维基，弱模型明显受益（Sonnet 5.5 +0.227、Haiku 5.5 +0.134、GPT-6 Luna +0.118），强模型上增益消失甚至微负（GPT-6.1 Terra -0.004、Opus 5.5 -0.011）。维基是弱模型的脚手架，强模型宁可自己回原始日志重建。作者最后给出的设计也不是「不要记忆系统」，而是把记忆做成原始日志之上的三层派生视图：L0 热缓存（高频信息的物化视图、零跳）、L1 索引（给日志加信息气味、一跳）、L2 不可变事件日志（无损真相源）——记忆系统的职责从「决定存什么」变成「降低搜索成本」。
+
+### 可直接复用的最小实现
+
+下面是按原文工具面搭的最小骨架：一张只追加的事件表、一张 FTS5 索引表、只读查询入口。生产环境还需给查询加行数与时长上限，并把日志文件本身当真相源备份。
+
+```sql
+-- 只追加的事件日志：原文逐轮落库，永不改写
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_events_session ON events(session_id, seq);
+
+-- FTS5 全文索引：与事件表同步维护
+CREATE VIRTUAL TABLE events_fts USING fts5(body, content=events, content_rowid=id);
+
+-- 闭环检索示例：先 FTS5 找气味，再按会话读原文窗口
+SELECT e.session_id, e.seq, snippet(events_fts, 0, '[', ']', '...', 12) AS hit
+FROM events_fts
+JOIN events e ON e.id = events_fts.rowid
+WHERE events_fts MATCH 'prc_v2'
+ORDER BY bm25(events_fts)
+LIMIT 20;
+```
+
+结论收窄：这篇长文最值得抄走的不是「删掉你的记忆系统」，而是两个可验证的判断——原始日志应作为不可变真相源保留、派生记忆（摘要、事实、维基）应可重建且带出处；以及每次换模型都重跑一次记忆层对照，因为强模型会把闲时整合的增益吃掉。85.7% 对 70.7% 的跨系统名次等重跑结果出来再引用不迟。
