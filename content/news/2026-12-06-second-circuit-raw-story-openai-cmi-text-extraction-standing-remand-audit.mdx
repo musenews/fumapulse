@@ -1,0 +1,135 @@
+---
+title: "第二巡回法院 CMI 判决审计账：文本提取即复制——Raw Story 诉 OpenAI 案以 2 比 1 撤销驳回、发回重审，但法院没有判 OpenAI 违法"
+description: "美国联邦第二巡回上诉法院 12 月 4 日以 2 比 1 判决（No. 25-1756）：Raw Story 与 AlterNet 诉 OpenAI 移除版权管理信息（CMI）案中，拟修订诉状指控的「文本提取」——用 Dragnet 与 Newspaper 把正文抽进一份无 CMI 的新副本——本身即构成未经授权复制，足以支撑起诉资格（Article III standing）；地区法院以「无实际意义」拒绝修订属错误，判决撤销并发回、指示准许修订。本文按判决原文对账：法院明确未就 CMI 移除本身是否构成损害表态、未判 OpenAI 是否违法、未触及合理使用，涉案文章数量判决未给出。"
+date: "2026-12-06"
+category: "AI 基础设施"
+tags: ["OpenAI", "DMCA", "版权管理信息", "训练数据", "文本提取", "第二巡回法院"]
+readingTime: "7 分钟"
+sourceUrl: "https://www.lexfed.com/cases/2000170359/in-re-openai-inc-copyright-lit"
+sourceName: "美国联邦第二巡回上诉法院判决 In re OpenAI, Inc. Copyright Infringement Litigation, No. 25-1756（2026-12-04 判决，Wesley 法官主笔、Lee 法官附议、Jacobs 法官异议；全文经 LexFed 转载，12 月 6 日核查）"
+featured: false
+---
+
+## 发生了什么：一起只诉「剥掉署名」的案子被上诉法院救活
+
+Raw Story Media 与 AlterNet Media 是两家在线新闻出版商。它们起诉 OpenAI 的诉因只有一个：违反《数字千年版权法》（DMCA）第 1202(b)(1) 条——故意移除其新闻文章的「版权管理信息」（CMI，即标题、作者署名、版权所有者与使用条款等随作品传播的信息），且明知或有合理理由知道移除会便利侵权。注意：它们没有就训练本身另行提起版权侵权之诉。
+
+地区法院先以缺乏宪法第三条起诉资格（Article III standing）驳回起诉，又以「修订无实际意义（futile）」拒绝两家修订诉状，合并审理的纽约南区法院随后作出有利于 OpenAI 的判决。12 月 4 日，第二巡回法院以 2 比 1 撤销该判决、发回重审，并指示准许修订诉状。Wesley 法官主笔多数意见，Lee 法官附议，Jacobs 法官异议。
+
+<Callout title="口径说明">
+  本文事实全部来自判决原文（12 月 6 日核查）。本案处于诉状阶段：判决中的技术细节来自出版商的拟修订诉状指控，法院按诉状审查标准将其视为真实，并非法院查明的事实。判决只决定「起诉资格是否被充分主张」，没有认定 OpenAI 违反 DMCA 或版权法，没有讨论合理使用（fair use），也没有给出涉案文章的数量——凡把本判决读成「法院认定训练侵权」的说法都超出了判决本身。法院明确对出版商的另一条理论（CMI 移除本身即构成损害）「不表态、留待他日」。
+</Callout>
+
+## 第一笔账：法院到底判了什么
+
+多数意见的推理链只有三环，环环都钉在诉状指控上：
+
+| 环节 | 判决内容 | 依据 |
+| --- | --- | --- |
+| 指控的移除方法 | OpenAI 用 Dragnet 与 Newspaper 两个程序下载文章，再以「文本提取」把正文与 CMI 分离、只把正文写进一份新的无 CMI 副本（内容与原文相同或实质相同），随后把这些副本用于训练集 | 拟修订诉状指控，法院视为真实 |
+| 损害认定 | 文本提取「表面上」即侵犯出版商的复制专有权（17 U.S.C. § 106(1)）；版权侵权是传统上被承认的损害类型；侵权不以向公众传播为要件——为个人使用下载亦可构成侵权 | 多数意见援引 EMI Christian Music Group v. MP3tunes（第二巡回，2016）等先例 |
+| 因果关系 | 损害由 CMI 移除这一行为本身造成：移除的过程就是制造未经授权副本的过程；OpenAI「没有 CMI 也照样会复制」的抗辩被驳回——起诉资格的因果只需事实因果，不要求移除是唯一复制方式 | 多数意见第三部分 |
+
+结论随之成立：拟修订诉状充分主张了起诉资格，地区法院以「修订无意义」拒绝修订是错误的，判决撤销、发回并指示准许修订。法院同时明确划界：它没有审查原诉状的驳回是否错误，也没有采纳出版商的第一条理论——即「DMCA 为 CMI 完整性创设了新权利、违反 1202(b)(1) 本身即是损害」。那条更宽的理论被明确留到「另一天」。
+
+Jacobs 法官的异议集中在因果一环：他认为移除 CMI 只是侵权损害的附带步骤、不是损害的原因——他的类比是警察在殴打平民前关掉执法记录仪，伤害来自棍棒而非缺失的录像；且出版商本可直接诉版权侵权，不必借道 CMI 条款。异议还认为 CMI 完整性不在版权人的专有权利清单（§ 106）之内，撕掉自己书架上每本书的 CMI 也不会让任何作者「感到疼痛」。多数与异议的分歧因此很具体：文本提取制造新副本这一步，算不算 CMI 移除行为本身造成的损害。
+
+## 第二笔账：对训练数据管线意味着什么
+
+把判决翻译成数据工程语言，它钉住的是摄取管线里一个此前容易被当作「无害清洗」的动作：**用抽取工具把正文抽进一份新副本、同时丢掉标题、署名与版权声明**。在多数意见的框架下，这个动作同时是两件事——移除 CMI（1202(b)(1) 的对象）与制造未经授权副本（§ 106(1) 的对象）——而后者足以让前者的诉讼站得住。这对管线设计有三条直接推论（以下为基于判决框架的工程建议，非判决原文命令）：
+
+### 1. 抽取不是中性动作，副本即证据
+
+任何「下载 → 抽取正文 → 落盘新文件」的流水线都在制造副本。地区法院原先以「侵权需要传播」为由否定损害，多数意见明确推翻了这一前提：副本不必被分发、甚至不必进入模型输出，制造本身即可构成诉状层面的损害。管线里每一次格式转换、清洗、去重落盘，都应按「制造了一份副本」来记账。
+
+### 2. CMI 要随正文走，或者留痕为什么没走
+
+1202(b)(1) 的构成是「故意移除 + 明知或有合理理由知道会便利侵权」。把标题、署名、版权声明与使用条款抽成结构化元数据、与正文以同一 ID 绑定存储（sidecar），既保留了 CMI，也让「是否故意移除」从口头争议变成可审计的日志问题。反之，抽取工具默认丢弃元数据且无日志，正是本案诉状指控的形态。
+
+### 3. 起诉资格门槛降低，实体问题仍在后面
+
+本判决只打开了法院的门：发回后出版商将提交修订诉状，OpenAI 仍可就「是否故意」「是否有合理理由知道会便利侵权」「训练使用是否构成合理使用」等实体问题抗辩，判决对这些一字未判。把本判决当作「训练数据管线已被判违法」是误读；把它当作「剥离元数据的抽取管线现在更容易被诉、且诉状阶段就能过关」才是准确读法。涉案文章数量、损害赔偿（实际损害或法定赔偿，§ 1203(c)）均待后续程序。
+
+## 可直接复用的 CMI 保留抽取骨架
+
+下面这段标准库脚本演示判决框架下更稳妥的摄取形态：抽取正文的同时把 CMI 抽成 sidecar JSON 与正文同 ID 落盘，并对原文与抽取件做哈希链留痕。它不判断任何使用的合法性，只保证「元数据没被无声丢掉」这件事可审计。
+
+```python
+import hashlib, json, re
+from html.parser import HTMLParser
+from pathlib import Path
+
+class CMIExtractor(HTMLParser):
+    """从新闻页 HTML 中同时抽正文与 CMI：标题、署名、版权声明、条款链接。"""
+    def __init__(self):
+        super().__init__()
+        self.title, self._in_title = "", False
+        self.meta, self.text_parts = {}, []
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "title":
+            self._in_title = True
+        if tag == "meta":
+            key = a.get("name") or a.get("property") or ""
+            if key in {"author", "copyright", "article:author", "og:title"}:
+                self.meta[key] = a.get("content", "")
+        if tag in {"script", "style", "nav", "footer"}:
+            self._skip += 1
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+        if tag in {"script", "style", "nav", "footer"} and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+        elif not self._skip and data.strip():
+            self.text_parts.append(data.strip())
+
+def ingest(html: str, source_url: str, out_dir: str) -> dict:
+    p = CMIExtractor(); p.feed(html)
+    body = "\n".join(p.text_parts)
+    raw_hash = hashlib.sha256(html.encode()).hexdigest()
+    doc_id = raw_hash[:16]
+    record = {
+        "doc_id": doc_id,
+        "source_url": source_url,
+        "cmi": {  # 与正文同 ID 绑定，永不无声丢弃
+            "title": p.title.strip() or p.meta.get("og:title", ""),
+            "author": p.meta.get("author") or p.meta.get("article:author", ""),
+            "copyright": p.meta.get("copyright", ""),
+        },
+        "hashes": {"raw_html_sha256": raw_hash,
+                   "extracted_text_sha256": hashlib.sha256(body.encode()).hexdigest()},
+        "cmi_preserved": bool(p.title.strip() or p.meta),
+    }
+    out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+    (out / f"{doc_id}.txt").write_text(body, encoding="utf-8")
+    (out / f"{doc_id}.cmi.json").write_text(
+        json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    return record
+
+if __name__ == "__main__":
+    demo = ingest("<html><head><title>示例标题</title>"
+                  "<meta name='author' content='Jane Doe'>"
+                  "<meta name='copyright' content='© 2026 Example Media'>"
+                  "</head><body><p>正文第一段。</p></body></html>",
+                  "https://example.com/news/1", "./ingested")
+    print(json.dumps(demo, ensure_ascii=False, indent=2))
+    # 审计要点：cmi_preserved 为 False 的文档应进人工复核队列，
+    # 而不是默认放行——本案诉状指控的正是「抽取即丢弃且无留痕」。
+```
+
+## 避坑清单
+
+- **不要把发回重审读成败诉。** 法院没有判 OpenAI 违法、没有判训练侵权、没有碰合理使用；它只认定诉状充分主张了起诉资格，实体审理在发回之后。
+- **不要把指控当查明事实。** Dragnet 与 Newspaper 的用法来自出版商的拟修订诉状，法院在诉状阶段将其视为真实；OpenAI 的实际管线如何运作，本判决没有查明。
+- **不要以为「没分发就没复制」。** 多数意见明确：侵权不以传播为要件，管线内部的每一次抽取落盘都可能被主张为一次复制。
+- **不要丢掉那条被保留的理论。** 法院对「CMI 移除本身即损害」不表态、留待他日——若未来案件采纳该理论，连不制造新副本的原地剥离也可能独立支撑起诉，元数据保留的必要性只会上升。
+- **关注发回后的三件事：** 修订诉状具体主张多少篇文章与何种故意证据、OpenAI 如何答辩、以及地区法院对合理使用的处理——这三件才决定训练数据管线的实际风险定价。
+
+一句话总结：第二巡回法院 12 月 4 日的判决没有给训练数据管线定罪，但它把「抽取正文、丢掉署名」这个日常清洗动作钉成了可诉的复制行为——从今天起，元数据随正文走并留痕，不再只是好习惯，而是诉状阶段就能决定案件生死的工程事实。

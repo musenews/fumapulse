@@ -1,0 +1,105 @@
+---
+title: "Prior Labs TabPFN-4 审计账：1000 万行一次前向、38 分钟跑完 10M×500 合成表——大表 Elo 领先 292 分，但权重不开放、价格不公开"
+description: "Prior Labs 12 月 1 日发布表格基础模型 TabPFN-4：亚二次架构把单次前向的上下文上限从 100 万行推到 1000 万行，官方合成扩缩测试中 10M×500 表 38 分钟跑完（单卡 RTX PRO 6000），BeyondArena 大表 Elo 1560 领先次名 292 分。本文按官方技术报告与 API 文档对账：全部跑分均为厂商自测、单种子，BeyondArena 上 TabPFN-4 额外拿到 group ID 特征，TabArena 上它以 1984 对 1994 输给 LimiX-2；且首发仅 API、开放权重未定、付费档无公开价格。"
+date: "2026-12-06"
+category: "基础模型"
+tags: ["TabPFN-4", "Prior Labs", "表格基础模型", "XGBoost", "上下文学习", "API 定价"]
+readingTime: "7 分钟"
+sourceUrl: "https://priorlabs.ai/technical-reports/tabpfn-4-preview"
+sourceName: "Prior Labs 官方技术报告 TabPFN-4: The next step for predictive intelligence（2026-12-01 发布，12 月 6 日核查）与官方 API 文档 Models 页"
+featured: false
+---
+
+## 发生了什么：表格模型第一次能把整张大表一次吞下去
+
+12 月 1 日，Prior Labs 发布 TabPFN-4，定位是「第一个能在单次前向中把 1000 万行用作上下文的表格基础模型（TFM）」。它的工作方式与传统表格 ML 相反：不针对你的数据集训练新模型，而是把带标签的历史行与待预测行一起喂进模型，靠上下文学习直接出预测——没有梯度更新、没有调参。
+
+新意在架构。上一代 TabPFN-3.5 与同类模型推理时间随行数二次增长，大表很快变得不可用。TabPFN-4 的新亚二次架构让推理时间随行数亚二次增长：官方扩缩测试里，一张合成的 1000 万行 × 500 列、1000 行测试集的表，单卡 NVIDIA RTX PRO 6000 上 38 分钟跑完；按二次曲线外推，TabPFN-3.5 同等规模约需 65 小时、Kumo-Tabular L 约 127 小时——即官方口径约 100 倍、200 倍加速。注意「外推」二字：竞品数字是二次拟合外推、TabPFN-4 数字是实测，且每项只实测一个估计器再按默认估计器数缩放。
+
+<Callout title="口径说明">
+  本文数字全部来自 Prior Labs 官方技术报告预览与官方 API 文档（12 月 6 日核查）。全部 Elo 均为厂商自测：TabPFN-4 用 4 个估计器、单种子，基线截至 2026 年 11 月 17 日；BeyondArena 上 TabPFN-4 额外把 group ID 作为特征输入，其他模型没有这一项，跨模型比较时须把这条算进去。扩缩测试用合成数据。TabPFN-4 首发仅通过官方 API 提供（Python SDK、REST API 与 MCP），开放权重与 VPC 为后续计划，官方文档未给日期；本地推理官方仍指向 TabPFN-3.5。
+</Callout>
+
+## 第一笔账：跑分领先多少，输在哪里
+
+官方报告的 Elo 表（越高越好，每列取该家族最佳条目）核心行如下：
+
+| 基准 | TabPFN-4 | TabPFN-3.5 | Kumo-Tabular | 最佳其他基线 |
+| --- | ---: | ---: | ---: | --- |
+| BeyondArena（整体） | 1521 | 1370 | 1427 | 1357（Seldon） |
+| BeyondArena 大表（10 万行以上） | 1560 | 1164 | 1159 | 1268（RealMLP）；XGBoost 1168 |
+| BeyondArena 时间切分 | 1403 | 1172 | 1173（Kumo-L） | 1126（XGBoost） |
+| BeyondArena 分组切分 | 1391 | 1156 | — | 1246（RealMLP） |
+| TabArena | 1984 | 1855 | 1972 | 1994（LimiX-2） |
+| ScoringBench（CRPS） | 2257 | 1938 | 2228 | 2050（LimiX-2） |
+| STRABLE（文本） | 1879 | 1620 | 1828 | 1761（Chakra-Tab M）；Plus 版 2010 |
+| RelArena-α（关系数据） | 2055 | 1914 | — | 1908 |
+| RamanBench | 1619 | 1429 | 1556 | 1510（Chakra-Tab） |
+
+审计结论一：领先集中在「脏」数据上。官方拆解显示，TabPFN-4 相对最强基线的领先在 10 万行以上大表是 292 Elo、时间切分 229、分组切分 145，而随机切分只有 42。时间与分组数据恰好破坏「行与行独立同分布」的假设——未来不同于过去、同一客户的行彼此相似——传统模型要靠人工特征工程才能处理，官方称基础模型能自行学到这种结构。这个「越脏越领先」的形状，比总榜第一名本身更值得注意。
+
+审计结论二：它不是全胜。TabArena 上 TabPFN-4 的 1984 输给 LimiX-2 的 1994，官方注明头部模型在彼此误差棒内、且 LimiX-2 单次预测约慢 60 倍——即 TabArena 的胜负在噪声内，速度差不在噪声内。Kaggle 迟到提交测试（38 场已关闭比赛、每场一次默认设置拟合、私有榜计分）里，TabPFN-4 在 14 场追平或超过原冠军，13 场奖金赛赢下 7 场、8 场进金牌区；Playground 25 场拿下 7 个第一。迟到提交无奖牌、无调参、单次运行，口径干净，但仍是厂商自选比赛集。
+
+## 第二笔账：API 的真实边界与价格黑箱
+
+跑分之外，决定能不能落地的三条线都在官方文档里写死了：
+
+| 项目 | TabPFN-4 Base / Plus | TabPFN-4-Thinking |
+| --- | --- | --- |
+| 训练行上限 | 1000 万行 | 110 万行 |
+| 特征列上限 | 23000 列 | 23000 列 |
+| 训练上传单元格上限 | 204.8 亿（20,480,000,000） | 10 亿 |
+| 类别上限 | 160 类 | 160 类 |
+| 单请求预测行 | 最高 100 万行 | 最高 110 万行 |
+| KV 缓存构建（fit_with_cache） | 最高 400 万训练行，且须关闭 Thinking | — |
+
+两个组合约束最容易踩坑。其一，行与单元格双上限同时生效：1000 万行时最多 2048 列，23000 列只在行数小得多时成立。其二，「1000 万行」只属于 Base/Plus——想要 Thinking 的更高精度，行上限立刻掉到 110 万；想要重复预测复用 KV 缓存，行上限是 400 万且不能开 Thinking。模型 ID 方面，API 默认即 TabPFN-4，显式选择用 `v4_default`；新输入支持每行样本权重、group ID 与标签可靠性分数。
+
+价格账则完全是黑箱。官方定价页只有三档结构、零美元数字：Free 档含 TabPFN-4-Plus（含 Thinking 模式）、Python SDK、REST API 与 MCP，但免费限额数字未在定价页公布；Pro 档是「按工作负载定限额 + 技术支持 + 更快推理（扩展 KV 缓存）」；Max 档加企业安全与采购合规、专属支持、新模型抢先。付费价格一律销售报价。许可证方面，TabPFN-2.5 至 3.5 的权重为非商业许可、生产使用需商业许可或 API 协议；TabPFN-4 首发无权重可下，生产路径就是 API 或谈商业许可。预算表里需要「每千行预测多少钱」的团队，今天拿不到这个数。
+
+## 可直接复用的限额自检脚本
+
+接入前先按官方双上限算一遍你的表是否装得下、该走哪档，省得上传到一半被拒：
+
+```python
+# TabPFN-4 官方 API 限额自检（数字来自 docs.priorlabs.ai/models，2026-12-01 更新）
+LIMITS = {
+    "base_plus": {"rows": 10_000_000, "cols": 23_000, "cells": 20_480_000_000,
+                  "classes": 160, "predict_rows": 1_000_000, "cache_rows": 4_000_000},
+    "thinking":  {"rows": 1_100_000, "cols": 23_000, "cells": 1_000_000_000,
+                  "classes": 160, "predict_rows": 1_100_000, "cache_rows": 0},
+}
+
+def check(n_rows: int, n_cols: int, n_classes: int, mode: str) -> dict:
+    lim = LIMITS[mode]
+    cells = n_rows * n_cols
+    max_cols_at_rows = min(lim["cols"], lim["cells"] // max(n_rows, 1))
+    return {
+        "mode": mode,
+        "cells": cells,
+        "fits_rows": n_rows <= lim["rows"],
+        "fits_cells": cells <= lim["cells"],
+        "fits_classes": n_classes <= lim["classes"],
+        "max_cols_at_this_rowcount": max_cols_at_rows,
+        "cache_ok": 0 < n_rows <= lim["cache_rows"],
+        "verdict": ("可直接上传" if (n_rows <= lim["rows"] and cells <= lim["cells"]
+                    and n_classes <= lim["classes"]) else "超限：采样、按类拆分或换档位"),
+    }
+
+if __name__ == "__main__":
+    # 例：800 万行 × 3000 列的业务宽表
+    print(check(8_000_000, 3_000, 12, "base_plus"))
+    # cells = 240 亿 > 204.8 亿上限 → 不装；同行数最多 2560 列。
+    # 例：Thinking 档装 200 万行 → 行超限（上限 110 万），只能退回 Base/Plus 或采样。
+    print(check(2_000_000, 200, 5, "thinking"))
+```
+
+## 避坑清单
+
+- **别把「1000 万行」当成所有模式的上限。** Thinking 只有 110 万行、KV 缓存只有 400 万行；选模式就是选上限，先用上面的脚本对一遍你的表形。
+- **别只看行数不看单元格。** 204.8 亿单元格是硬顶，宽表先撞的往往是它：1000 万行时列上限实际只有 2048。
+- **别把厂商 Elo 当独立验证。** 单种子、基线冻结在 11 月 17 日、BeyondArena 上 TabPFN-4 多吃一个 group ID 特征——复现时在你自己的时间切分与分组切分上各跑一遍，并与调好的 XGBoost/RealMLP 比，而不是只比随机切分。
+- **别把合成扩缩当生产延迟承诺。** 38 分钟是合成数据、单估计器实测后缩放的数字；真实表的文本列、类别基数与缺失率都会改写它，先在 Free 档用自己的数据测 fit+predict 全程耗时。
+- **价格与数据驻留要提前谈。** 付费档无公开价、免费限额未公布、企业数据不出网要走 Private Cloud/on-prem 询价；把这三项写进采购问题清单，别等上线前才发现。
+
+一句话总结：TabPFN-4 的硬进展是把表格基础模型的可用规模从 100 万行推到 1000 万行、且在大表与时间/分组切分上拉开两三百 Elo 的差距——代价是首发只有 API、跑分全是自测、价格全是询价。它今天适合「先在自己的脏数据上免费验一遍」的团队，不适合「需要公开价目与自托管权重写进方案」的团队。
