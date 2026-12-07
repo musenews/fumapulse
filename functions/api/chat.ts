@@ -51,6 +51,8 @@ interface ChatRequestBody {
   article?: ArticleContextInput;
   // Set false to disable web-search grounding (quiz judging does this).
   search?: boolean;
+  // Temporary diagnostics: emit per-attempt failure details.
+  debug?: boolean;
 }
 
 const ALLOWED_MODELS = [
@@ -481,6 +483,9 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
                   : err instanceof Error
                     ? err.message
                     : '网络请求异常';
+              if (body.debug) {
+                emit({ type: 'debug', model, attempt, status: lastStatus, message: lastErrMsg });
+              }
               continue;
             }
             clearTimeout(connectTimer);
@@ -498,6 +503,9 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
                   `HTTP ${res.status}`;
               } catch {
                 lastErrMsg = errText.slice(0, 200) || `HTTP ${res.status}`;
+              }
+              if (body.debug) {
+                emit({ type: 'debug', model, attempt, status: res.status, message: lastErrMsg });
               }
               if (!useSearch && ![429, 500, 502, 503, 504, 404].includes(res.status)) {
                 fatalStop = true;
