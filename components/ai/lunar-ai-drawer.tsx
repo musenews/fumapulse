@@ -49,6 +49,7 @@ interface ChatMessage {
   payloadAttachments?: AttachmentPayload[];
   modelUsed?: string;
   fallback?: boolean;
+  searched?: boolean;
   error?: boolean;
 }
 
@@ -294,6 +295,8 @@ ${candText}
           signal: controller.signal,
           body: JSON.stringify({
             model: tryModel,
+            // Quiz judging must return clean JSON: never web-search.
+            search: false,
             messages: [{ role: 'user', text: prompt }],
           }),
         });
@@ -609,6 +612,7 @@ ${candText}
                 text?: string;
                 model?: string;
                 fallback?: boolean;
+                search?: boolean;
                 message?: string;
               };
 
@@ -616,7 +620,12 @@ ${candText}
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantId
-                      ? { ...m, modelUsed: ev.model, fallback: Boolean(ev.fallback) }
+                      ? {
+                          ...m,
+                          modelUsed: ev.model,
+                          fallback: Boolean(ev.fallback),
+                          searched: Boolean(ev.search),
+                        }
                       : m,
                   ),
                 );
@@ -961,8 +970,8 @@ ${candText}
                   {m.role === 'user'
                     ? 'YOU'
                     : `LUNAR_MATE${m.modelUsed ? ` · ${m.modelUsed}` : ''}${
-                        m.fallback ? ' (自动容灾)' : ''
-                      }`}
+                        m.searched ? ' · 联网' : ''
+                      }${m.fallback ? ' (自动容灾)' : ''}`}
                 </span>
 
                 <div

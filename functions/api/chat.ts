@@ -49,6 +49,8 @@ interface ChatRequestBody {
   messages?: ChatMessageInput[];
   model?: string;
   article?: ArticleContextInput;
+  // Set false to disable web-search grounding (quiz judging does this).
+  search?: boolean;
 }
 
 const ALLOWED_MODELS = [
@@ -176,13 +178,26 @@ function checkRateLimit(ip: string): { ok: true } | { ok: false; retryAfter: num
   return { ok: true };
 }
 
-function buildSystemInstruction(article?: ArticleContextInput): string {
+function shanghaiToday(): string {
+  const d = new Date(Date.now() + 8 * 3_600_000);
+  const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日 ${weekdays[d.getUTCDay()]}`;
+}
+
+function buildSystemInstruction(article?: ArticleContextInput, searchEnabled = false): string {
   const base = [
     '你是坐在 FumaPulse（AI 与前沿科技深度资讯站）像素月球顶端的隐藏彩蛋 AI 助手——「月球小人」（Lunar Mate）。',
     '性格与回复风格：聪明、直接、略带俏皮的极客感，默认用简洁清晰的简体中文回答（除非用户用英文提问）。',
     '排版规范：合理使用 Markdown（加粗重点、简洁列表、必要时附代码块），结论先行，拒绝水话和官腔。',
     '多模态能力：你可以直接阅读并分析用户上传的截图/图片、PDF 文档（含扫描件与图表）、Word/Excel/PPT 文档、代码与文本文件、以及音频文件，并结合用户当前阅读的 FumaPulse 资讯进行深度解读。如果不确定事实，请坦诚说明，不要编造。',
   ];
+
+  if (searchEnabled) {
+    base.push(
+      `当前日期：${shanghaiToday()}（北京时间）。`,
+      '你可以使用 Google 搜索获取最新信息：当问题涉及天气、新闻、价格、赛事、政策等时效性内容，或你对事实不确定时，先搜索再回答，并自然地说明信息来自哪些网站，不要凭记忆编造时效性事实。',
+    );
+  }
 
   const title = (article?.title ?? '').trim().slice(0, 200);
   const content = (article?.content ?? '').trim().slice(0, MAX_ARTICLE_CHARS);
@@ -325,11 +340,34 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     return jsonError(request, 400, '请输入文字或附带文件');
   }
 
+  // Web-search grounding applies to normal chat turns only. Quiz
+  // judging calls opt out via `search: false`; the prompt-marker check
+  // also covers older cached clients. Turns carrying binary
+  // attachments stay on the plain path.
+  const lastUserText =
+    [...rawMessages].reverse().find((m) => m.role !== 'assistant')?.text ?? '';
+  const looksLikeQuiz =
+    lastUserText.includes('【题库检索到的候选题】') ||
+    lastUserText.includes('只输出一个 JSON 对象');
+  const wantSearch = body.search !== false && !looksLikeQuiz && !hasInlineAttachment;
+
   const geminiPayload = {
     system_instruction: {
       parts: [{ text: buildSystemInstruction(body.article) }],
     },
     contents,
+    generationConfig: {
+      temperature: 0.7,
+      maxOutputTokens: 3072,
+    },
+  };
+
+  const geminiSearchPayload = {
+    system_instruction: {
+      parts: [{ text: buildSystemInstruction(body.article, true) }],
+    },
+    contents,
+    tools: [{ google_search: {} }],
     generationConfig: {
       temperature: 0.7,
       maxOutputTokens: 3072,
@@ -400,153 +438,206 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
             ? `${deepseekBase}/chat/completions`
             : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
 
-          const connectAbort = new AbortController();
-          const connectTimer = setTimeout(() => connectAbort.abort(), CONNECT_TIMEOUT_MS);
-          let res: Response;
-          try {
-            res = await fetch(url, {
-              method: 'POST',
-              signal: connectAbort.signal,
-              headers: isDeepseek
-                ? {
-                    Authorization: `Bearer ${deepseekKey}`,
-                    'Content-Type': 'application/json',
-                  }
-                : {
-                    'x-goog-api-key': apiKey,
-                    'Content-Type': 'application/json',
-                  },
-              body: JSON.stringify(isDeepseek ? deepseekPayload : geminiPayload),
-            });
-          } catch (err) {
-            clearTimeout(connectTimer);
-            lastStatus = 504;
-            lastErrMsg =
-              err instanceof Error && err.name === 'AbortError'
-                ? `${model} 连接超时`
-                : err instanceof Error
-                  ? err.message
-                  : '网络请求异常';
-            continue;
-          }
-          clearTimeout(connectTimer);
+          // Gemini chat turns try Google Search grounding first. Any
+          // grounding failure (model without tool support, grounding
+          // quota, empty grounded stream) falls back to the plain call
+          // for the same model before moving to the next candidate.
+          const attempts: Array<'search' | 'plain'> =
+            !isDeepseek && wantSearch ? ['search', 'plain'] : ['plain'];
+          let fatalStop = false;
 
-          if (!res.ok || !res.body) {
-            lastStatus = res.status;
-            const errText = await res.text().catch(() => '');
+          for (const attempt of attempts) {
+            const useSearch = attempt === 'search';
+            const attemptPayload = isDeepseek
+              ? deepseekPayload
+              : useSearch
+                ? geminiSearchPayload
+                : geminiPayload;
+
+            const connectAbort = new AbortController();
+            const connectTimer = setTimeout(() => connectAbort.abort(), CONNECT_TIMEOUT_MS);
+            let res: Response;
             try {
-              const parsed = JSON.parse(errText) as {
-                error?: { message?: string } | string;
-              };
-              lastErrMsg =
-                (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ||
-                errText.slice(0, 200) ||
-                `HTTP ${res.status}`;
-            } catch {
-              lastErrMsg = errText.slice(0, 200) || `HTTP ${res.status}`;
-            }
-            if (![429, 500, 502, 503, 504, 404].includes(res.status)) {
-              break;
-            }
-            continue;
-          }
-
-          emit({
-            type: 'meta',
-            model,
-            fallback: model !== requestedModel,
-          });
-
-          const reader = res.body.getReader();
-          let buffer = '';
-          let gotDelta = false;
-          let stalled = false;
-
-          try {
-            while (true) {
-              const readPromise = reader.read();
-              const timeoutPromise = new Promise<'stall'>((resolve) =>
-                setTimeout(() => resolve('stall'), STALL_TIMEOUT_MS),
-              );
-              const result = await Promise.race([readPromise, timeoutPromise]);
-              if (result === 'stall') {
-                stalled = true;
-                void reader.cancel().catch(() => {});
-                break;
-              }
-              const { done, value } = result;
-              if (done) break;
-              buffer += decoder.decode(value, { stream: true });
-
-              const lines = buffer.split(/\r?\n/);
-              buffer = lines.pop() ?? '';
-
-              for (const rawLine of lines) {
-                const line = rawLine.trim();
-                if (!line.startsWith('data:')) continue;
-                const jsonStr = line.slice(5).trim();
-                if (!jsonStr || jsonStr === '[DONE]') continue;
-
-                try {
-                  if (isDeepseek) {
-                    const chunk = JSON.parse(jsonStr) as {
-                      choices?: Array<{ delta?: { content?: string } }>;
-                    };
-                    const text = chunk.choices?.[0]?.delta?.content;
-                    if (typeof text === 'string' && text.length > 0) {
-                      gotDelta = true;
-                      emit({ type: 'delta', text });
+              res = await fetch(url, {
+                method: 'POST',
+                signal: connectAbort.signal,
+                headers: isDeepseek
+                  ? {
+                      Authorization: `Bearer ${deepseekKey}`,
+                      'Content-Type': 'application/json',
                     }
-                  } else {
-                    const chunk = JSON.parse(jsonStr) as {
-                      candidates?: Array<{
-                        content?: {
-                          parts?: Array<{ text?: string; thought?: boolean }>;
-                        };
-                      }>;
-                    };
-                    const parts = chunk.candidates?.[0]?.content?.parts ?? [];
-                    for (const part of parts) {
-                      if (part.thought) continue;
-                      if (typeof part.text === 'string' && part.text.length > 0) {
+                  : {
+                      'x-goog-api-key': apiKey,
+                      'Content-Type': 'application/json',
+                    },
+                body: JSON.stringify(attemptPayload),
+              });
+            } catch (err) {
+              clearTimeout(connectTimer);
+              lastStatus = 504;
+              lastErrMsg =
+                err instanceof Error && err.name === 'AbortError'
+                  ? `${model} 连接超时`
+                  : err instanceof Error
+                    ? err.message
+                    : '网络请求异常';
+              continue;
+            }
+            clearTimeout(connectTimer);
+
+            if (!res.ok || !res.body) {
+              lastStatus = res.status;
+              const errText = await res.text().catch(() => '');
+              try {
+                const parsed = JSON.parse(errText) as {
+                  error?: { message?: string } | string;
+                };
+                lastErrMsg =
+                  (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ||
+                  errText.slice(0, 200) ||
+                  `HTTP ${res.status}`;
+              } catch {
+                lastErrMsg = errText.slice(0, 200) || `HTTP ${res.status}`;
+              }
+              if (!useSearch && ![429, 500, 502, 503, 504, 404].includes(res.status)) {
+                fatalStop = true;
+              }
+              continue;
+            }
+
+            emit({
+              type: 'meta',
+              model,
+              fallback: model !== requestedModel,
+              search: useSearch,
+            });
+
+            const reader = res.body.getReader();
+            let buffer = '';
+            let gotDelta = false;
+            let stalled = false;
+            const sourceLinks: Array<{ title: string; uri: string }> = [];
+            const seenSourceUris = new Set<string>();
+
+            try {
+              while (true) {
+                const readPromise = reader.read();
+                const timeoutPromise = new Promise<'stall'>((resolve) =>
+                  setTimeout(() => resolve('stall'), STALL_TIMEOUT_MS),
+                );
+                const result = await Promise.race([readPromise, timeoutPromise]);
+                if (result === 'stall') {
+                  stalled = true;
+                  void reader.cancel().catch(() => {});
+                  break;
+                }
+                const { done, value } = result;
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+
+                const lines = buffer.split(/\r?\n/);
+                buffer = lines.pop() ?? '';
+
+                for (const rawLine of lines) {
+                  const line = rawLine.trim();
+                  if (!line.startsWith('data:')) continue;
+                  const jsonStr = line.slice(5).trim();
+                  if (!jsonStr || jsonStr === '[DONE]') continue;
+
+                  try {
+                    if (isDeepseek) {
+                      const chunk = JSON.parse(jsonStr) as {
+                        choices?: Array<{ delta?: { content?: string } }>;
+                      };
+                      const text = chunk.choices?.[0]?.delta?.content;
+                      if (typeof text === 'string' && text.length > 0) {
                         gotDelta = true;
-                        emit({ type: 'delta', text: part.text });
+                        emit({ type: 'delta', text });
+                      }
+                    } else {
+                      const chunk = JSON.parse(jsonStr) as {
+                        candidates?: Array<{
+                          content?: {
+                            parts?: Array<{ text?: string; thought?: boolean }>;
+                          };
+                          groundingMetadata?: {
+                            groundingChunks?: Array<{
+                              web?: { uri?: string; title?: string };
+                            }>;
+                          };
+                        }>;
+                      };
+                      const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+                      for (const part of parts) {
+                        if (part.thought) continue;
+                        if (typeof part.text === 'string' && part.text.length > 0) {
+                          gotDelta = true;
+                          emit({ type: 'delta', text: part.text });
+                        }
+                      }
+                      const gChunks =
+                        chunk.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+                      for (const g of gChunks) {
+                        const uri = g.web?.uri?.trim();
+                        if (!uri || seenSourceUris.has(uri)) continue;
+                        seenSourceUris.add(uri);
+                        let title = (g.web?.title ?? '').trim();
+                        if (!title) {
+                          try {
+                            title = new URL(uri).hostname;
+                          } catch {
+                            title = '来源';
+                          }
+                        }
+                        sourceLinks.push({ title: title.slice(0, 60), uri });
                       }
                     }
+                  } catch {
+                    // ignore non-JSON SSE heartbeat lines
                   }
-                } catch {
-                  // ignore non-JSON SSE heartbeat lines
                 }
               }
+            } catch (err) {
+              lastErrMsg = err instanceof Error ? err.message : '流式传输中断';
+              if (gotDelta) {
+                emit({ type: 'error', message: '回复中途信号中断，请重试。' });
+                delivered = true;
+                break;
+              }
+              continue;
             }
-          } catch (err) {
-            lastErrMsg = err instanceof Error ? err.message : '流式传输中断';
-            if (gotDelta) {
-              emit({ type: 'error', message: '回复中途信号中断，请重试。' });
-              delivered = true;
-            }
-            continue;
-          }
 
-          if (stalled) {
-            lastStatus = 504;
-            lastErrMsg = `${model} 回复超时`;
+            if (stalled) {
+              lastStatus = 504;
+              lastErrMsg = `${model} 回复超时`;
+              if (gotDelta) {
+                emit({ type: 'error', message: '回复中途超时了，请重试。' });
+                delivered = true;
+                break;
+              }
+              continue;
+            }
+
             if (gotDelta) {
-              emit({ type: 'error', message: '回复中途超时了，请重试。' });
+              if (useSearch && sourceLinks.length > 0) {
+                emit({
+                  type: 'delta',
+                  text: `\n\n来源：${sourceLinks
+                    .slice(0, 4)
+                    .map((src) => `[${src.title}](${src.uri})`)
+                    .join(' · ')}`,
+                });
+              }
+              emit({ type: 'done' });
               delivered = true;
               break;
             }
-            continue;
+            // Stream ended with no visible text (e.g. only thought parts):
+            // treat as a failed attempt and try the next one.
+            lastErrMsg = `${model} 未返回内容`;
           }
 
-          if (gotDelta) {
-            emit({ type: 'done' });
-            delivered = true;
-            break;
-          }
-          // Stream ended with no visible text (e.g. only thought parts):
-          // treat as a failed attempt and try the next candidate.
-          lastErrMsg = `${model} 未返回内容`;
+          if (delivered || fatalStop) break;
         }
 
         if (!delivered) {
