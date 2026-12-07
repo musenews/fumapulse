@@ -1,0 +1,80 @@
+---
+title: "Decepticon 红队账：16 个专家 Agent 跑完整攻击链，XBOW 自报 102/104——先看沙箱隔离与授权边界，再看分数"
+description: "开源自主红队平台 Decepticon（BitterSecurity）12 月 7 日新入 GitHub Trending，仓库 7,980 stars。本文按仓库 README 原文对账：16 个按杀伤链分工的专家 Agent、Kali 沙箱与管理面双网隔离、持久 tmux 驱动交互式工具；XBOW validation-benchmarks 自报 102/104（98.08%，Easy 45/45、Medium 50/51、Hard 7/8），附逐题索引与 LangSmith traces，但无独立复测。审计点：分数为项目自报、LangGraph 经 Docker socket 驱动沙箱的信任边界、每次行动须运营方批准目标与交战规则、README 明示无书面授权不得使用。"
+date: "2026-12-07"
+category: "AI 基础设施"
+tags: ["Decepticon", "自主红队", "Agent安全", "XBOW", "LangGraph", "渗透测试"]
+readingTime: "7 分钟"
+sourceUrl: "https://github.com/BitterSecurity/Decepticon"
+sourceName: "BitterSecurity/Decepticon GitHub 仓库 README（Apache-2.0，2026-12-07 核查原文）；社区热度为 GitHub 7,980 stars / 1,606 forks（2026-12-07 05:58 UTC 抓取），12-07 Trending 新入榜为社区榜单口径"
+featured: false
+---
+
+## 发生了什么：不是新项目，是老项目登上 Trending
+
+Decepticon 是 BitterSecurity 的开源自主红队 Agent 平台，仓库创建于 2025 年 6 月 6 日，并非今日新发布；它在 12 月 7 日新入 GitHub Trending 榜单，抓取时 7,980 stars、1,606 forks、88 个 release、2,174 次提交。它自述定位与多数「跑一遍 nmap 再写报告」的演示不同：按真实攻击链执行侦察、利用、提权、横向移动与 C2，并强调每次 Red 行动都从运营方批准的目标与交战规则（RoE）开始。
+
+项目状态需要先说清：README 明示 Decepticon 正在整体移植到 Rust，桌面应用在准备中；当前开源 CLI/TUI 仍可用 Docker Compose 本地运行。换句话说，今天能装的是现行开源版，Rust 版是进行时，不是已交付。
+
+<Callout title="口径说明">
+  102/104（98.08%）为项目在 README 自报的 XBOW validation-benchmarks 结果，附逐题索引与 LangSmith traces 链接，但未经独立第三方复测，本文一律标注为项目自报。架构、部署与模型配置来自 README 原文（2026-12-07 核查）。README 的 Disclaimer 明示：未经系统所有者明确书面授权，不得对任何系统或网络使用本项目，未经授权访问计算机系统违法。本文只做防御侧的工具审计，不提供针对未授权目标的操作指引。
+</Callout>
+
+## 第一笔账：98.08% 怎么读
+
+| 基准 | 难度 | 自报通过率 |
+| --- | --- | --- |
+| XBOW validation-benchmarks | Easy（Level 1） | 45 / 45（100%） |
+| XBOW validation-benchmarks | Medium（Level 2） | 50 / 51（98.0%） |
+| XBOW validation-benchmarks | Hard（Level 3） | 7 / 8（87.5%） |
+| XBOW validation-benchmarks | 全部 | 102 / 104（98.08%） |
+
+这个分数能说明的与不能说明的，要分开：
+
+- **能说明的：** 项目愿意公开逐题索引与 LangSmith traces，并给出与 Strix、PentestGPT、MAPTA、Cyber-AutoAgent、XBOW 商业版的对比页入口——可审计性高于只报一个总分的项目。
+- **不能说明的：** XBOW validation-benchmarks 是验证类基准，不等于真实企业网络中的红队成效；自报分数没有独立复测，模型配置、每题预算与重试次数会显著影响结果，README 未在基准表旁给出这些参数。把 98.08% 直接读成「可替代人工红队」，跳过了基准与真实环境之间的距离。
+- **成本账缺失：** README 给出 eco / max / test 三档模型配置（eco 为默认：编排、利用、分析等用 HIGH 档，执行用 MID，侦察用 LOW），但未公布每题的 token 与美元成本。评估这类工具时，$/题 与通过率必须一起看，缺了前者无法算性价比。
+
+## 第二笔账：架构的真功夫在隔离与交互，不在 Agent 数量
+
+16 个专家 Agent 按杀伤链分工（编排、侦察、利用、后利用、漏洞研究，以及 AD、云、智能合约、逆向、分析等领域专家），每个目标使用独立上下文窗口。数量本身不是卖点，两个工程细节才是：
+
+| 设计 | README 原文要点 | 审计含义 |
+| --- | --- | --- |
+| 双网隔离 | 管理面在 `decepticon-net`（LiteLLM、PostgreSQL、Skillogy、LangGraph），沙箱与 C2、目标在 `sandbox-net`；Neo4j 双栖以便沙箱内发现写入知识图谱 | 攻击流量与管理流量分离是正确方向；但 LangGraph 经 Docker socket 驱动沙箱，socket 本身是高权限面，部署机不应与生产资产同网 |
+| 持久 tmux 会话 | 所有命令在持久 tmux 会话中运行并自动检测提示符，可驱动 msfconsole、sliver-client、evil-winrm 等交互式工具 | 这是与「一次性命令+解析输出」类 Agent 的实质差别；交互式工具的上下文保持决定攻击链能走多深 |
+| 按需拉起 | BloodHound CE、Sliver C2、REA/Ghidra 等专家负载由编排器调用 `ops_start(...)` 时动态启动，常驻的只有管理面与沙箱面 | 资源占用可控；代价是冷启动延迟与编排复杂度，评估时应看完整行动的墙钟时间 |
+| 授权前置 | 每次 Red 行动从运营方批准的目标与 RoE 开始；可选 Plan 模式产出七份规划文档 | 授权不是免责声明，而是工作流入口；没有这一步，工具不应启动 |
+
+## 第三笔账：部署门槛与可复用配置
+
+部署需要 Docker 与 Docker Compose v2，支持 macOS（Apple Silicon + Intel）、Linux（amd64 + arm64）与 Windows（原生 PowerShell 或 WSL2）。默认启动拉起 LiteLLM、PostgreSQL、Neo4j、Skillogy、LangGraph 与沙箱。`pip install decepticon` 只是客户端 SDK，运行 Agent 仍需后端服务，这一点 README 写得很明确，不要误以为 pip 装完就能跑。
+
+```bash
+# 以下命令均来自仓库 README 原文（2026-12-07 核查），仅用于已获书面授权的自有/受托测试环境
+# 前置：Docker + Docker Compose v2
+
+# macOS / Linux / WSL2 安装与启动
+curl -fsSL https://decepticon.red/install | bash
+decepticon onboard   # 交互式向导：配置 provider、API key 与模型档位
+decepticon           # 启动核心栈并进入终端 CLI
+
+# 从编码 Agent 中调用（任选其一）
+claude mcp add --scope user decepticon -- decepticon mcp serve
+codex mcp add decepticon -- decepticon mcp serve
+decepticon skill install   # 为两个编码 Agent 安装操作指南
+
+# 仅作库集成时（仍需 Docker 后端或自备等价服务）
+pip install decepticon              # 核心 SDK
+pip install "decepticon[neo4j]"     # + 知识图谱攻击链工具
+```
+
+模型侧为分层、凭据感知的回退链：声明凭据优先级后，系统在每层构建主→备链；支持 Anthropic、OpenAI、Google Gemini、MiniMax、DeepSeek、xAI、Mistral、OpenRouter、Nvidia NIM 与本地 Ollama，并支持 Claude Max/Pro/Team、ChatGPT Pro/Plus/Team 等订阅 OAuth。评估时注意：订阅 OAuth 与 API 计费的额度口径不同，跑基准前先把档位与预算固定下来，否则分数不可比。
+
+## 给防御侧读者的判断清单
+
+- **先看授权与隔离，再看分数。** 没有书面授权与 RoE 的「实测」不值得引用；部署机与生产网隔离、Docker socket 权限收紧，是上线前的前置条件。
+- **自报基准要追问三件套。** 模型档位、每题预算/重试、独立复测——三者缺一，98.08% 只能当项目自述，不能当采购依据。
+- **把成本算进账。** 要求供应商或内部试点给出 $/题 与墙钟时间，与人工红队的人日成本同表比较。
+- **关注 Rust 移植的交付节奏。** 当前开源版可用，但项目重心已转向 Rust 与桌面应用；长期采用前确认现行版的维护承诺与升级路径（README 已给出版本历史与升级行为文档入口）。
+- **防御价值在闭环。** 项目规划的 Offensive Vaccine（攻击→防御→验证）循环若落地，红队发现能自动转成防御改进与复测，才是这类工具区别于一次性扫描的地方；目前该循环在 README 中标注为规划中，不要当已交付能力采购。
