@@ -1,0 +1,84 @@
+---
+title: "Sico-GUI 审计账：微软 9B 手机 Agent 在 AndroidWorld 拿 61.5%、2B 从 12.1% 跳到 41.1%——但训练任务就来自基准自己的 App，26.4% 的「已完成」是假完成"
+description: "微软 12 月 4 日在 Hugging Face 发布 Sico-GUI 四个尺寸（0.8B/2B/4B/9B，MIT），用「数据—模型共进化」七轮 LoRA 微调 Qwen3.5，AndroidWorld（116 任务、三轮均值）从基座的 12.4%/12.1%/37.4%/45.4% 提升到 29.0%/41.1%/54.3%/61.5%，2B 涨幅最大（+29.0 个百分点）。审计要点：训练任务由基准 App 内的交互合成、只在 AndroidWorld 上评测，61.5% 是域内分数；9B 简单任务 77.0%、中高难任务只有 44.2%，且 26.4% 的「done」未通过基准校验；竞品 GUI-Owl-1.5-2B 自报 67.9%，各实验室 harness 不同不可直接横比。真正的卖点是配方成本：4B 全部七轮只用 8 张 H20 跑 3.4 天。"
+date: "2026-12-07"
+category: "基础模型"
+tags: ["Sico-GUI", "Microsoft", "GUI Agent", "AndroidWorld", "Qwen3.5", "LoRA", "开源权重"]
+readingTime: "7 分钟"
+sourceUrl: "https://huggingface.co/microsoft/Sico-GUI-4B"
+sourceName: "Microsoft Sico-GUI Hugging Face 模型卡（2026-12-04 发布，含四尺寸 AndroidWorld 三轮均值、LoRA 训练配方、数据规模与 vLLM 部署命令原文）；9B 难度拆分、26.4% 假完成率、50 步上限触顶率与竞品分数来自 12-04 对 Sico-GUI 技术报告及各实验室自报分数的逐项复核，竞品为各实验室自有 harness 口径、不可直接横比"
+featured: true
+---
+
+12 月 4 日，微软在 Hugging Face 上架了 Sico-GUI：四个尺寸（0.8B、2B、4B、9B）的 Android GUI Agent，MIT 许可，权重可直接下载自托管。它看手机截图、一次输出一个结构化动作（点按、输入、滚动、导航、回答），在 AndroidWorld 的 116 个任务上，9B 拿到 61.5%。这篇审计先把分数算清楚，再拆两个模型卡没有放在头条位置的口径问题，最后给可直接照抄的部署与验收方法。
+
+## 第一笔账：七轮共进化把每个尺寸都抬高了，2B 抬得最多
+
+Sico-GUI 的训练方法叫「数据—模型共进化」：模型在模拟器里做任务、产出轨迹，轨迹更新每个 App 的状态机图（SMG），SMG 再生成纠错任务、覆盖任务与能力数据，喂给下一轮。微调方式很克制：只训 LoRA 适配器（rank 16、α 32、语言模型全部线性层），视觉编码器与投影层冻结；共七轮、每轮三轮 epoch，每轮从上一轮选中的适配器继续、用累计的全部数据训，适配器按留出验证集上无辅助的成绩选。4B 的最终轮数据是 102,817 条（90,830 条轨迹示例 + 11,987 条能力示例），全部七轮的算力是 8 张 NVIDIA H20 跑 3.4 天——折算约 653 GPU 小时，一个高校实验室或小型 App 测试团队都付得起。
+
+| 模型 | Qwen3.5 基座 | Sico-GUI | 提升（百分点） | 倍数 |
+| --- | --- | --- | --- | --- |
+| 0.8B | 12.4% | 29.0% | +16.7 | 2.34× |
+| 2B | 12.1% | 41.1% | +29.0 | 3.40× |
+| 4B | 37.4% | 54.3% | +17.0 | 1.45× |
+| 9B | 45.4% | 61.5% | +16.1 | 1.35× |
+
+分数均为 AndroidWorld 116 个任务、三轮评测均值（厂商口径）。最值得看的不是 9B 的 61.5%，而是 2B 的 41.1%：它只比未调教的 9B 基座（45.4%）低 4.3 个百分点，参数量却只有四分之一左右——想并行跑很多模拟器做回归测试的团队，2B 是这一家的性价比点。把 9B 的 61.5% 换算成任务数：116 个任务约完成 71 个。技术报告按难度拆开是：61 个简单任务 77.0%（约 47 个），55 个中高难任务 44.2%（约 24 个），47+24=71 与总分自洽。翻译成人话：「打开 Wi-Fi」这类短任务大体可靠，多步长任务仍有过半失败。
+
+<Callout type="warning">
+  61.5% 是域内分数，不是通用手机能力。技术报告写明：训练任务由 AndroidWorld 基准 App 内的交互合成，模型卡也承认「只在 AndroidWorld 上评测，在其他 App 与真实设备上的行为未做基准测试」。基准任务是参数化的，这不等于把测试集背下来，但它证明的是「学会了这 20 个 App 的界面与流程」，不是「能操作你的银行 App」。第二个口径问题在错误表里：9B 尝试中以「done」结尾的，有 26.4% 没通过基准校验（基座是 30.5%）——大约每四次「任务完成」有一次是假的。好的一面是撞上 50 步动作上限的比例从 38.8% 降到 17.2%，微调后的模型明显更少原地打转。结论：部署时绝不能信任模型自己报的「完成」，必须独立验收最终状态。
+</Callout>
+
+## 第二笔账：和竞品比，分数不是它的武器，配方才是
+
+横向看，Sico-GUI 的分数并不领先。阿里通义实验室的 GUI-Owl-1.5-2B-Instruct 自报 AndroidWorld 67.9%（2B 就比 Sico-GUI-9B 高 6.4 个百分点），8B Thinking 版自报 71.6%；vivo 的 BlueLM-GUI（35B 总参、3B 激活）自报 84.9%。必须强调：每个实验室用自己的提示词与 harness 评测，这些数字不可直接横比，只能说明「小尺寸开源 GUI Agent 的自报分数已经普遍进入 60–85% 区间」。作为参照，AndroidWorld 刚发布时最佳 Agent 只有 30.6%。
+
+| 模型 | 尺寸 | AndroidWorld（自报） | 许可 | 备注 |
+| --- | --- | --- | --- | --- |
+| Sico-GUI-9B（微软） | 9B | 61.5% | MIT（基座许可同时适用） | 域内训练、域内评测 |
+| Sico-GUI-2B（微软） | 2B | 41.1% | MIT | 本家族性价比点 |
+| GUI-Owl-1.5-2B-Instruct（阿里） | 2B | 67.9% | MIT | 2026 年 2 月发布 |
+| GUI-Owl-1.5-8B-Thinking（阿里） | 8B | 71.6% | 未核实 | 自有 harness |
+| BlueLM-GUI（vivo） | 35B/A3B | 84.9% | 未核实 | 技术报告口径 |
+
+所以 Sico-GUI 真正发布的东西是一张「配方收据」：几百 GPU 小时、LoRA、模拟器轨迹加状态机图合成数据，就能把小模型抬高 16–29 个百分点。它的目标读者不是想找最强手机 Agent 的人，而是想为自家 App 训练专用 Agent 的团队——方法只需要 App 访问权与模拟器，不需要前沿实验室的预算。代价也要算清：轨迹生成环节有一个未具名的「rollout 助理」模型在旁纠正动作，报告没有披露它是谁，这是配方里唯一没完全开源的环节；且模型卡明确把真实账号、个人数据、支付方式所在的设备列为无监督场景的禁区，并警告截图里的第三方文字可构成间接提示注入。
+
+## 第三笔账：照着部署，以及把「假完成」挡在门外
+
+部署路径是现成的：vLLM 0.24.0 起 OpenAI 兼容端点，模型卡给了完整命令与最小请求示例，坐标归一化到 [0, 1000]。两个避坑点先说：其一，报告分数用的是微软自家 system prompt 模板（scale_factor=1000 渲染），换提示词分数会掉，复现时先原样照抄；其二，bf16 权重显存按参数量×2 字节估算，4B 约 8 GB、9B 约 19 GB，这还没算上下文缓存，262,144 的上下文长度在 GUI 场景里用不满，`--max-model-len 65536` 的官方示例值更实际。
+
+### 可直接复用的部署与验收代码
+
+```bash
+pip install "vllm==0.24.0"
+hf download microsoft/Sico-GUI-4B --local-dir Sico-GUI-4B
+vllm serve microsoft/Sico-GUI-4B \
+  --max-model-len 65536 \
+  --limit-mm-per-prompt '{"image": 5, "video": 1}' \
+  --default-chat-template-kwargs '{"enable_thinking": true}'
+```
+
+```python
+import json, re
+
+def parse_action(reply: str) -> dict:
+    """模型回复 = 推理块 + 步骤摘要 + 一个 <tool_call> JSON 动作。解析失败即拒绝执行。"""
+    m = re.search(r"<tool_call>(.*?)</tool_call>", reply, re.S)
+    if not m:
+        raise ValueError("回复中没有 tool_call，拒绝执行")
+    action = json.loads(m.group(1))
+    if action.get("action_type") == "click":
+        x, y = action["coordinate"]
+        assert 0 <= x <= 1000 and 0 <= y <= 1000, "坐标越界（归一化到 [0,1000]）"
+    return action
+
+def accept_done(final_screen_text: str, must_contain: list[str]) -> bool:
+    """26.4% 的 'done' 是假完成：用最终屏幕状态独立验收，不信任模型自报。"""
+    return all(s in final_screen_text for s in must_contain)
+
+# 例：任务「打开 Wi-Fi」结束后，验收设置页文本而非模型的 done
+print(accept_done("WLAN 已开启  已连接 HomeWiFi", ["已开启", "已连接"]))  # True
+print(accept_done("WLAN 关闭", ["已开启"]))  # False -> 判定假完成，打回重跑或转人工
+```
+
+给三类人的一句话建议：研究自进化 Agent 的人，权重、训练 harness 与技术报告都是开的，这是目前最便宜的复现入口；做 App 回归测试的 QA 团队，先用 2B 在模拟器农场跑通「部署—验收」闭环再谈准确率；想找最强小尺寸手机 Agent 的人，先看 GUI-Owl-1.5 的自报分数再决定。微软下一步最有价值的数字，不会是 AndroidWorld 的新高分，而是在从未见过的 App 上跑出的分数——本站会跟进。
