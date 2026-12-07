@@ -1,0 +1,63 @@
+---
+title: "ICM 账：一天涨 2,464 星登顶 GitHub 日榜——不用编排代码，用文件夹结构当 Agent 架构"
+description: "RinDig/icm-architect 在 12 月 7 日 GitHub 每日快照中以 +2,464 星居首，累计 7,373 星。它把「文件夹结构即 Agent 架构」的 ICM 方法论做成一个跨 Agent 的 SKILL.md 技能：编号文件夹管顺序、Markdown 管状态、每步以检查收尾。审计账：全仓只有 13 次提交、零 release，方法论有 arXiv 论文背书，但效果证据目前只有作者自述与星数。"
+date: "2026-12-07"
+category: "开源生态"
+tags: ["ICM", "Agent Skills", "icm-architect", "GitHub 趋势", "上下文工程"]
+readingTime: "6 分钟"
+sourceUrl: "https://github.com/RinDig/icm-architect"
+sourceName: "RinDig/icm-architect GitHub 仓库 README 与元数据（2026-12-07 抓取：7,373 星、645 fork、13 提交、MIT；GhTrends 12 月 7 日每日快照记当日 +2,464 星居首；方法论论文为 Van Clief & McDermott 的 arXiv《Interpretable Context Methodology》）"
+featured: true
+---
+
+12 月 7 日的 GitHub 每日快照榜首不是模型、不是推理引擎，而是一个只有 13 次提交的技能仓库：RinDig/icm-architect，当日新增 2,464 星，累计 7,373 星、645 个 fork。它的主张反直觉到值得单独算一笔账：多 Agent 编排的大部分复杂度，可以用文件夹结构替代——编号文件夹携带顺序、层级携带上下文作用域、纯 Markdown 文件携带状态，一个在正确时刻读到正确文件的 Agent，能做完多 Agent 框架的活。
+
+## 第一笔账：三个原语拼出五种形态
+
+ICM（Interpretable Context Methodology，可解释上下文方法论）来自 Van Clief 与 McDermott 的 arXiv 论文《Interpretable Context Methodology: Folder Structure as Agent Architecture》。技能把任何工作拆成三个原语：
+
+| 原语 | 载体 | 职责 |
+| --- | --- | --- |
+| sequence（序列） | 编号文件夹 | 每步输出是下一步输入，顺序写在目录名里 |
+| shelf（货架） | 同构文件的文件夹 | 一批同形状的记录并排存放 |
+| catalog（目录） | 一个小文件 | 向下指路，告诉 Agent 先读什么 |
+
+五种形态（Pipeline、Record library、Knowledge bundle、Context map、System map）是这三个原语的配方，且可以嵌套。两个模式覆盖从零与存量：Build 模式从你的工作描述里抽出现有结构（阶段、检查、稳定项与每轮项）并搭出最小工作区；Restructure 模式审计已有文件夹，把每个文件分类为 catalog / contract / factory / product / dead，画出迁移图经批准后再迁移与校验。
+
+## 第二笔账：每步以检查收尾，无记忆 Agent 过「步行测试」
+
+ICM 与普通「给 Agent 一堆文档」的差别在两条硬规则。一是每一步都结束于一个 check（人、脚本或小模型），错误在被下一步放大之前先被拦下。二是 walk test（步行测试）：一个没有任何记忆的 Agent 必须仅凭文件就能定向、行动并报告状态——过不了这个测试的工作区，说明状态还藏在某人的脑子里或聊天记录里。
+
+<Callout type="info">
+  步行测试是这套方法论最可审计的一条：它把「上下文工程做得好不好」变成可复现的验收——换一个新会话的 Agent，看它能否只靠文件夹完成任务。它不保证产出质量，但能暴露状态外置是否完整。
+</Callout>
+
+工作区产物是纯文件夹加 Markdown，入口文件用 `AGENTS.md`（多数 Agent 默认读取的名字），需要其他名字的工具只加一行指针文件；不依赖任何厂商。仓库内含 `SKILL.md`（方法本体，先读它再路由到其余文件）、`references/`（按需读的细节）、`assets/templates/`（空白模板）与 `scripts/`（可选的标准库 Python：检查链接与输入路径、把工作区画成交互图、生成索引、核对引用与原文）。
+
+## 第三笔账：装到哪个 Agent 都行，账也算在这里
+
+它遵循开放的 Agent Skills 格式，一份拷贝多处可用：
+
+| Agent | 放 `icm-architect/` 文件夹的位置 |
+| --- | --- |
+| Codex | `~/.agents/skills/` 或仓库内 `.agents/skills/` |
+| Gemini CLI | `~/.gemini/skills/`，或 `gemini skills install` 加本仓库 URL |
+| Claude Code | `~/.claude/skills/` 或项目内 `.claude/skills/` |
+| Hermes Agent | `~/.hermes/skills/`，或把 `~/.agents/skills` 列入 `skills.external_dirs` |
+| 其他 Agent/模型 | 直接给它文件夹，或粘贴 `SKILL.md` 及其指向的文件 |
+
+装好后对 Agent 说「ICM this」或「build me a workspace for X」即可。一个最小工作区的骨架长这样：
+
+```text
+my-workspace/
+├── AGENTS.md            # 入口：先读我，路由到各阶段
+├── 01-collect/          # sequence 第 1 步：产出喂给 02
+├── 02-verify/           # sequence 第 2 步：以 check 收尾
+├── 03-publish/
+├── shelf-records/       # shelf：同构记录并排
+└── catalog.md           # catalog：向下指路的小文件
+```
+
+## 审计结论：星数是真的，效果账还没结
+
+要分清三笔账：热度账是实的——12 月 7 日 +2,464 星、累计 7,373 星有快照可查；方法论账有论文背书，三个原语与步行测试都是可检验的定义；但效果账目前只有作者自述，仓库 13 次提交、零 release、零基准数据，「一个 Agent 替代多 Agent 框架」尚未有第三方复现。合理用法是把它当上下文外置的检查清单来试：先拿一个你已经在跑的流程做 Restructure，让新会话 Agent 过一遍步行测试——过不了的地方，就是你流程里状态藏匿的位置。

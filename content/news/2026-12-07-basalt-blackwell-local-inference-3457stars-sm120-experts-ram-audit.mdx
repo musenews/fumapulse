@@ -1,0 +1,66 @@
+---
+title: "Basalt 账：专为 Blackwell 写的本地推理引擎一天涨 304 星——MoE 专家塞系统内存、双 API 一起说"
+description: "GitHub 12 月 7 日趋势榜上的 jesdga95/basalt 把本地推理的硬件门槛钉死在 NVIDIA Blackwell（sm_120）：3,457 星、5,441 次提交、18 个版本，装不进显存的 MoE 专家放系统 RAM，服务端同时说 OpenAI 与 Anthropic 两套 API。审计账：它是 Strata 的 fork 并拼了四家内核，预编译包要 glibc 2.38、Ubuntu 22.04 直接跑不了，速度数字仓库未给统一跑分。"
+date: "2026-12-07"
+category: "AI 基础设施"
+tags: ["Basalt", "本地推理", "NVIDIA Blackwell", "MoE", "开源生态"]
+readingTime: "6 分钟"
+sourceUrl: "https://github.com/jesdga95/basalt"
+sourceName: "jesdga95/basalt GitHub 仓库 README 与仓库元数据（2026-12-07 抓取：3,457 星、625 fork、5,441 提交、18 releases、MIT；AIBrew 12 月 7 日每日简报记当日 +304 星）"
+featured: false
+---
+
+12 月 7 日的 GitHub 趋势榜上，本地推理又多了一个「只为一种显卡写」的选手：jesdga95/basalt。它不做全平台兼容，把目标钉死在 NVIDIA Blackwell（compute capability 12.0）与 DGX Spark 的 GB10（12.1）上，换取针对新架构的内核优化。当日新增 304 星（AIBrew 每日简报口径），仓库累计 3,457 星、625 个 fork、5,441 次提交、18 个 release，MIT 协议，2026 年 10 月 6 日建仓。
+
+## 第一笔账：显存装不下的专家，搬进系统内存
+
+Basalt 的核心设计是给 MoE 模型准备的：注意力等常驻部分进显存，装不下的专家权重放系统 RAM，需要时再调度。README 的原话是「what does not fit in VRAM (the experts of a mixture-of-experts model) in system RAM」，并支持多卡。服务端同时实现 OpenAI 与 Anthropic 两套 API，意味着 Claude Code 与 OpenAI 系客户端都能直连同一个本地端点。配置是一个 JSON 文件，可直接复用：
+
+```json
+{
+  "version": 2,
+  "models": [{ "model": "models/Qwen3.8-FN-NVFP4-DQ6_K.basalt", "gpu": "0,1", "gpu-mode": "peer", "kv": "int8" }],
+  "engine": { "resident-experts": true },
+  "server": { "port": 8080 }
+}
+```
+
+启动只有一句 `bin/basalt serve --config basalt_config.json`，监听 127.0.0.1。模型权重用自有 `.basalt` 格式，官方示例从 Hugging Face 拉 `jesdga/Qwen3.8-Flash-Next-Basalt` 的 NVFP4-DQ6_K 打包。
+
+## 第二笔账：支持的模型清单就是它的定位
+
+| 模型 | 上下文 | 投机解码 drafter | 图像 |
+| --- | --- | --- | --- |
+| Qwen3.8-Flash-Next | 262K（YaRN 更长） | MTP | 是 |
+| DeepSeek-V4.1-Flash | 1M | DSpark | 是 |
+| Qwen3.8-27B | 262K | DFlash 2 | 是 |
+| Qwen4-35B-A3B | 1M | DFlash 2、MTP | 是 |
+| Hy4-flash | 1M | DFly2 | 是 |
+| Inkling 2 Mini | 1M | DSpark | 是 |
+| ERNIE-5.5-Flash | 1M | DSpark | 否 |
+| Gemma 4 | 262K | assistant drafter | 26B A4B 与 31B |
+| GLM-5.3-Flash | 打包自带 | next-n（默认关） | 否 |
+
+十款模型清一色是「Flash/小激活」路线——本地引擎拼的不是模型大小，而是单位显存能塞下的有效吞吐。全部模型能读 PDF 与文本；Qwen4-35B-A3B、Flash-Next 与 27B 还能读视频（需 `--vision` 与 FFmpeg，Flash-Next 用 NVDEC 在 GPU 解帧、27B 在 CPU 解帧）。每个模型默认开 drafter 做投机解码，GLM-5.3-Flash 的 next-n 默认关闭。
+
+## 第三笔账：拼装血统与三条硬门槛
+
+Basalt 不是从零写的：README 的 Credits 明说它 fork 自 Strata（MIT），并适配了 Infernix 的内核、ggml/llama.cpp（MIT）与 NInfer 的 FP8/int8/专家内核（Apache-2.0）。这是它的效率来源，也是审计时要分清的账——性能若有问题，溯源要分四层。
+
+<Callout type="warning">
+  三条硬门槛先算清再下载：① 只要 Blackwell——Linux/Windows x64 需 sm_120 显卡，Arm64 需 GB10 或 RTX Spark 的 N1X，老卡（Ampere/Ada）不在支持范围；② CUDA 13 是硬要求，源码构建还要 CMake 3.24+、GCC 13+、Python 3.12+；③ 预编译 Linux 包需要 glibc 2.38 与 GLIBCXX_3.4.32，Ubuntu 22.04（glibc 2.35）直接跑不了，只能源码构建或用容器镜像。系统内存也要够装下溢出的专家权重。
+</Callout>
+
+构建命令本身不复杂，但 `-DBASALT_MODELS` 是必填项（`all` 或指定模型 id），Windows 需在 x64 VS 2022 环境加 `-G Ninja`：
+
+```bash
+git clone https://github.com/jesdga95/basalt && cd basalt
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS=all
+cmake --build build -j   # 产物 bin/basalt、bin/basalt-bench、bin/basalt-probe、bin/basalt-vision
+pip install -r requirements.txt
+hf download jesdga/Qwen3.8-Flash-Next-Basalt Qwen3.8-FN-NVFP4-DQ6_K.basalt --local-dir models
+```
+
+## 审计结论：值得试，但别替它报速度
+
+Basalt 的价值主张很具体：为 Blackwell 消费卡与 DGX Spark 提供一条「专家进内存、双 API 服务、投机解码默认开」的本地 MoE 路线，且每个模型都有单独的 precision 文档可查。仓库没有给出可横向对比的统一 tok/s 跑分，本站也未实测——任何「比 llama.cpp 快 X 倍」的说法目前都无一手依据。手里有 50 系显卡或 DGX Spark 的读者可以按上面的配置直接试；只有老卡的读者，这条路线暂时与你无关，继续用 oMLX、llama.cpp 一类全平台引擎更实际。
