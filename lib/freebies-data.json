@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T09:50:52.301179+00:00",
+  "generated_at": "2026-12-07T10:50:32.849398+00:00",
   "items": [
     {
       "title": "【重磅福利】官方明文允许跑代理的免费VPS！#aff",
@@ -9,9 +9,35 @@
       "category": "vps",
       "obtain": "promo",
       "quality": 5,
-      "score": 34,
+      "score": 35,
       "source": "yybbtech",
       "created_at": "2026-12-07T03:01:43+00:00",
+      "expires_at": null
+    },
+    {
+      "title": "5 Free 4×6″ Prints at Walgreens",
+      "url": "https://www.freestufftimes.com/5-free-4x6-prints-at-walgreens-22",
+      "summary": "https://photo.walgreens.com/store/welcome – add 5 4×6″ prints to your cart and enter promo code: FIVE46 to make them free with free in store pickup. You should ",
+      "reason": "Walgreens 5张4x6免费照片冲印",
+      "category": "other",
+      "obtain": "free",
+      "quality": 4,
+      "score": 87,
+      "source": "Chris",
+      "created_at": "2026-12-07T10:05:05+00:00",
+      "expires_at": null
+    },
+    {
+      "title": "NS独占游戏美区兑换码《Pirates: All Aboard!》，即日起每天按顺序还能再领11个限免游戏",
+      "url": "https://keylol.com/t1057471-1-1",
+      "summary": "该兑换码为NS（美洲）区域兑换码，NS其他区域（日/港/欧）不能兑换，请不要尝试。理论上应该美区任何国家的NS账号都可以兑换，我当时填表时选的国家是阿根廷，以下是含有已打码的兑换码的邮件截图。 成功兑换此游戏（或者已经拥有此游戏）的玩家，即日起（必须从即日 ...",
+      "reason": "NS限免游戏兑换码，每天可领限免游戏",
+      "category": "game",
+      "obtain": "free",
+      "quality": 4,
+      "score": 84,
+      "source": "麒麟之羽",
+      "created_at": "2026-12-07T09:41:56+00:00",
       "expires_at": null
     },
     {
@@ -38,6 +64,32 @@
       "score": 82,
       "source": "fisco",
       "created_at": "2026-12-07T09:03:21+00:00",
+      "expires_at": null
+    },
+    {
+      "title": "MiniTool Video Converter 6.1",
+      "url": "https://www.giveawayoftheday.com/minitool-video-converter-6-1",
+      "summary": "1. Video/Audio Conversion: Convert between 1,000+ video and audio formats, including video-to-video, audio-to-audio, and video-to-audio conversion. It also supp",
+      "reason": "纯白嫖专源免审直通",
+      "category": "dev",
+      "obtain": "free",
+      "quality": 4,
+      "score": 82,
+      "source": "GOTD_Editor",
+      "created_at": "2026-12-07T08:00:00+00:00",
+      "expires_at": null
+    },
+    {
+      "title": "piDock",
+      "url": "https://www.giveawayoftheday.com/pidock",
+      "summary": "Win one of the 200 licenses for piDock! The AI Organizer sorts your existing desktop clutter into sensible categories with one click, entirely offline — nothing",
+      "reason": "纯白嫖专源免审直通",
+      "category": "other",
+      "obtain": "free",
+      "quality": 4,
+      "score": 82,
+      "source": "GOTD_Editor",
+      "created_at": "2026-12-07T08:00:00+00:00",
       "expires_at": null
     },
     {
@@ -119,19 +171,6 @@
       "expires_at": null
     },
     {
-      "title": "piDock",
-      "url": "https://www.giveawayoftheday.com/pidock",
-      "summary": "Win one of the 200 licenses for piDock! The AI Organizer sorts your existing desktop clutter into sensible categories with one click, entirely offline — nothing",
-      "reason": "纯白嫖专源免审直通",
-      "category": "other",
-      "obtain": "free",
-      "quality": 4,
-      "score": 76,
-      "source": "GOTD_Editor",
-      "created_at": "2026-12-07T08:00:00+00:00",
-      "expires_at": null
-    },
-    {
       "title": "🎁新品福利｜ZooProxy 高质量动态住宅IP 免费领流量",
       "url": "https://www.deepflood.com/post-39467-1",
       "summary": "🚀新品上线｜ZooProxy高质量动态住宅代理做数据采集、电商测评、账号运营的，看过来👀🌐不是机房IP，是原生住宅IP110M+真实ISP资源，触发验证码、被封禁的概率远低于普通机房IP。📍欧美深度覆盖，城市级定位195+国家/地区，支持国家、州到城市，精准地域化业务。⚡高并发+低延迟无限并发会话，平均响应",
@@ -181,19 +220,6 @@
       "score": 70,
       "source": "爱吃鸡の翅",
       "created_at": "2026-12-07T08:15:02+00:00",
-      "expires_at": null
-    },
-    {
-      "title": "MiniTool Video Converter 6.1",
-      "url": "https://www.giveawayoftheday.com/minitool-video-converter-6-1",
-      "summary": "1. Video/Audio Conversion: Convert between 1,000+ video and audio formats, including video-to-video, audio-to-audio, and video-to-audio conversion. It also supp",
-      "reason": "纯白嫖专源免审直通",
-      "category": "dev",
-      "obtain": "free",
-      "quality": 4,
-      "score": 70,
-      "source": "GOTD_Editor",
-      "created_at": "2026-12-07T08:00:00+00:00",
       "expires_at": null
     },
     {
@@ -418,19 +444,6 @@
       "expires_at": null
     },
     {
-      "title": "安卓手机游戏《上帝模拟器》【完整版】 安卓 85.0 MB ……",
-      "url": "https://t.me/s/YioveComplex/75138?part=3",
-      "summary": "4. 安卓手机游戏《上帝模拟器》【完整版】 安卓 85.0 MB ……",
-      "reason": "免安装安卓游戏完整版",
-      "category": "pan",
-      "obtain": "free",
-      "quality": 3,
-      "score": 73,
-      "source": "YioveComplex",
-      "created_at": "2026-12-06T12:30:03+00:00",
-      "expires_at": null
-    },
-    {
       "title": "神超2-7白嫖霞，无脑四国风直接拿下，超哥嘴都笑歪了",
       "url": "https://www.bilibili.com/video/av117740908057005",
       "summary": "",
@@ -506,19 +519,6 @@
       "score": 71,
       "source": "Paul7",
       "created_at": "2026-12-07T03:27:02+00:00",
-      "expires_at": null
-    },
-    {
-      "title": "[Steam 游戏] Weable",
-      "url": "https://keylol.com/t1057448-1-1",
-      "summary": "请尽快激活与确认，有卡，可加一。",
-      "reason": "Steam 游戏 Weable 免费领取",
-      "category": "game",
-      "obtain": "free",
-      "quality": 3,
-      "score": 71,
-      "source": "Paul7",
-      "created_at": "2026-12-07T03:23:40+00:00",
       "expires_at": null
     }
   ]
