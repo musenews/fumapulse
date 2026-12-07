@@ -1,0 +1,90 @@
+---
+title: "Kakao MTM 合并审计账：平均分 69.74 居首、IFEval 84.16 反超专家，但 LCB 21.04 输给线性合并的 23.40——「五基准胜五法」只在平均分上成立"
+description: "Kakao 与 KAIST 的 Mixture-Trained Merging（MTM）入选 NeurIPS 2026，12 月 8 日在悉尼海报展示。论文 Table 1 显示 MTM-Multi 在 Qwen3-4B 五指标平均 69.74、OLMo-7B 平均 64.10，双双居首，Qwen 上 IFEval 84.16 甚至高出指令专家单体的 80.57；但逐项看，LiveCodeBench 上 MTM-Multi 两模型都输给更朴素的合并法，MATH-500 仍比数学专家低 2.00 分。韩媒「五基准胜五法」是平均分口径，逐项口径要打折。"
+date: "2026-12-07"
+category: "基础模型"
+tags: ["Kakao", "KAIST", "模型合并", "MTM", "NeurIPS 2026", "Qwen3", "OLMo"]
+readingTime: "6 分钟"
+sourceUrl: "https://arxiv.org/abs/2610.01238"
+sourceName: "arXiv:2610.01238 论文原文（KAIST/Kakao 作者，Table 1/2/3 与第 3 节失败模式分析，2026-12-07 核查 PDF 全文）；事件源 The Korea Herald 2026-12-07 报道（NeurIPS 2026 入选、12 月 8 日悉尼海报）"
+featured: false
+---
+
+Kakao 12 月 7 日宣布，与 KAIST 合著的《Mixture-Trained Merging for Unified Multi-Objective Models》入选 NeurIPS 2026，12 月 8 日在悉尼海报展示。韩媒的标题口径是「五基准胜五法」。论文原文（arXiv:2610.01238，10 月 1 日提交）把这句话拆开后，结论更精确：平均分确实双双居首，逐项分有一项系统性落后。
+
+## 第一笔账：平均分居首是真的，领先幅度要分模型看
+
+论文在 Qwen3-4B-Base 与 OLMo-7B 上做三分支合并（数学、代码、指令遵循，每分支 10K 样本，3 次评测 pass@1 均值）。Table 1 的平均分（GSM8K、MATH-500、MBPP+、LiveCodeBench、IFEval 五项平均）：
+
+| 方法 | Qwen3-4B 平均 | OLMo-7B 平均 | 相对训练预算（Table 2） |
+| --- | --- | --- | --- |
+| Linear Merge | 68.68 | 59.92 | 1.0 |
+| TIES Merge | 68.97 | 60.56 | 1.0 |
+| DARE-TIES | 66.76 | 60.32 | 1.0 |
+| SCE | 68.48 | 57.50 | 1.0 |
+| MergeMix | 67.78 | 63.21 | 2.0 |
+| MTM-Single | 69.60 | 63.47 | 2.0 |
+| **MTM-Multi** | **69.74** | **64.10** | **0.70 / 0.75** |
+
+逐项验算领先幅度：Qwen 上 MTM-Multi 只比 MTM-Single 高 0.14 分（69.74 − 69.60），比 TIES 高 0.77 分；OLMo 上比 MergeMix 高 0.89 分，比 Linear Merge 高 4.18 分。也就是说，迭代版 MTM-Multi 相对单轮版 MTM-Single 的增益在 Qwen 上几乎可以忽略，在 OLMo 上才拉开。预算口径是 MTM 最硬的一条：Table 2 的相对 epoch 分析里，MTM-Multi 总训练预算 0.70（Qwen）/0.75（OLMo），而 MergeMix 与 MTM-Single 是 2.0——论文的解释是 MTM-Multi 复用了初始专家作为迭代第一阶段、且同轮分支可并行训练。注意这是论文自家的相对预算记账法，不是墙钟时间的实测承诺。
+
+## 第二笔账：逐项拆开——IFEval 反超专家，LCB 两模型都输
+
+平均分掩盖了方向相反的两项：
+
+| 指标（Qwen3-4B） | 单领域专家 | MTM-Multi | 差值 | 同项最佳合并法 |
+| --- | --- | --- | --- | --- |
+| GSM8K | 92.85（数学专家） | 92.32 | −0.53 | MTM-Multi 92.32 |
+| MATH-500 | 84.40（数学专家） | 82.40 | −2.00 | Linear Merge 83.10 |
+| MBPP+ | 67.46（代码专家） | 68.78 | +1.32 | SCE 70.99 |
+| LiveCodeBench | 22.03（代码专家） | 21.04 | −0.99 | Linear Merge 23.40 |
+| IFEval | 80.57（指令专家） | 84.16 | +3.59 | MTM-Multi 84.16 |
+
+IFEval 84.16 高出指令专家单体 3.59 分、MBPP+ 高出代码专家 1.32 分，这是「合并后反超专家」的真实证据；但 LiveCodeBench 上 MTM-Multi（21.04）输给 Linear Merge（23.40）与 TIES（23.35），OLMo 上同样输给 DARE-TIES（13.36 对 16.45）。MATH-500 仍比数学专家低 2.00 分。所以论文自述的「唯一同时贴近各单领域专家」在 GSM8K/IFEval/MBPP+ 上成立，在 LCB 上不成立——LCB 是这套方法目前的系统性短板，引用平均分时必须把这一项单独标出。
+
+失败模式的证据在论文第 3 节：硬专家（单领域 SFT）线性合并时，代码专家权重升高，MBPP+ 上升的同时 MATH-500 从约 85 跌破 50，单形内部没有一点能同时保住两项；think/non-think 硬合并则模式坍缩，两种提示下输出长度被主导分支带走。MTM 的修法是让分支训练时就带互补混合（实验图注用 (0.7, 0.3) 偏置），再用合并后评测作低成本代理信号、经 qNEHVI 多目标贝叶斯优化迭代选配方。
+
+<Callout type="warning">
+  避坑：实验边界写在论文里，不要外推——只验证了 SFT 阶段合并（RL/DPO 后合并未验，结论节自述），只测了 Qwen3-4B 与 OLMo-7B 两个 4B–7B 开源基座，每分支仅 10K 样本。Kakao 称将把 MTM 用于 Kanana-v-4b-hybrid 等混合模型，那是公司规划口径，论文里没有 Kanana 的任何实测数字。arXiv 摘要页本轮核查未见官方代码仓库链接，复现需按论文 Algorithm 1 自行实现。
+</Callout>
+
+## 第三笔账：配方迁移——平均分赢 3.39，数学输 5.00
+
+Table 3 把 Qwen3-4B 上选出的分支混合与合并系数原样搬到 Qwen2.5-0.5B（固定 3 epoch，不重跑搜索）：MTM 平均 37.53，高于均匀合并 34.14 与均匀混合 33.37；但 MATH-500 一项 MTM 是 32.00，低于均匀合并的 37.00。迁移赢的是 MBPP+（34.66 对 27.78）与 IFEval（45.93 对 37.65）。结论与主表同构：MTM 配方可跨架构复用、平均分占优，但数学项在迁移时付了代价，搬配方到新模型时数学分支的混合比需要单独复核，不能整表照抄。
+
+## 可复用配方：按论文口径复现 MTM 的最小闭环
+
+```python
+# MTM 复现骨架（据 arXiv:2610.01238 第 4 节与实验设置整理，非官方代码）
+# 目标：把 math/code/IF 三分支合成为单模型，避免硬专家合并的模式坍缩
+
+BRANCHES = ["math", "code", "if"]          # 每分支 10K 样本（Dolci-Instruct-SFT 采样）
+SOFT_MIX = (0.7, 0.3)                       # 软分支偏置：主域 0.7 + 互补域 0.3（论文图注口径）
+
+def mtm_round(base, branches, rounds=3):
+    ref = base
+    for t in range(rounds):
+        # 1) 分支按目标偏置混合继续 SFT（同轮可并行）
+        branches = [sft(ref, mix(D[k], SOFT_MIX)) for k in BRANCHES]
+        # 2) 在合并单形上用 qNEHVI 多目标贝叶斯优化选候选系数（合并评测作代理信号）
+        alphas = mobo_qnehvi(branches, ref)          # 避免昂贵的数据混合消融
+        # 3) 平均分最高者晋升为下一轮参考模型；各分支用带约束的专长系数更新混合比
+        ref = promote(ref, branches, alphas)
+    return merge(branches, alphas)                    # 部署期权重合并，推理成本不变
+
+# 验收清单（逐项打勾，缺一项不算复现成功）：
+# [ ] 五指标逐项报告，不只报平均分；LCB 单独标出（论文口径下 MTM 的短板项）
+# [ ] 与同预算 Linear/TIES/MergeMix 对照；预算按相对 epoch 记账并注明口径
+# [ ] think/non-think 混合模型另测双模式输出长度差，确认无模式坍缩
+# [ ] 配方迁移到新架构时，数学分支混合比单独复核（Table 3 的 -5.00 教训）
+```
+
+### 谁该用、谁不该用
+
+- **该用**：正在把数学/代码/指令多分支 SFT 合成为单模型的团队，尤其是 think/non-think 双模式混合模型——模式坍缩正是 MTM 修的病；训练预算紧张、又想保留部署期合并灵活性的，0.70 的相对预算口径值得按自家记账法复算一遍。
+- **先别用**：RL/DPO 之后再合并的流水线（论文未验）；只关心 LiveCodeBench 类竞赛代码分的（LCB 是 MTM 的落后项，线性合并反而更高）；需要现成代码仓库的（本轮核查 arXiv 页未见官方仓库链接）。
+- **观望**：等 12 月 8 日 NeurIPS 海报场后看是否有代码与更大模型验证；Kakao 的 Kanana 落地数字出来前，商用效果按未验证处理。
+
+## 结论
+
+MTM 的真实贡献是把「可合并性」从合并规则问题改写成训练问题：分支带着互补混合训练，权重空间才留得住彼此。平均分双居首、IFEval 反超专家、相对预算 0.70，这三条都有论文表格支撑；LCB 双输、MATH-500 仍差专家 2 分、迁移时数学输 5 分，同样写在同一张表里。韩媒的「五基准胜五法」只在平均分口径下成立——把逐项表贴出来用，才是这篇论文对合并流水线真正的用法。
