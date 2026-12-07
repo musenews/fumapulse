@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T07:36:16.516532+00:00",
+  "generated_at": "2026-12-07T07:38:45.760664+00:00",
   "items": [
     {
       "title": "Neon Abyss 2's new FREE DLC adds two fresh game modes to the run-and-gun roguelite!",
@@ -17,7 +17,7 @@
     {
       "title": "【OST加一】无需本体丨可免费领取《Antillia Original Soundtrack》多达37首原声音乐",
       "url": "https://keylol.com/t1057452-1-1",
-      "summary": "[K1] OST [/K1] （无需拥有本体） [k1]关于此游戏[/k1] ※感谢AI音乐制作，让耳朵“吃”了一场“苏格兰打卤面”的味道 马上年底，这一首可以用到公司年会上…有感兴趣的可以听听 [K1] 随口一提本体 [/K1] ...",
+      "summary": "[K1] OST [/K1] （无需拥有本体） [sframe]5696710[/sframe] [k1]关于此游戏[/k1] ※感谢AI音乐制作，让耳朵“吃”了一场“苏格兰打卤面”的味道 马上年底，这一首可以用到公司年会上…有感兴趣的可以听听 [K1] 随口一提本体 [/K1] [sframe]5117870[/sf",
       "reason": "无需本体即可免费领取游戏原声音乐",
       "category": "game",
       "obtain": "free",
@@ -30,7 +30,7 @@
     {
       "title": "《饥荒联机版》寻宝盛宴第六天",
       "url": "https://keylol.com/t1057443-1-1",
-      "summary": "活动网址：https://findersfeast.klei.com/ 今天皮肤为营火 先点红圈捡镐子，然后挖蓝圈的金矿，镐子有15次耐久，挖不动就重新点镐子拿新的。需要挖的次数不固定，我最多遇到挖8次，最少遇到挖4次的，然后是虽然是9个 ...",
+      "summary": "活动网址：https://findersfeast.klei.com/ 今天皮肤为营火 先点红圈捡镐子，然后挖蓝圈的金矿，镐子有15次耐久，挖不动就重新点镐子拿新的。需要挖的次数不固定，我最多遇到挖8次，最少遇到挖4次的，然后是虽然是9个蓝圈，但其实金矿有12坨 游戏内效果： 第一天： ...",
       "reason": "《饥荒联机版》寻宝盛宴活动免费领取游戏皮肤",
       "category": "game",
       "obtain": "free",
@@ -119,19 +119,6 @@
       "expires_at": null
     },
     {
-      "title": "共享 3 个住宅 socks5 节点",
-      "url": "https://www.nodeloc.com/t/120756",
-      "summary": "其中一项重大更新是：新增 21 个 Turkcell 移动 IP 地址，所有 NodeLoc 用户均可免费使用。 141.196.157.196:4951:nodeloc:nl_03912967 141.196.167.100:4951:nodeloc:nl_03912967 176.90.112.138:4951:n",
-      "reason": "免费分享住宅 socks5 节点",
-      "category": "cloud",
-      "obtain": "free",
-      "quality": 4,
-      "score": 80,
-      "source": "PetProxy",
-      "created_at": "2026-12-04T14:20:38+00:00",
-      "expires_at": null
-    },
-    {
       "title": "New FREE games this weekend (December 5-6, 2026): your comprehensive roundup",
       "url": "https://gg.deals/freebie/new-free-games-this-weekend-december-5-6-2026-your-comprehensive-roundup",
       "summary": "See what games you can play for free. Just the price our bank accounts need between Black Friday and the Christmas sales.",
@@ -158,9 +145,22 @@
       "expires_at": null
     },
     {
+      "title": "共享 3 个住宅 socks5 节点",
+      "url": "https://www.nodeloc.com/t/120756",
+      "summary": "其中一项重大更新是：新增 21 个 Turkcell 移动 IP 地址，所有 NodeLoc 用户均可免费使用。 141.196.157.196:4951:nodeloc:nl_03912967 141.196.167.100:4951:nodeloc:nl_03912967 176.90.112.138:4951:n",
+      "reason": "免费分享住宅 socks5 节点",
+      "category": "cloud",
+      "obtain": "free",
+      "quality": 4,
+      "score": 76,
+      "source": "PetProxy",
+      "created_at": "2026-12-04T14:20:38+00:00",
+      "expires_at": null
+    },
+    {
       "title": "[澳大利亚新西兰] 2027.1.8~2.8 墨尔本开设任天堂快闪店，12.8 明天中午起可免费预约前四天",
       "url": "https://keylol.com/t1057458-1-1",
-      "summary": "什么是任天堂快闪店？ 任天堂官方商店目前在日本的东京、大阪、京都和福冈设有分店，并在美国纽约和旧金山设有永久门店。任天堂墨尔本快闪店将在墨尔本城市广场限时营业一个月，是澳大利亚和新西兰区域的任天堂总部的 ...",
+      "summary": "什么是任天堂快闪店？ 任天堂官方商店目前在日本的东京、大阪、京都和福冈设有分店，并在美国纽约和旧金山设有永久门店。任天堂墨尔本快闪店将在墨尔本城市广场限时营业一个月，是澳大利亚和新西兰区域的任天堂总部的第一家官方快闪店。届时将展出琳琅满目的官方周边 ...",
       "reason": "墨尔本任天堂快闪店明起免费预约",
       "category": "other",
       "obtain": "conditional",
