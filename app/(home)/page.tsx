@@ -6,6 +6,7 @@ import { Figure } from '@/components/home/figure';
 import { Glitch } from '@/components/home/glitch';
 import { HeroStage } from '@/components/home/hero-stage';
 import { FeaturedDesk } from '@/components/home/featured-desk';
+import { FreebieStrip } from '@/components/home/freebie-strip';
 import { MdxPress } from '@/components/home/mdx-press';
 import { ChannelHub } from '@/components/home/channel-hub';
 import { StartSection } from '@/components/home/start-section';
@@ -102,6 +103,9 @@ export default function HomePage() {
         totalCategories={categories.length}
         latestDate={latestDate}
       />
+
+      {/* Figure 2.5: Freebie Radar Picks */}
+      <FreebieStrip />
 
       {/* Figure 3: Interactive Riveted MDX Press Showcase */}
       <MdxPress article={featured[0]} />

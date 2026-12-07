@@ -1,5 +1,5 @@
 import type { BaseLayoutProps, LinkItemType } from 'fumadocs-ui/layouts/shared';
-import { Compass, Flame, Newspaper } from 'lucide-react';
+import { Compass, Flame, Gift, Newspaper } from 'lucide-react';
 import type { SVGProps } from 'react';
 
 export const SITE_NAME = 'FumaPulse';
@@ -78,6 +78,12 @@ export const navLinks: LinkItemType[] = [
     text: '重置雷达',
     url: '/reset',
     icon: <Flame className="size-4" />,
+    active: 'nested-url',
+  },
+  {
+    text: '羊毛',
+    url: '/freebies',
+    icon: <Gift className="size-4" />,
     active: 'nested-url',
   },
 ];
