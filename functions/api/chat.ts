@@ -51,8 +51,6 @@ interface ChatRequestBody {
   article?: ArticleContextInput;
   // Set false to disable web-search grounding (quiz judging does this).
   search?: boolean;
-  // Temporary diagnostics: emit per-attempt failure details.
-  debug?: boolean;
 }
 
 const ALLOWED_MODELS = [
@@ -194,9 +192,9 @@ function buildSystemInstruction(article?: ArticleContextInput, searchEnabled = f
     '多模态能力：你可以直接阅读并分析用户上传的截图/图片、PDF 文档（含扫描件与图表）、Word/Excel/PPT 文档、代码与文本文件、以及音频文件，并结合用户当前阅读的 FumaPulse 资讯进行深度解读。如果不确定事实，请坦诚说明，不要编造。',
   ];
 
+  base.push(`当前日期：${shanghaiToday()}（北京时间）。`);
   if (searchEnabled) {
     base.push(
-      `当前日期：${shanghaiToday()}（北京时间）。`,
       '你可以使用 Google 搜索获取最新信息：当问题涉及天气、新闻、价格、赛事、政策等时效性内容，或你对事实不确定时，先搜索再回答，并自然地说明信息来自哪些网站，不要凭记忆编造时效性事实。',
     );
   }
@@ -213,6 +211,123 @@ function buildSystemInstruction(article?: ArticleContextInput, searchEnabled = f
   }
 
   return base.filter(Boolean).join('\n');
+}
+
+const WMO_WEATHER_ZH: Record<number, string> = {
+  0: '晴',
+  1: '大部晴朗',
+  2: '多云',
+  3: '阴',
+  45: '雾',
+  48: '雾凇',
+  51: '毛毛雨',
+  53: '毛毛雨',
+  55: '毛毛雨',
+  56: '冻毛毛雨',
+  57: '冻毛毛雨',
+  61: '小雨',
+  63: '中雨',
+  65: '大雨',
+  66: '冻雨',
+  67: '冻雨',
+  71: '小雪',
+  73: '中雪',
+  75: '大雪',
+  77: '雪粒',
+  80: '阵雨',
+  81: '阵雨',
+  82: '强阵雨',
+  85: '阵雪',
+  86: '阵雪',
+  95: '雷暴',
+  96: '雷暴伴冰雹',
+  99: '雷暴伴冰雹',
+};
+
+function extractWeatherCity(text: string): string | null {
+  const patterns = [
+    /([\u4e00-\u9fa5]{2,6}?)(?:今天|今日|明天|后天|现在|目前)?的?(?:天气|气温|温度|下雨|降雨|预报)/,
+    /(?:今天|今日|明天|后天|现在|目前)([\u4e00-\u9fa5]{2,6}?)(?:的)?(?:天气|气温|温度|下雨|降雨|预报)/,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m && m[1]) return m[1].replace(/市$/, '');
+  }
+  return null;
+}
+
+// Live weather via Open-Meteo (free, no key). Returns a context block
+// for the system instruction, or null when the turn is not a weather
+// question / lookup fails. Never throws.
+async function fetchWeatherContext(userTexts: string[]): Promise<string | null> {
+  const joined = userTexts.join(' ');
+  if (!/(天气|气温|温度|下雨|降雨|预报|刮风|风力|湿度|冷不冷|热不热|weather|temperature|rain)/i.test(joined)) {
+    return null;
+  }
+  const city = extractWeatherCity(joined);
+  if (!city) return null;
+
+  const fetchJson = async (url: string): Promise<Record<string, unknown> | null> => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5_000);
+    try {
+      const r = await fetch(url, { signal: ctrl.signal });
+      if (!r.ok) return null;
+      return (await r.json()) as Record<string, unknown>;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const geo = await fetchJson(
+    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`,
+  );
+  const place = (geo?.results as Array<Record<string, unknown>> | undefined)?.[0];
+  if (!place || typeof place.latitude !== 'number' || typeof place.longitude !== 'number') {
+    return null;
+  }
+
+  const fc = await fetchJson(
+    `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}` +
+      '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m' +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
+      '&timezone=auto&forecast_days=3',
+  );
+  const current = fc?.current as Record<string, unknown> | undefined;
+  const daily = fc?.daily as Record<string, unknown> | undefined;
+  if (!current || !daily) return null;
+
+  const desc = (code: unknown): string =>
+    typeof code === 'number' ? (WMO_WEATHER_ZH[code] ?? '未知') : '未知';
+  const num = (v: unknown): string => (typeof v === 'number' ? `${Math.round(v)}` : '?');
+  const dayLabels = ['今天', '明天', '后天'];
+  const codes = (daily.weather_code as unknown[]) ?? [];
+  const maxs = (daily.temperature_2m_max as unknown[]) ?? [];
+  const mins = (daily.temperature_2m_min as unknown[]) ?? [];
+  const pops = (daily.precipitation_probability_max as unknown[]) ?? [];
+  const dayLines = dayLabels
+    .map((label, i) =>
+      codes[i] === undefined
+        ? ''
+        : `${label}：${desc(codes[i])}，${num(mins[i])}–${num(maxs[i])}°C，降水概率 ${num(pops[i])}%`,
+    )
+    .filter(Boolean)
+    .join('；');
+
+  const placeName = [place.name, place.admin1, place.country]
+    .filter((v) => typeof v === 'string' && v)
+    .join('，');
+  return [
+    '【实时天气数据 · Open-Meteo（刚刚获取）】',
+    `地点：${placeName}`,
+    `现在：${desc(current.weather_code)}，气温 ${num(current.temperature_2m)}°C（体感 ${num(current.apparent_temperature)}°C），湿度 ${num(current.relative_humidity_2m)}%，风速 ${num(current.wind_speed_10m)} km/h`,
+    dayLines,
+    '回答天气问题时请依据以上数据，并注明来源 Open-Meteo；不要编造数据之外的数值。',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 function buildFallbackOrder(requested?: string): AllowedModel[] {
@@ -352,47 +467,14 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     lastUserText.includes('【题库检索到的候选题】') ||
     lastUserText.includes('只输出一个 JSON 对象');
   const wantSearch = body.search !== false && !looksLikeQuiz && !hasInlineAttachment;
-
-  const geminiPayload = {
-    system_instruction: {
-      parts: [{ text: buildSystemInstruction(body.article) }],
-    },
-    contents,
-    generationConfig: {
-      temperature: 0.7,
-      maxOutputTokens: 3072,
-    },
-  };
-
-  const geminiSearchPayload = {
-    system_instruction: {
-      parts: [{ text: buildSystemInstruction(body.article, true) }],
-    },
-    contents,
-    tools: [{ google_search: {} }],
-    generationConfig: {
-      temperature: 0.7,
-      maxOutputTokens: 3072,
-    },
-  };
+  // Live-weather injection follows the same quiz gate as search.
+  const weatherEligible = body.search !== false && !looksLikeQuiz;
+  const recentUserTexts = rawMessages
+    .filter((m) => m.role !== 'assistant')
+    .slice(-2)
+    .map((m) => (typeof m.text === 'string' ? m.text : ''));
 
   const deepseekBase = (env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com').replace(/\/+$/, '');
-  const deepseekPayload = {
-    model: 'deepseek-chat',
-    stream: true,
-    temperature: 0.7,
-    max_tokens: 3072,
-    messages: [
-      { role: 'system', content: buildSystemInstruction(body.article) },
-      ...contents.map((c) => ({
-        role: c.role === 'model' ? 'assistant' : 'user',
-        content: c.parts
-          .map((p) => (typeof p.text === 'string' ? p.text : ''))
-          .filter(Boolean)
-          .join('\n'),
-      })),
-    ],
-  };
 
   const candidates = buildFallbackOrder(body.model);
   const requestedModel = candidates[0];
@@ -427,6 +509,51 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
 
       try {
         emit({ type: 'ping' });
+
+        const weatherContext = weatherEligible
+          ? await fetchWeatherContext(recentUserTexts).catch(() => null)
+          : null;
+        const weatherSuffix = weatherContext ? `\n\n${weatherContext}` : '';
+
+        const geminiPayload = {
+          system_instruction: {
+            parts: [{ text: buildSystemInstruction(body.article) + weatherSuffix }],
+          },
+          contents,
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 3072,
+          },
+        };
+
+        const geminiSearchPayload = {
+          system_instruction: {
+            parts: [{ text: buildSystemInstruction(body.article, true) + weatherSuffix }],
+          },
+          contents,
+          tools: [{ google_search: {} }],
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 3072,
+          },
+        };
+
+        const deepseekPayload = {
+          model: 'deepseek-chat',
+          stream: true,
+          temperature: 0.7,
+          max_tokens: 3072,
+          messages: [
+            { role: 'system', content: buildSystemInstruction(body.article) + weatherSuffix },
+            ...contents.map((c) => ({
+              role: c.role === 'model' ? 'assistant' : 'user',
+              content: c.parts
+                .map((p) => (typeof p.text === 'string' ? p.text : ''))
+                .filter(Boolean)
+                .join('\n'),
+            })),
+          ],
+        };
 
         for (const model of candidates) {
           const isDeepseek = model === 'deepseek-chat';
@@ -483,9 +610,6 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
                   : err instanceof Error
                     ? err.message
                     : '网络请求异常';
-              if (body.debug) {
-                emit({ type: 'debug', model, attempt, status: lastStatus, message: lastErrMsg });
-              }
               continue;
             }
             clearTimeout(connectTimer);
@@ -503,9 +627,6 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
                   `HTTP ${res.status}`;
               } catch {
                 lastErrMsg = errText.slice(0, 200) || `HTTP ${res.status}`;
-              }
-              if (body.debug) {
-                emit({ type: 'debug', model, attempt, status: res.status, message: lastErrMsg });
               }
               if (!useSearch && ![429, 500, 502, 503, 504, 404].includes(res.status)) {
                 fatalStop = true;
