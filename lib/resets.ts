@@ -24,15 +24,15 @@ export interface ResetTrack {
   events: ResetEvent[];
 }
 
-export const RESET_LAST_CHECKED = '2026-12-09T19:30:00+08:00';
+export const RESET_LAST_CHECKED = '2026-12-10T09:05:00+08:00';
 
 export const RESET_TRACKS: ResetTrack[] = [
   {
     id: 'codex',
     name: 'GPT · Codex',
     lastReset: '2026-12-03T15:47:00+08:00',
-    paceDays: 8,
-    paceNote: '近期节奏约 8 天（追踪站近 4 次间隔 + 等待口径）',
+    paceDays: 9.5,
+    paceNote: '近期节奏约 9.5 天（追踪站近 4 次间隔 + 等待口径，2026-12-10 核查）',
     sourceName: 'Codex Reset 追踪站（源自 @thsottiaux 公开帖）',
     sourceUrl: 'https://codex-reset.com/timeline',
     events: [
