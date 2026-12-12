@@ -24,7 +24,7 @@ export interface ResetTrack {
   events: ResetEvent[];
 }
 
-export const RESET_LAST_CHECKED = '2026-12-11T19:05:00+08:00';
+export const RESET_LAST_CHECKED = '2026-12-12T09:10:00+08:00';
 
 export const RESET_TRACKS: ResetTrack[] = [
   {
@@ -49,6 +49,7 @@ export const RESET_TRACKS: ResetTrack[] = [
       { date: '2026-10-28', note: '全局重置' },
       { date: '2026-12-02', note: '全局重置（预告次日再重置）' },
       { date: '2026-12-03', note: '全局重置完成' },
+      { date: '2026-12-12', note: '全局重置预告（GPT-6.3 Astra 上线 + OpenAI 11 周年，北京时间 12:00 前落地）' },
     ],
   },
   {
