@@ -24,13 +24,13 @@ export interface ResetTrack {
   events: ResetEvent[];
 }
 
-export const RESET_LAST_CHECKED = '2026-12-12T09:10:00+08:00';
+export const RESET_LAST_CHECKED = '2026-12-12T19:00:00+08:00';
 
 export const RESET_TRACKS: ResetTrack[] = [
   {
     id: 'codex',
     name: 'GPT · Codex',
-    lastReset: '2026-12-03T15:47:00+08:00',
+    lastReset: '2026-12-12T12:09:00+08:00',
     paceDays: 9.8,
     paceNote: '近期节奏约 9.8 天（追踪站近 4 次间隔 + 等待口径，2026-12-11 核查）',
     sourceName: 'Codex Reset 追踪站（源自 @thsottiaux 公开帖）',
@@ -49,7 +49,7 @@ export const RESET_TRACKS: ResetTrack[] = [
       { date: '2026-10-28', note: '全局重置' },
       { date: '2026-12-02', note: '全局重置（预告次日再重置）' },
       { date: '2026-12-03', note: '全局重置完成' },
-      { date: '2026-12-12', note: '全局重置预告（GPT-6.3 Astra 上线 + OpenAI 11 周年，北京时间 12:00 前落地）' },
+      { date: '2026-12-12', note: '全局重置完成（GPT-6.3 Astra 上线 + OpenAI 11 周年，北京时间 12:09 @thsottiaux 确认落地）' },
     ],
   },
   {
