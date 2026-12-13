@@ -1,0 +1,41 @@
+---
+title: "Claude 不用干等测试跑完了：异步工具上线，跑 20 分钟测试的同时它能先写发布说明"
+description: "Anthropic 12 月 9 日上线 async tools（异步工具）：Messages API 正式可用，Claude Managed Agents 公开测试。以前 Claude 调用一个慢工具就得原地等结果，现在应用可以告诉它「结果稍后到」，它先去干别的活、回你的消息，工具跑完再回头处理。"
+date: "2026-12-13"
+category: "AI 基础设施"
+tags: ["Anthropic", "Claude", "async tools", "Agent", "Messages API"]
+readingTime: "4 分钟"
+sourceUrl: "https://claude.com/resources/articles/async-tools"
+sourceName: "Anthropic 官方 2026-12-09《Keep agents working while they wait for tools》"
+featured: false
+---
+
+先说跟你有什么关系：用 AI Agent 干活的人都遇到过这种憋屈——让它跑一遍测试，它就「思考中」二十分钟，你问它别的事它也不理。异步工具就是来拆掉这个等待的：慢活在后台跑，Claude 先干别的。
+
+## 发生了什么
+
+Anthropic 12 月 9 日发布 async tools：
+
+- **Messages API 正式可用**（generally available），**Claude Managed Agents 里可用**，后者本身处于公开测试阶段。
+- **用法**：你的应用在工具还没跑完时先告诉 Claude「结果稍后送到」，Claude 就能转去做其他工作；等工具完成，应用把结果发过去，Claude 再回头看失败项。官方举的例子正是：跑 20 分钟测试套件的同时，先把无关的发布说明写了。
+- **适合的活**：跑测试、分析大批数据、跨很多文档搜索——前提是等待期间确实有别的事可干。现有工具定义不用改，可以逐次决定哪些结果延迟送达。
+- **Managed Agents 里更省事**：创建会话时打开异步工具，Claude 和它的子 Agent 都能在工具运行时继续工作，还能中途回复你的消息。
+
+## 谁能用
+
+- **模型**：Claude Opus 4.8 及更新的模型。
+- **平台**：Claude Platform、Claude Platform on AWS、Google Cloud 上的 Anthropic 托管版 Claude，Messages API 和 Managed Agents 都能用；Amazon Bedrock、Google Cloud 的 Google 托管版和 Microsoft Foundry 上只有 Messages API 能用。
+
+<Callout type="info">
+  注意区分两个状态：Messages API 这条路已经是正式版，可以放心进生产；Managed Agents 整体还在公开测试，接口和行为都可能变，拿它做关键流程前先评估。普通聊天用户暂时感知不到这个功能——它面向的是把 Claude 接进自己应用和 Agent 的开发者，但你用的编程工具很快会因此变得不那么「卡」。
+</Callout>
+
+## 对普通读者有什么用
+
+- **用编程 Agent 的人**：等工具陆续接入后，长测试、长构建不再冻结整个对话，你可以中途插话、改需求，体验会明显顺滑。
+- **做 Agent 产品的团队**：这是把「等待时间」变成「并行产出」的官方机制，不用再自己魔改调度逻辑；代价是应用要处理好「结果晚到」的状态管理。
+- **评估 AI 工具的人**：以后比较 Agent，除了看模型聪不聪明，还要看它会不会「边等边干」——这正在变成标配能力。
+
+### 一句话总结
+
+异步工具让 Claude 从「一次只等一件事」变成「慢活后台跑、手上不停」：Messages API 已正式上线，Managed Agents 测试中——对用户最直观的变化，是 Agent 不再动不动失联二十分钟。
