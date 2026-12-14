@@ -24,7 +24,7 @@ export interface ResetTrack {
   events: ResetEvent[];
 }
 
-export const RESET_LAST_CHECKED = '2026-12-13T19:00:00+08:00';
+export const RESET_LAST_CHECKED = '2026-12-14T09:00:00+08:00';
 
 export const RESET_TRACKS: ResetTrack[] = [
   {
