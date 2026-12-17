@@ -1,0 +1,38 @@
+---
+title: "跟 AI 说话不用再轮流了：Google 新模型能边听边说、边看边插话"
+description: "Google 12 月 16 日发布 Gemini Live Duplex 1 和 Gemini Live 1：前者是首个全双工模型，能同时看、听、说，你打断它、它也能插话纠正你；后者是面向 70 多种语言的生产级语音模型，已进入 Gemini 应用。两者都可在 AI Studio 试用。"
+date: "2026-12-17"
+category: "基础模型"
+tags: ["Google", "Gemini Live", "语音模型", "全双工"]
+readingTime: "5 分钟"
+sourceUrl: "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-live-duplex-1/"
+sourceName: "Google 官方博客（Google DeepMind）"
+featured: false
+---
+
+## 先说对你有什么影响
+
+现在跟 AI 语音聊天，本质还是对讲机：你说完，它才说；你中途「嗯」一声，它可能就被打断停住。Google 12 月 16 日发布的 **Gemini Live Duplex 1** 把这件事改成了打电话式的自然对话：它能**同时看、听、说**——你说话时它在听并给出「嗯哼」之类的回应，你停顿想词它不会抢话，你说错了它甚至会主动插话纠正，共享屏幕时它边看边聊、不用等你说完。
+
+同场还有 **Gemini Live 1**，定位不同：它是给企业语音客服、电话智能体用的生产级模型，支持 70 多种语言、2000 多种声音，并且已经进入手机端 Gemini 应用的 Gemini Live——普通用户最先摸到的会是它。
+
+<Callout type="info">
+一句话：Duplex 1 解决「聊得像不像真人」，Live 1 解决「能不能大规模便宜地接电话」；想尝鲜去 AI Studio，想日常用等 Gemini 应用推送。
+</Callout>
+
+## 两个模型怎么选
+
+| | Gemini Live Duplex 1 | Gemini Live 1 |
+| --- | --- | --- |
+| 定位 | 全双工实时协作者，主要优化英语 | 生产级语音智能体，70+ 语言 |
+| 交互 | 边听边说、可互相打断、边看视频边聊 | 轮流对话，多步工具调用时解说更顺 |
+| 价格（Google 定价页） | 按时长：音频 0.09 美元/分钟，加视频 0.105 美元/分钟，另加思考 Token 费 | 按 Token：音频约输入 0.005、输出 0.018 美元/分钟 |
+| 入口 | AI Studio / Live Interactions API | AI Studio / API / Gemini 应用 |
+
+价格这行最值得细看：Duplex 1 按「会话时长」收费，沉默也计费——聊 10 分钟光时长就是 0.90 美元，还没算思考费用，所以 Google 明说它**不适合常开**。Live 1 按 Token 收费，一分钟双向语音大约 0.023 美元，便宜得多，这才是能铺到客服电话里的成本结构。两个模型都支持缓存输入 Token 打一折（95% 折扣），长对话能省不少。
+
+## 效果怎么样（厂商与榜单口径）
+
+Google 称 Duplex 1 在 Artificial Analysis 的语音对话综合榜登顶第一，Live 1 第三；Live 1 在 Tau-Bench 3.0 Voice 的任务完成率从上一代的 79.2% 升到 88.0%——人话说，就是让它打电话办事、改预订这类多步任务，成功率明显上去了。这些是发布方引用榜单的数字，真实体验还要看中文支持和网络延迟：Duplex 1 目前主要优化英语，中文对话效果官方没承诺。
+
+对读者的建议很简单：想练口语、头脑风暴、边共享屏幕边讨论，去 AI Studio 免费试 Duplex 1（有免费额度）；做语音客服或电话智能体的，直接看 Live 1 的定价和多语言。所有生成语音都带 SynthID 水印，AI 说的话事后可检测，这点对防诈骗是好事。
